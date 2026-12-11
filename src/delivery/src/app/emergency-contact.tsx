@@ -15,6 +15,7 @@ import {
 import { api } from "@/lib/api";
 import { ScreenHeader } from "@/components/screen-header";
 import { useStore } from "@/lib/store";
+import { cleanName, cleanPhone, nameError, phoneError } from "@/lib/validation";
 
 /**
  * The one person Reditoe calls if something happens to the rider mid-shift.
@@ -55,12 +56,16 @@ export default function EmergencyContact() {
   });
   const [saving, setSaving] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [tried, setTried] = React.useState(false);
 
   const save = async () => {
     setError(null);
-    if (!form.name.trim()) return setError("Enter their name.");
-    if (form.phone.replace(/[^0-9]/g, "").length < 10)
-      return setError("Enter a ten-digit mobile number.");
+    setTried(true);
+    const problem =
+      nameError(form.name, "contact name") ??
+      phoneError(form.phone.replace(/[^0-9]/g, "").slice(-10)) ??
+      (!form.relation ? "Choose how they are related to you." : null);
+    if (problem) return setError(problem);
     setSaving(true);
     try {
       await api.updateProfile({
@@ -121,14 +126,19 @@ export default function EmergencyContact() {
                 label="Name"
                 placeholder="Who should we call"
                 value={form.name}
-                onChangeText={(next) => setForm((f) => ({ ...f, name: next }))}
+                onChangeText={(next) => setForm((f) => ({ ...f, name: cleanName(next) }))}
+                maxLength={50}
+                autoCapitalize="words"
+                error={tried ? nameError(form.name, "contact name") : null}
               />
               <Field
                 label="Mobile number"
                 placeholder="9123456789"
                 keyboardType="number-pad"
                 value={form.phone}
-                onChangeText={(next) => setForm((f) => ({ ...f, phone: next }))}
+                onChangeText={(next) => setForm((f) => ({ ...f, phone: cleanPhone(next) }))}
+                maxLength={10}
+                error={tried ? phoneError(form.phone) : null}
               />
               <SelectField
                 label="Relationship"

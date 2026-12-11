@@ -9,6 +9,8 @@ import { ScreenHeader } from "@/components/screen-header";
 import { api } from "@/lib/api";
 import { useStore } from "@/lib/store";
 import { requestLocationWithDisclosure } from "@/lib/location-permission";
+import { KeyboardScroll } from "@/components/keyboard";
+import { cleanPincode, cleanPlace, firstError, pincodeError, placeError } from "@/lib/validation";
 
 /**
  * Adding a delivery address.
@@ -137,8 +139,8 @@ export default function NewAddressScreen() {
           .filter(Boolean)
           .join(", ");
         if (line && !street) setStreet(line);
-        if (place.city && !city) setCity(place.city);
-        if (place.region && !state) setState(place.region);
+        if (place.city && !city) setCity(cleanPlace(place.city));
+        if (place.region && !state) setState(cleanPlace(place.region));
         if (place.postalCode && !zip) setZip(place.postalCode);
       }
     } catch {
@@ -151,13 +153,20 @@ export default function NewAddressScreen() {
     }
   };
 
-  const ready =
-    street.trim().length > 2 &&
-    city.trim().length > 1 &&
-    state.trim().length > 1 &&
-    zip.trim().length >= 5;
+  const problem = firstError(
+    street.trim().length > 2 ? null : "Enter your flat, house number and street.",
+    placeError(city, "city"),
+    placeError(state, "state"),
+    pincodeError(zip)
+  );
+  const ready = !problem;
 
   const save = async () => {
+    // Says what is wrong rather than leaving a grey button that does nothing.
+    if (problem) {
+      Alert.alert("Check the address", problem);
+      return;
+    }
     setSaving(true);
     try {
       const payload = {
@@ -192,7 +201,7 @@ export default function NewAddressScreen() {
     <SafeAreaView edges={["top"]} className="flex-1 bg-surface">
       <ScreenHeader title={editingId ? "Edit Address" : "Add New Address"} />
 
-      <ScrollView
+      <KeyboardScroll
         showsVerticalScrollIndicator={false}
         contentContainerClassName="pb-32"
         keyboardShouldPersistTaps="handled"
@@ -253,12 +262,22 @@ export default function NewAddressScreen() {
             onChange={setStreet}
             placeholder="2nd Cross, Srinivas Nagar"
           />
-          <Field label="City" value={city} onChange={setCity} placeholder="Tirupati" />
-          <Field label="State" value={state} onChange={setState} placeholder="Andhra Pradesh" />
+          <Field
+            label="City"
+            value={city}
+            onChange={(next) => setCity(cleanPlace(next))}
+            placeholder="Tirupati"
+          />
+          <Field
+            label="State"
+            value={state}
+            onChange={(next) => setState(cleanPlace(next))}
+            placeholder="Andhra Pradesh"
+          />
           <Field
             label="PIN code"
             value={zip}
-            onChange={(next) => setZip(next.replace(/\D/g, "").slice(0, 6))}
+            onChange={(next) => setZip(cleanPincode(next))}
             placeholder="517501"
             keyboardType="number-pad"
           />
@@ -273,12 +292,12 @@ export default function NewAddressScreen() {
             </Txt>
           </View>
         )}
-      </ScrollView>
+      </KeyboardScroll>
 
       <View className="absolute inset-x-0 bottom-0 border-t border-line bg-surface px-4 pb-6 pt-3">
         <Pressable
           onPress={save}
-          disabled={!ready || saving}
+          disabled={saving}
           className={`h-13 items-center justify-center rounded-tile py-3.5 ${
             ready && !saving ? "bg-brand-600 active:opacity-90" : "bg-line-strong"
           }`}

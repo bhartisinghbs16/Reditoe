@@ -17,6 +17,7 @@ import {
 } from "@/components/ui";
 import { AppBar } from "@/components/screen-header";
 import { RiderHero } from "@/components/brand";
+import { cleanEmail, cleanName, emailError, nameError } from "@/lib/validation";
 
 /**
  * Create Account, reproduced from the reference: the courier artwork, the card
@@ -50,8 +51,6 @@ const REASONS = [
   },
 ];
 
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
 export default function Signup() {
   const router = useRouter();
   const params = useLocalSearchParams<{ ref?: string }>();
@@ -64,6 +63,8 @@ export default function Signup() {
   const [referral, setReferral] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
+  /** Inline messages appear once Continue has been tried, not while typing. */
+  const [tried, setTried] = React.useState(false);
 
   React.useEffect(() => {
     void (async () => {
@@ -98,10 +99,14 @@ export default function Signup() {
     if (!draft) return;
     setError(null);
 
-    if (name.trim().length < 2) return setError("Enter your full name.");
+    setTried(true);
+    // Letters and spaces only: digits and symbols are not part of a name.
+    const badName = nameError(name, "full name");
+    if (badName) return setError(badName);
     // The account is created against an email, so it cannot be optional here
     // even though the field is labelled that way in the reference.
-    if (!EMAIL.test(email.trim())) return setError("Enter a valid email address.");
+    const badEmail = emailError(email);
+    if (badEmail) return setError(badEmail);
 
     setBusy(true);
     try {
@@ -171,20 +176,25 @@ export default function Signup() {
               placeholder="Full Name"
               icon="person-outline"
               value={name}
-              onChangeText={setName}
+              onChangeText={(next) => setName(cleanName(next))}
+              maxLength={50}
+              autoCapitalize="words"
+              error={tried ? nameError(name, "full name") : null}
             />
             <Field
               placeholder="Email Address"
               icon="mail-outline"
               keyboardType="email-address"
               value={email}
-              onChangeText={setEmail}
+              onChangeText={(next) => setEmail(cleanEmail(next))}
+              error={tried ? emailError(email) : null}
             />
             <Field
               placeholder="Referral Code (Optional)"
               icon="gift-outline"
               value={referral}
-              onChangeText={setReferral}
+              onChangeText={(next) => setReferral(next.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12))}
+              autoCapitalize="characters"
             />
           </View>
 

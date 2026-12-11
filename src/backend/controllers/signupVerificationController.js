@@ -17,6 +17,8 @@ import { sendEmail } from '../services/emailService.js';
 import { sendSms, isSmsConfigured } from '../services/smsService.js';
 
 const TTL_MINUTES = 15;
+/** How long a send-code request waits on the email provider before answering. */
+const emailWaitMs = () => Number(process.env.EMAIL_WAIT_MS) || 4000;
 
 /**
  * How long a verified contact detail stays good for.
@@ -118,13 +120,29 @@ export const sendSignupCode = async (req, res) => {
        * waited for a code that was never coming, and the form's Continue stayed
        * greyed out behind a check they could not complete.
        */
-      const sent = await sendEmail(
+      const sending = sendEmail(
         value,
         'Your Reditoe verification code',
         `<p>Your Reditoe ${role} signup code is <strong>${code}</strong>.</p>
          <p>It expires in ${TTL_MINUTES} minutes.</p>`
       );
-      if (!sent) {
+      /*
+       * A refusal is usually immediate, so it is waited for - briefly. When
+       * the provider is merely slow, the vendor was left watching a spinner
+       * for as long as it took ("the app takes too long to send the code").
+       * Past emailWaitMs() the code is reported as on its way and the send
+       * finishes in the background; it is stored already, and "Send code
+       * again" is there if it never arrives.
+       */
+      let waited;
+      const sent = await Promise.race([
+        sending,
+        new Promise((resolve) => {
+          waited = setTimeout(() => resolve('pending'), emailWaitMs());
+        }),
+      ]);
+      clearTimeout(waited);
+      if (sent === false) {
         return res.status(503).json({
           status: 'error',
           code: 'email_unavailable',

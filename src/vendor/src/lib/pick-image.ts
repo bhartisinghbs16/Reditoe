@@ -1,5 +1,6 @@
 import * as DocumentPicker from "expo-document-picker";
 import { mediaUrl, uploadMenuImage } from "@/lib/api";
+import { shrinkImage } from "@/lib/shrink-image";
 
 /**
  * Lets the vendor choose a photo from the phone and uploads it.
@@ -15,7 +16,8 @@ export async function pickAndUploadMenuImage(): Promise<string | null> {
   });
   if (picked.canceled || !picked.assets?.[0]) return null;
 
-  const file = picked.assets[0];
+  // Shrunk first: a camera photo is several MB and slow to send.
+  const file = await shrinkImage(picked.assets[0]);
   if (file.size && file.size > 5 * 1024 * 1024) {
     throw new Error("That photo is larger than 5 MB. Choose a smaller one.");
   }

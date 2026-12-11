@@ -1,7 +1,6 @@
 import React from "react";
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
   Platform,
   Pressable,
   RefreshControl,
@@ -15,6 +14,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Badge, Button, Card, Divider, Txt, colors } from "@/components/ui";
 import { ScreenHeader } from "@/components/screen-header";
 import { api, type SupportTicket } from "@/lib/api";
+import { KeyboardScroll } from "@/components/keyboard";
 
 /**
  * A delivery partner's support conversations.
@@ -90,11 +90,8 @@ export default function RiderSupportInbox() {
     <SafeAreaView edges={["top"]} className="flex-1 bg-surface-sunken">
       <ScreenHeader title="Message Support" trailing="none" onBack={() => router.back()} />
 
-      <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-        className="flex-1"
-      >
-        <ScrollView
+      <View className="flex-1">
+        <KeyboardScroll
           contentContainerClassName="px-4 pb-10 pt-3"
           keyboardShouldPersistTaps="handled"
           refreshControl={
@@ -228,8 +225,8 @@ export default function RiderSupportInbox() {
               })}
             </Card>
           )}
-        </ScrollView>
-      </KeyboardAvoidingView>
+        </KeyboardScroll>
+      </View>
     </SafeAreaView>
   );
 }

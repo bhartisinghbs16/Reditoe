@@ -15,6 +15,7 @@ import {
   type ViewStyle,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { KeyboardScroll } from "@/components/keyboard";
 import { Ionicons } from "@expo/vector-icons";
 import {
   colors,
@@ -150,14 +151,14 @@ export function Screen({
   contentClassName?: string;
 }) {
   const body = scroll ? (
-    <ScrollView
+    // Keeps the field being typed into above the keyboard.
+    <KeyboardScroll
       className="flex-1"
       contentContainerClassName={`pb-8 ${contentClassName}`}
       showsVerticalScrollIndicator={false}
-      keyboardShouldPersistTaps="handled"
     >
       {children}
-    </ScrollView>
+    </KeyboardScroll>
   ) : (
     <View className={`flex-1 ${contentClassName}`}>{children}</View>
   );
@@ -926,10 +927,17 @@ export function Field({
   secure,
   prefix,
   focusedAccent = "brand",
+  maxLength,
+  autoCapitalize,
+  error,
   className = "",
 }: {
   label?: string;
   placeholder: string;
+  maxLength?: number;
+  autoCapitalize?: "none" | "sentences" | "words" | "characters";
+  /** Shown under the field, which is outlined in red while it is set. */
+  error?: string | null;
   value?: string;
   onChangeText?: (next: string) => void;
   icon?: keyof typeof Ionicons.glyphMap;
@@ -948,13 +956,18 @@ export function Field({
   const [focused, setFocused] = React.useState(false);
 
   return (
+    // min-w-0 so a field sharing a row (Full Name / Date of Birth) can shrink
+    // rather than push its trailing icon past the card edge.
+    <View className={`min-w-0 ${className}`}>
     <View
       style={{
-        borderColor: focused ? accentColor[focusedAccent] : colors.line.default,
+        borderColor: error
+          ? colors.bad.default
+          : focused
+            ? accentColor[focusedAccent]
+            : colors.line.default,
       }}
-      // min-w-0 so a field sharing a row (Full Name / Date of Birth) can shrink
-      // rather than push its trailing icon past the card edge.
-      className={`min-w-0 rounded-tile border bg-surface px-3 ${label ? "py-2" : "py-0"} ${className}`}
+      className={`min-w-0 rounded-tile border bg-surface px-3 ${label ? "py-2" : "py-0"}`}
     >
       {label && (
         <Txt size="tiny" tone="muted" className="mb-0.5">
@@ -992,6 +1005,11 @@ export function Field({
             onBlur={() => setFocused(false)}
             keyboardType={keyboardType}
             secureTextEntry={secure}
+            maxLength={maxLength}
+            autoCapitalize={
+              autoCapitalize ?? (keyboardType === "email-address" || secure ? "none" : undefined)
+            }
+            autoCorrect={keyboardType === "email-address" || secure ? false : undefined}
             className={`flex-1 text-[15px] text-ink ${label ? "py-1" : "h-full"}`}
           />
         )}
@@ -1004,6 +1022,12 @@ export function Field({
           </Pressable>
         )}
       </View>
+    </View>
+      {error ? (
+        <Text style={{ color: colors.bad.default }} className="mt-1 text-[12px]">
+          {error}
+        </Text>
+      ) : null}
     </View>
   );
 }

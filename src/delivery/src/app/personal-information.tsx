@@ -17,6 +17,69 @@ import { PartnerCard } from "@/components/partner-card";
 import type { TintName } from "@/lib/theme";
 import { request } from "@/lib/api";
 import { useStore } from "@/lib/store";
+import {
+  cleanName,
+  cleanPhone,
+  cleanPlace,
+  firstError,
+  nameError,
+  phoneError,
+  placeError,
+} from "@/lib/validation";
+
+/** What each editable field accepts, and what it must be before saving. */
+type EditableField = {
+  key: string;
+  label: string;
+  keyboard?: "default" | "number-pad";
+  clean?: (text: string) => string;
+  check?: (value: string) => string | null;
+  maxLength?: number;
+  autoCapitalize?: "none" | "words" | "characters";
+};
+
+const cleanBloodGroup = (text: string) => text.toUpperCase().replace(/[^ABO+\-]/g, "").slice(0, 3);
+
+const BASIC_FIELDS: EditableField[] = [
+  { key: "name", label: "Full name", clean: cleanName, check: (v) => nameError(v, "full name"), maxLength: 50, autoCapitalize: "words" },
+  {
+    key: "bloodGroup",
+    label: "Blood group",
+    clean: cleanBloodGroup,
+    check: (v) => (!v || /^(A|B|AB|O)[+-]$/.test(v) ? null : "Enter a blood group such as O+ or AB-."),
+    maxLength: 3,
+    autoCapitalize: "characters",
+  },
+  { key: "address", label: "Address", clean: (t) => t.replace(/^ +/, "").slice(0, 200), maxLength: 200 },
+  { key: "city", label: "City", clean: cleanPlace, check: (v) => (v ? placeError(v, "city") : null), maxLength: 40, autoCapitalize: "words" },
+  { key: "state", label: "State", clean: cleanPlace, check: (v) => (v ? placeError(v, "state") : null), maxLength: 40, autoCapitalize: "words" },
+];
+
+const EMERGENCY_FIELDS: EditableField[] = [
+  {
+    key: "emergencyContactName",
+    label: "Contact name",
+    clean: cleanName,
+    check: (v) => nameError(v, "contact name"),
+    maxLength: 50,
+    autoCapitalize: "words",
+  },
+  {
+    key: "emergencyContactPhone",
+    label: "Mobile number",
+    keyboard: "number-pad",
+    clean: cleanPhone,
+    check: (v) => phoneError(v),
+    maxLength: 10,
+  },
+  {
+    key: "emergencyRelationship",
+    label: "Relationship",
+    clean: (t) => cleanName(t, 30),
+    maxLength: 30,
+    autoCapitalize: "words",
+  },
+];
 
 /**
  * Personal Information, reproduced from the reference: three titled cards —
@@ -32,12 +95,14 @@ function Editor({
   onSave,
   saving,
 }: {
-  fields: { key: string; label: string; keyboard?: "default" | "number-pad" }[];
+  fields: EditableField[];
   draft: Record<string, string>;
   setDraft: (next: Record<string, string>) => void;
   onSave: () => void;
   saving: boolean;
 }) {
+  const [tried, setTried] = React.useState(false);
+  const problem = firstError(...fields.map((field) => field.check?.(draft[field.key] ?? "")));
   return (
     <View className="gap-2 pb-3">
       {fields.map((field) => (
@@ -47,12 +112,20 @@ function Editor({
           placeholder={field.label}
           value={draft[field.key] ?? ""}
           keyboardType={field.keyboard}
-          onChangeText={(next) => setDraft({ ...draft, [field.key]: next })}
+          maxLength={field.maxLength}
+          autoCapitalize={field.autoCapitalize}
+          error={tried ? field.check?.(draft[field.key] ?? "") : null}
+          onChangeText={(next) =>
+            setDraft({ ...draft, [field.key]: field.clean ? field.clean(next) : next })
+          }
         />
       ))}
       <Button
         label={saving ? "Saving…" : "Save changes"}
-        onPress={onSave}
+        onPress={() => {
+          setTried(true);
+          if (!problem) onSave();
+        }}
         disabled={saving}
         className="mt-1"
       />
@@ -174,13 +247,7 @@ export default function PersonalInformation() {
               onSave={save}
               draft={draft}
               setDraft={(next) => setDraft(next as typeof draft)}
-              fields={[
-                { key: "name", label: "Full name" },
-                { key: "bloodGroup", label: "Blood group" },
-                { key: "address", label: "Address" },
-                { key: "city", label: "City" },
-                { key: "state", label: "State" },
-              ]}
+              fields={BASIC_FIELDS}
             />
           ) : (
           <Rows
@@ -215,15 +282,7 @@ export default function PersonalInformation() {
               onSave={save}
               draft={draft}
               setDraft={(next) => setDraft(next as typeof draft)}
-              fields={[
-                { key: "emergencyContactName", label: "Contact name" },
-                {
-                  key: "emergencyContactPhone",
-                  label: "Mobile number",
-                  keyboard: "number-pad" as const,
-                },
-                { key: "emergencyRelationship", label: "Relationship" },
-              ]}
+              fields={EMERGENCY_FIELDS}
             />
           ) : (
           <Rows

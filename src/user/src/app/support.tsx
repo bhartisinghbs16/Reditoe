@@ -1,7 +1,6 @@
 import React from "react";
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
   Platform,
   Pressable,
   RefreshControl,
@@ -15,6 +14,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Badge, Button, Card, Divider, EmptyState, Txt, colors } from "@/components/ui";
 import { ScreenHeader } from "@/components/screen-header";
 import { api, ApiError, type SupportTicket } from "@/lib/api";
+import { KeyboardScroll } from "@/components/keyboard";
 
 /**
  * Help & Support.
@@ -120,11 +120,8 @@ export default function SupportScreen() {
         onBack={() => router.back()}
       />
 
-      <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-        className="flex-1"
-      >
-        <ScrollView
+      <View className="flex-1">
+        <KeyboardScroll
           contentContainerClassName="px-4 pb-10 pt-2"
           keyboardShouldPersistTaps="handled"
           refreshControl={
@@ -261,8 +258,8 @@ export default function SupportScreen() {
               })}
             </Card>
           )}
-        </ScrollView>
-      </KeyboardAvoidingView>
+        </KeyboardScroll>
+      </View>
     </SafeAreaView>
   );
 }

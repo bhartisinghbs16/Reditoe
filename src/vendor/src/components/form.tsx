@@ -175,12 +175,17 @@ export function TextField({
   multiline,
   keyboardType,
   secure,
+  autoCapitalize,
+  error,
   className = "",
 }: {
   label?: string;
   required?: boolean;
   hint?: string;
   placeholder: string;
+  autoCapitalize?: "none" | "sentences" | "words" | "characters";
+  /** Shown under the field, which is outlined in red while it is set. */
+  error?: string | null;
   value?: string;
   onChangeText?: (next: string) => void;
   /** Fires when the field loses focus — for fields that tidy their input. */
@@ -196,6 +201,7 @@ export function TextField({
     <View className={className}>
       {label && <FieldLabel label={label} required={required} hint={hint} />}
       <View
+        style={error ? { borderColor: colors.bad.default } : undefined}
         className={`flex-row gap-2 rounded-tile border border-line bg-surface px-3 ${
           multiline ? "py-2.5" : "h-12 items-center"
         }`}
@@ -218,8 +224,10 @@ export function TextField({
           multiline={multiline}
           keyboardType={keyboardType}
           secureTextEntry={secure}
-          autoCapitalize={keyboardType === "email-address" || secure ? "none" : undefined}
-          autoCorrect={secure ? false : undefined}
+          autoCapitalize={
+            autoCapitalize ?? (keyboardType === "email-address" || secure ? "none" : undefined)
+          }
+          autoCorrect={keyboardType === "email-address" || secure ? false : undefined}
           className={`flex-1 text-[14px] text-ink ${multiline ? "min-h-[72px]" : "h-full"}`}
           style={multiline ? { textAlignVertical: "top" } : undefined}
         />
@@ -229,6 +237,11 @@ export function TextField({
           </Txt>
         )}
       </View>
+      {error ? (
+        <Text style={{ color: colors.bad.default }} className="mt-1 text-[12px]">
+          {error}
+        </Text>
+      ) : null}
     </View>
   );
 }

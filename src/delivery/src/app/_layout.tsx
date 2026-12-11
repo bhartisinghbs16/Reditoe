@@ -8,6 +8,7 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { ActivityIndicator } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SessionProvider, useSession } from "@/lib/session";
 import { ApplicationGate } from "@/components/application-gate";
 import { UpdatePrompt } from "@/components/update-prompt";
@@ -93,6 +94,7 @@ export default function RootLayout() {
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
+      <KeyboardProvider>
       <SafeAreaProvider>
         <SessionProvider>
           <StoreProvider>
@@ -110,6 +112,7 @@ export default function RootLayout() {
           </StoreProvider>
         </SessionProvider>
       </SafeAreaProvider>
+      </KeyboardProvider>
     </GestureHandlerRootView>
   );
 }

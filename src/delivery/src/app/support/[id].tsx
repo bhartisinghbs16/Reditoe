@@ -1,7 +1,6 @@
 import React from "react";
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
   Platform,
   Pressable,
   ScrollView,
@@ -14,6 +13,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Badge, Txt, colors } from "@/components/ui";
 import { ScreenHeader } from "@/components/screen-header";
 import { api, type SupportTicket } from "@/lib/api";
+import { KeyboardAvoider } from "@/components/keyboard";
 
 /**
  * One support conversation.
@@ -105,8 +105,8 @@ export default function SupportThread() {
         </View>
       )}
 
-      <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
+      <KeyboardAvoider
+        behavior="padding"
         keyboardVerticalOffset={Platform.OS === "ios" ? 90 : 0}
         className="flex-1"
       >
@@ -184,7 +184,7 @@ export default function SupportThread() {
             </Pressable>
           </View>
         )}
-      </KeyboardAvoidingView>
+      </KeyboardAvoider>
     </SafeAreaView>
   );
 }

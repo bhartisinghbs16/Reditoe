@@ -6,6 +6,8 @@ import { Card, Txt, colors } from "@/components/ui";
 import { ScreenHeader } from "@/components/screen-header";
 import { useStore } from "@/lib/store";
 import { api } from "@/lib/api";
+import { KeyboardScroll } from "@/components/keyboard";
+import { cleanName, nameError } from "@/lib/validation";
 
 /**
  * Personal information.
@@ -70,8 +72,9 @@ export default function ProfileScreen() {
   const [saving, setSaving] = React.useState(false);
 
   const save = async () => {
-    if (!name.trim()) {
-      Alert.alert("Name needed", "Please enter your name.");
+    const problem = nameError(name);
+    if (problem) {
+      Alert.alert("Check your name", problem);
       return;
     }
     setSaving(true);
@@ -96,9 +99,14 @@ export default function ProfileScreen() {
     <SafeAreaView edges={["top"]} className="flex-1 bg-surface">
       <ScreenHeader title="Personal Information" subtitle="Your name, phone and email" />
 
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerClassName="pb-10">
+      <KeyboardScroll showsVerticalScrollIndicator={false} contentContainerClassName="pb-10">
         <Card className="mx-4 mt-1 p-4">
-          <Field label="Full name" value={name} onChangeText={setName} placeholder="Your name" />
+          <Field
+            label="Full name"
+            value={name}
+            onChangeText={(next) => setName(cleanName(next))}
+            placeholder="Your name"
+          />
           <Field
             label="Mobile number"
             value={customer.phone ?? ""}
@@ -125,7 +133,7 @@ export default function ProfileScreen() {
             </Txt>
           </Pressable>
         </Card>
-      </ScrollView>
+      </KeyboardScroll>
     </SafeAreaView>
   );
 }

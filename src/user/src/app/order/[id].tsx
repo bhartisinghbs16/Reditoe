@@ -27,6 +27,7 @@ import { addressTypeStyle } from "@/lib/data";
 import { LiveMap, type Coordinate } from "@/components/live-map";
 import { api } from "@/lib/api";
 import { useStore } from "@/lib/store";
+import { KeyboardScroll } from "@/components/keyboard";
 
 /**
  * "Order Details", copied from the reference: the status card with its
@@ -291,7 +292,7 @@ export default function OrderDetailScreen() {
         }
       />
 
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerClassName="pb-10">
+      <KeyboardScroll showsVerticalScrollIndicator={false} contentContainerClassName="pb-10">
         {/* Status */}
         <Card className="mx-4 mt-1 p-4">
           <View className="flex-row items-start gap-3">
@@ -779,7 +780,7 @@ export default function OrderDetailScreen() {
         )}
 
         <Divider className="mx-4 mt-6" />
-      </ScrollView>
+      </KeyboardScroll>
     </SafeAreaView>
   );
 }

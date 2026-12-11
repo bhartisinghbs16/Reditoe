@@ -38,6 +38,7 @@ import {
   type ItemVariantGroup,
   type MenuItem,
 } from "@/lib/store";
+import { KeyboardScroll } from "@/components/keyboard";
 
 /**
  * Add / Edit Menu Item — a copy of the reference five-step wizard.
@@ -1435,7 +1436,7 @@ function ItemForm({ existing }: { existing?: MenuItem }) {
         </View>
       )}
 
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerClassName="px-4 pb-6 pt-3">
+      <KeyboardScroll showsVerticalScrollIndicator={false} contentContainerClassName="px-4 pb-6 pt-3">
         {step === 0 && (
           <ItemDetailsStep
             name={name}
@@ -1505,7 +1506,7 @@ function ItemForm({ existing }: { existing?: MenuItem }) {
             availableTo={availableTo}
           />
         )}
-      </ScrollView>
+      </KeyboardScroll>
 
       <View className="flex-row gap-2.5 border-t border-line bg-surface px-4 pb-6 pt-3">
         {/*

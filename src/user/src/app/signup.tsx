@@ -2,7 +2,6 @@ import React from "react";
 import {
   Alert,
   Image,
-  KeyboardAvoidingView,
   Platform,
   Pressable,
   ScrollView,
@@ -19,6 +18,8 @@ import { ScreenHeader } from "@/components/screen-header";
 import { formatDateInput, isoFromDDMMYYYY } from "@/lib/format";
 import { useStore } from "@/lib/store";
 import type { ProfilePhoto } from "@/lib/api";
+import { KeyboardScroll } from "@/components/keyboard";
+import { cleanEmail, cleanName, emailError, nameError } from "@/lib/validation";
 
 /**
  * Finishing signing up.
@@ -33,7 +34,6 @@ import type { ProfilePhoto } from "@/lib/api";
  * in hand.
  */
 
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function Field({
   label,
@@ -118,9 +118,16 @@ export default function SignUpScreen() {
   }, [pendingSignup, signedIn, router]);
 
   const dobIso = isoFromDDMMYYYY(dob);
+  /** A date that parses but has not happened yet is still not a birthday. */
+  const dobProblem =
+    dob.length === 10 && !dobIso
+      ? "Enter a real date, as DD/MM/YYYY."
+      : dobIso && new Date(dobIso) > new Date()
+        ? "Your date of birth can't be in the future."
+        : null;
 
   const ready = Boolean(
-    photo && name.trim().length >= 2 && EMAIL.test(email.trim()) && dobIso && agreed
+    photo && !nameError(name) && !emailError(email) && dobIso && !dobProblem && agreed
   );
 
   /** Gives the customer a way back to the number rather than a dead end. */
@@ -200,11 +207,8 @@ export default function SignUpScreen() {
         onBack={back}
       />
 
-      <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-        className="flex-1"
-      >
-        <ScrollView
+      <View className="flex-1">
+        <KeyboardScroll
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
           contentContainerClassName="pb-10"
@@ -261,18 +265,20 @@ export default function SignUpScreen() {
             <Field
               label="Full name"
               value={name}
-              onChange={setName}
+              onChange={(next) => setName(cleanName(next))}
               placeholder="Mohan Kumar"
               autoCapitalize="words"
+              maxLength={50}
+              problem={name.trim() ? nameError(name, "full name") : null}
             />
 
             <Field
               label="Email"
               value={email}
-              onChange={setEmail}
+              onChange={(next) => setEmail(cleanEmail(next))}
               placeholder="you@example.com"
               keyboard="email-address"
-              problem={email.trim() && !EMAIL.test(email.trim()) ? "That email does not look right." : null}
+              problem={email.trim() && emailError(email) ? "That email does not look right." : null}
             />
 
             <Field
@@ -282,13 +288,13 @@ export default function SignUpScreen() {
               placeholder="DD/MM/YYYY"
               keyboard="number-pad"
               maxLength={10}
-              problem={dob.length === 10 && !dobIso ? "Enter a real date, as DD/MM/YYYY." : null}
+              problem={dobProblem}
             />
 
             <Field
               label="Referral code (optional)"
               value={referral}
-              onChange={(next) => setReferral(next.toUpperCase())}
+              onChange={(next) => setReferral(next.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12))}
               placeholder="Have one? Enter it here"
               autoCapitalize="characters"
             />
@@ -343,8 +349,8 @@ export default function SignUpScreen() {
               </Txt>
             </Pressable>
           </Card>
-        </ScrollView>
-      </KeyboardAvoidingView>
+        </KeyboardScroll>
+      </View>
     </SafeAreaView>
   );
 }

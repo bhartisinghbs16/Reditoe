@@ -7,6 +7,7 @@ import * as SplashScreen from "expo-splash-screen";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { KeyboardProvider } from "react-native-keyboard-controller";
 import { StoreProvider, useStore } from "@/lib/store";
 import { ApplicationGate } from "@/components/application-gate";
 import { UpdatePrompt } from "@/components/update-prompt";
@@ -62,6 +63,7 @@ export default function RootLayout() {
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
+      <KeyboardProvider>
       <SafeAreaProvider>
         <StoreProvider>
           <StatusBar style="dark" />
@@ -77,6 +79,7 @@ export default function RootLayout() {
           <UpdatePrompt />
         </StoreProvider>
       </SafeAreaProvider>
+      </KeyboardProvider>
     </GestureHandlerRootView>
   );
 }

@@ -7,6 +7,7 @@ import { TextField } from "@/components/form";
 import { ScreenHeader } from "@/components/screen-header";
 import { api } from "@/lib/api";
 import { useStore } from "@/lib/store";
+import { KeyboardScroll } from "@/components/keyboard";
 
 /**
  * Create an offer.
@@ -107,7 +108,7 @@ export default function NewOffer() {
   return (
     <SafeAreaView edges={["top"]} className="flex-1 bg-surface">
       <ScreenHeader title="Create Offer" />
-      <ScrollView contentContainerClassName="px-4 pb-28 pt-3">
+      <KeyboardScroll contentContainerClassName="px-4 pb-28 pt-3">
         <Card className="p-4">
           <TextField
             label="Offer code"
@@ -188,7 +189,7 @@ export default function NewOffer() {
             {problem}
           </Txt>
         )}
-      </ScrollView>
+      </KeyboardScroll>
 
       <View className="absolute inset-x-0 bottom-0 border-t border-line bg-surface px-4 pb-6 pt-3">
         <Button

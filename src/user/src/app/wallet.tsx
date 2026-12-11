@@ -25,6 +25,7 @@ import { api } from "@/lib/api";
 import { accents } from "@/lib/theme";
 import { walletTransactions as sampleTransactions } from "@/lib/data";
 import { useStore } from "@/lib/store";
+import { KeyboardScroll } from "@/components/keyboard";
 
 /**
  * "Reditoe Wallet", copied from the reference: the pink balance card, the four
@@ -163,7 +164,7 @@ export default function WalletScreen() {
         right={<HeaderAction icon="help-circle-outline" label="Wallet Help" />}
       />
 
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerClassName="pb-10">
+      <KeyboardScroll showsVerticalScrollIndicator={false} contentContainerClassName="pb-10">
         {/* Balance */}
         <View className="mx-4 mt-1 flex-row items-center gap-3 rounded-card bg-brand-50 p-4">
           <Ionicons name="wallet" size={52} color={colors.brand[600]} />
@@ -287,7 +288,8 @@ export default function WalletScreen() {
               </Txt>
               <TextInput
                 value={topUpAmount}
-                onChangeText={setTopUpAmount}
+                onChangeText={(next) => setTopUpAmount(next.replace(/\D/g, "").replace(/^0+/, "").slice(0, 5))}
+                maxLength={5}
                 keyboardType="number-pad"
                 placeholder="Other amount"
                 placeholderTextColor={colors.ink.faint}
@@ -394,7 +396,7 @@ export default function WalletScreen() {
             title="Reditoe Money can be used to pay for orders, delivery fees and more."
           />
         </View>
-      </ScrollView>
+      </KeyboardScroll>
 
       {/* The phone's payment sheet, as the checkout screen uses. */}
       <RazorpayCheckout

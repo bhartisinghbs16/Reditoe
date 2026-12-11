@@ -1,7 +1,6 @@
 import React from "react";
 import {
   Image,
-  KeyboardAvoidingView,
   Platform,
   Pressable,
   ScrollView,
@@ -15,6 +14,7 @@ import { Card, Note, Txt, colors } from "@/components/ui";
 import { ScreenHeader } from "@/components/screen-header";
 import { hero } from "@/lib/images";
 import { useStore } from "@/lib/store";
+import { KeyboardScroll } from "@/components/keyboard";
 
 /**
  * Sign in, or sign up - the same screen, because it is the same first step.
@@ -259,11 +259,8 @@ export default function SignInScreen() {
         code box (and the button under it) rides up above the keyboard instead
         of being hidden behind it.
       */}
-      <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
-        className="flex-1"
-      >
-      <ScrollView
+      <View className="flex-1">
+      <KeyboardScroll
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ flexGrow: 1 }}
@@ -419,8 +416,8 @@ export default function SignInScreen() {
           </Txt>
         </Card>
       </View>
-      </ScrollView>
-      </KeyboardAvoidingView>
+      </KeyboardScroll>
+      </View>
     </SafeAreaView>
   );
 }

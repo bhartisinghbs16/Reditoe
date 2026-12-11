@@ -20,6 +20,7 @@ import { ScreenHeader } from "@/components/screen-header";
 import { PartnerCard } from "@/components/partner-card";
 import { docTone, type TintName } from "@/lib/theme";
 import { uploadForm } from "@/lib/api";
+import { shrinkImage } from "@/lib/shrink-image";
 import { useStore } from "@/lib/store";
 
 /**
@@ -62,8 +63,9 @@ export default function Documents() {
       });
       if (picked.canceled || !picked.assets?.[0]) return;
 
-      const file = picked.assets[0];
       setBusy(true);
+      // A camera photo is several MB; shrunk first so it goes up quickly.
+      const file = await shrinkImage(picked.assets[0]);
 
       const body = new FormData();
       if (file.file) {

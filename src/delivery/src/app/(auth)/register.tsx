@@ -1,5 +1,5 @@
 import React from "react";
-import { ActivityIndicator, Pressable, ScrollView, View } from "react-native";
+import { ActivityIndicator, Keyboard, Pressable, ScrollView, View } from "react-native";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import * as DocumentPicker from "expo-document-picker";
@@ -17,6 +17,30 @@ import {
   colors,
 } from "@/components/ui";
 import { VerifiedField } from "@/components/verified-field";
+import { KeyboardScroll, type KeyboardScrollRef } from "@/components/keyboard";
+import { shrinkImage } from "@/lib/shrink-image";
+import {
+  accountNumberError,
+  bankNameError,
+  cleanAccountNumber,
+  cleanBankName,
+  cleanIfsc,
+  cleanName,
+  cleanPhone,
+  cleanPincode,
+  cleanPlace,
+  cleanTitle,
+  cleanVehicleNumber,
+  firstError,
+  formatVehicleNumber,
+  ifscError,
+  nameError,
+  phoneError,
+  pincodeError,
+  placeError,
+  titleError,
+  vehicleNumberError,
+} from "@/lib/validation";
 import { request, uploadForm } from "@/lib/api";
 import {
   EMPTY_DRAFT,
@@ -135,6 +159,25 @@ function isoFromDDMMYYYY(value: string): string | null {
   return `${yyyy}-${mm}-${dd}`;
 }
 
+/** Whole years between an ISO date of birth and today. */
+function ageFrom(iso: string): number {
+  const [yyyy, mm, dd] = iso.split("-").map(Number);
+  const today = new Date();
+  let age = today.getFullYear() - yyyy;
+  if (today.getMonth() + 1 < mm || (today.getMonth() + 1 === mm && today.getDate() < dd)) age -= 1;
+  return age;
+}
+
+/**
+ * Sends a few at a time rather than one after another: with six documents the
+ * one-by-one loop was most of the wait after Submit.
+ */
+async function inBatches<T>(items: T[], size: number, run: (item: T) => Promise<void>) {
+  for (let start = 0; start < items.length; start += size) {
+    await Promise.all(items.slice(start, start + size).map(run));
+  }
+}
+
 /**
  * Who an emergency contact can be, as the client specified them.
  *
@@ -167,6 +210,14 @@ export default function RiderRegister() {
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [done, setDone] = React.useState(false);
+  /** What Submit is doing right now, so a long wait says why. */
+  const [progress, setProgress] = React.useState<string | null>(null);
+  /**
+   * Inline field messages appear once Continue has been pressed on a step,
+   * not while the rider is still typing the first letter.
+   */
+  const [tried, setTried] = React.useState(false);
+  const scroller = React.useRef<KeyboardScrollRef>(null);
 
   /**
    * Holds the documents the rider has chosen, until there is an account to
@@ -217,9 +268,19 @@ export default function RiderRegister() {
     []
   );
 
+  /**
+   * Moves between steps straight away.
+   *
+   * The keyboard is closed and the new step is shown from its top. Before,
+   * the page stayed scrolled to where the buttons were, so the next step
+   * appeared off screen and Continue looked as if it had done nothing.
+   */
   const goto = (next: number) => {
+    Keyboard.dismiss();
     setError(null);
+    setTried(false);
     setStep(next);
+    scroller.current?.scrollTo({ y: 0, animated: false });
     if (draft) void saveDraft({ ...draft, step: next });
   };
 
@@ -253,16 +314,30 @@ export default function RiderRegister() {
       });
       if (picked.canceled || !picked.assets?.[0]) return;
 
-      const file = picked.assets[0];
-      if (!file.file && !file.uri) {
+      const original = picked.assets[0];
+      if (!original.file && !original.uri) {
         throw new Error("That file could not be read. Please choose it again.");
       }
+      // Shrunk now, while the rider carries on, so Submit only has to send it.
+      const file = await shrinkImage(original);
 
       setPendingDocs((current) => ({ ...current, [type]: file }));
       set("documents", { ...draft.documents, [type]: file.name ?? label });
     } catch (reason: any) {
       setError(reason?.message ?? `Could not read your ${label}.`);
     }
+  };
+
+  /** Takes a chosen document back off the application, to choose again. */
+  const removeDocument = (type: string) => {
+    setPendingDocs((current) => {
+      const next = { ...current };
+      delete next[type];
+      return next;
+    });
+    const documents = { ...draft.documents };
+    delete documents[type];
+    set("documents", documents);
   };
 
   /**
@@ -299,6 +374,7 @@ export default function RiderRegister() {
   const submit = async () => {
     setBusy(true);
     setError(null);
+    setProgress("Creating your account…");
     try {
       await request("/rider/register", {
         method: "POST",
@@ -350,7 +426,7 @@ export default function RiderRegister() {
           vehicleBrand: draft.vehicleBrand,
           vehicleModel: draft.vehicleModel,
           vehicleName: `${draft.vehicleBrand} ${draft.vehicleModel}`.trim(),
-          vehicleNumber: draft.vehicleNumber,
+          vehicleNumber: cleanVehicleNumber(draft.vehicleNumber),
 
           accountHolderName: draft.accountHolderName,
           bankName: draft.bankName,
@@ -365,15 +441,24 @@ export default function RiderRegister() {
        * `isProfileComplete` false and no papers on file.
        */
       const failed: string[] = [];
-      for (const doc of DOCUMENTS) {
-        const file = pendingDocs[doc.type];
-        if (!file) continue;
+      const toSend = DOCUMENTS.filter((doc) => pendingDocs[doc.type]);
+      let sent = 0;
+      setProgress(`Uploading documents (0/${toSend.length})…`);
+      await inBatches(toSend, 3, async (doc) => {
         try {
-          await sendDocument(doc.type, file);
+          await sendDocument(doc.type, pendingDocs[doc.type]);
         } catch {
-          failed.push(doc.label);
+          // One more try: a dropped connection mid-upload is the usual cause.
+          try {
+            await sendDocument(doc.type, pendingDocs[doc.type]);
+          } catch {
+            failed.push(doc.label);
+            return;
+          }
         }
-      }
+        sent += 1;
+        setProgress(`Uploading documents (${sent}/${toSend.length})…`);
+      });
 
       if (failed.length > 0) {
         throw new Error(
@@ -382,6 +467,7 @@ export default function RiderRegister() {
         );
       }
 
+      setProgress("Finishing up…");
       await request("/rider/register/finalize", {
         method: "POST",
         anonymous: true,
@@ -394,6 +480,7 @@ export default function RiderRegister() {
       setError(reason?.message ?? "Could not submit your application.");
     } finally {
       setBusy(false);
+      setProgress(null);
     }
   };
 
@@ -428,52 +515,80 @@ export default function RiderRegister() {
   const requiredDocs = DOCUMENTS.filter((doc) => doc.required);
   const docsDone = requiredDocs.every((doc) => draft.documents[doc.type]);
 
+  const dobIso = isoFromDDMMYYYY(draft.dateOfBirth);
+  const dobError = !draft.dateOfBirth.trim()
+    ? "Enter your date of birth."
+    : !dobIso
+      ? "Enter your date of birth as DD/MM/YYYY."
+      : ageFrom(dobIso) < 18
+        ? "You must be at least 18 years old to deliver with Reditoe."
+        : ageFrom(dobIso) > 80
+          ? "Check your date of birth."
+          : null;
+  const emergencyPhoneError =
+    phoneError(draft.emergencyContactPhone, "emergency contact number") ??
+    (draft.emergencyContactPhone === draft.phone
+      ? "Your emergency contact must be someone else's number."
+      : null);
+
   /** What is missing on the step being shown, or null. */
   const problem = (() => {
     if (step === 0) {
-      /*
-       * The email address has to be proved before the rider goes any further,
-       * so a signup cannot be finished against one that belongs to somebody
-       * else. The mobile number already was, by signing in with it.
-       */
-      if (!emailProof) return "Verify your email address to continue.";
-      if (!draft.dateOfBirth.trim()) return "Enter your date of birth.";
-      if (!isoFromDDMMYYYY(draft.dateOfBirth))
-        return "Enter your date of birth as DD/MM/YYYY.";
-      if (!draft.emergencyContactName.trim()) return "Enter an emergency contact name.";
-      if (!/^[6-9]\d{9}$/.test(draft.emergencyContactPhone.replace(/\D/g, "").slice(-10)))
-        return "Enter a valid emergency contact number.";
+      return firstError(
+        nameError(draft.name, "full name"),
+        /*
+         * The email address has to be proved before the rider goes any further,
+         * so a signup cannot be finished against one that belongs to somebody
+         * else. The mobile number already was, by signing in with it.
+         */
+        !emailProof ? "Verify your email address to continue." : null,
+        dobError,
+        nameError(draft.emergencyContactName, "emergency contact name"),
+        emergencyPhoneError,
+        !draft.emergencyRelationship ? "Choose your emergency contact's relationship to you." : null
+      );
     }
     if (step === 1) {
-      if (!draft.address.trim()) return "Enter your address.";
-      if (!draft.city.trim()) return "Enter your city.";
-      if (!draft.state.trim()) return "Enter your state.";
-      if (draft.pincode.trim().length !== 6) return "Enter a six-digit pincode.";
-      // Only checked when it is a second address; otherwise it is the one above.
-      if (!draft.communicationSameAsAddress) {
-        if (!draft.communicationAddress.trim())
-          return "Enter your communication address, or tick the box above.";
-        if (!draft.communicationCity.trim()) return "Enter the communication city.";
-        if (!draft.communicationState.trim()) return "Enter the communication state.";
-        if (draft.communicationPincode.trim().length !== 6)
-          return "Enter a six-digit communication pincode.";
-      }
+      return firstError(
+        !draft.address.trim() ? "Enter your address." : null,
+        placeError(draft.city, "city"),
+        placeError(draft.state, "state"),
+        pincodeError(draft.pincode),
+        // Only checked when it is a second address; otherwise it is the one above.
+        ...(draft.communicationSameAsAddress
+          ? []
+          : [
+              !draft.communicationAddress.trim()
+                ? "Enter your communication address, or tick the box above."
+                : null,
+              placeError(draft.communicationCity, "communication city"),
+              placeError(draft.communicationState, "communication state"),
+              pincodeError(draft.communicationPincode),
+            ])
+      );
     }
     if (step === 2) {
-      if (!draft.vehicleNumber.trim()) return "Enter your vehicle number.";
-      if (!draft.vehicleBrand.trim() || !draft.vehicleModel.trim())
-        return "Enter your vehicle's make and model.";
-      if (!docsDone) return "Upload the required documents.";
+      return firstError(
+        titleError(draft.vehicleBrand, "vehicle make"),
+        titleError(draft.vehicleModel, "vehicle model"),
+        vehicleNumberError(draft.vehicleNumber),
+        !docsDone ? "Upload the required documents." : null
+      );
     }
     if (step === 3) {
-      if (!draft.accountHolderName.trim()) return "Enter the account holder's name.";
-      if (!draft.bankName.trim()) return "Enter your bank's name.";
-      if (draft.accountNumber.length < 6) return "Enter your account number.";
-      if (!draft.ifscCode.trim()) return "Enter the IFSC code.";
-      if (!draft.accountType) return "Choose an account type.";
+      return firstError(
+        nameError(draft.accountHolderName, "account holder name"),
+        bankNameError(draft.bankName),
+        accountNumberError(draft.accountNumber),
+        ifscError(draft.ifscCode),
+        !draft.accountType ? "Choose an account type." : null
+      );
     }
     return null;
   })();
+
+  /** Shown under a field once Continue has been tried on its step. */
+  const show = (message: string | null) => (tried ? message : null);
 
   return (
     <SafeAreaView edges={["top"]} className="flex-1 bg-surface-sunken">
@@ -498,7 +613,7 @@ export default function RiderRegister() {
         ))}
       </View>
 
-      <ScrollView contentContainerClassName="p-4 pb-10">
+      <KeyboardScroll ref={scroller} contentContainerClassName="p-4 pb-10">
         {error && (
           <View className="mb-3">
             <NoteBar tone="red" icon="alert-circle" detail={error} />
@@ -510,8 +625,11 @@ export default function RiderRegister() {
             <Field
               label="Full name"
               value={draft.name}
-              onChangeText={(next) => set("name", next)}
+              onChangeText={(next) => set("name", cleanName(next))}
               placeholder="As it appears on your ID"
+              maxLength={50}
+              autoCapitalize="words"
+              error={show(nameError(draft.name, "full name"))}
             />
             {/*
               The number the rider signed in with: verified by the code that
@@ -556,6 +674,8 @@ export default function RiderRegister() {
               onChangeText={(next) => set("dateOfBirth", formatDateInput(next))}
               placeholder="DD/MM/YYYY"
               keyboardType="number-pad"
+              maxLength={10}
+              error={show(dobError)}
             />
             <Txt size="tiny" tone="muted" className="mb-1 mt-3">
               Gender
@@ -570,15 +690,20 @@ export default function RiderRegister() {
               <Field
                 label="Name"
                 value={draft.emergencyContactName}
-                onChangeText={(next) => set("emergencyContactName", next)}
+                onChangeText={(next) => set("emergencyContactName", cleanName(next))}
                 placeholder="Who should we call"
+                maxLength={50}
+                autoCapitalize="words"
+                error={show(nameError(draft.emergencyContactName, "emergency contact name"))}
               />
               <Field
                 label="Their number"
                 value={draft.emergencyContactPhone}
-                onChangeText={(next) => set("emergencyContactPhone", next)}
+                onChangeText={(next) => set("emergencyContactPhone", cleanPhone(next))}
                 placeholder="9123456789"
                 keyboardType="number-pad"
+                maxLength={10}
+                error={show(emergencyPhoneError)}
               />
               {/*
                 Chosen from a list rather than typed. "Wife", "wife" and
@@ -613,33 +738,44 @@ export default function RiderRegister() {
               <Field
                 label="Address"
                 value={draft.address}
-                onChangeText={(next) => set("address", next)}
+                onChangeText={(next) => set("address", next.replace(/^ +/, ""))}
                 placeholder="House, street, area"
+                maxLength={200}
+                error={show(!draft.address.trim() ? "Enter your address." : null)}
               />
               <Field
                 label="City"
                 value={draft.city}
-                onChangeText={(next) => set("city", next)}
+                onChangeText={(next) => set("city", cleanPlace(next))}
                 placeholder="Tirupati"
+                maxLength={40}
+                autoCapitalize="words"
+                error={show(placeError(draft.city, "city"))}
               />
               <Field
                 label="Landmark"
                 value={draft.landmark}
-                onChangeText={(next) => set("landmark", next)}
+                onChangeText={(next) => set("landmark", next.replace(/^ +/, ""))}
                 placeholder="Near the railway station"
+                maxLength={80}
               />
               <Field
                 label="State"
                 value={draft.state}
-                onChangeText={(next) => set("state", next)}
+                onChangeText={(next) => set("state", cleanPlace(next))}
                 placeholder="Andhra Pradesh"
+                maxLength={40}
+                autoCapitalize="words"
+                error={show(placeError(draft.state, "state"))}
               />
               <Field
                 label="Pincode"
                 value={draft.pincode}
-                onChangeText={(next) => set("pincode", next.replace(/[^0-9]/g, "").slice(0, 6))}
+                onChangeText={(next) => set("pincode", cleanPincode(next))}
                 placeholder="517501"
                 keyboardType="number-pad"
+                maxLength={6}
+                error={show(pincodeError(draft.pincode))}
               />
             </Panel>
 
@@ -673,35 +809,46 @@ export default function RiderRegister() {
                   <Field
                     label="Address"
                     value={draft.communicationAddress}
-                    onChangeText={(next) => set("communicationAddress", next)}
+                    onChangeText={(next) => set("communicationAddress", next.replace(/^ +/, ""))}
                     placeholder="House, street, area"
+                    maxLength={200}
+                    error={show(
+                      !draft.communicationAddress.trim() ? "Enter your communication address." : null
+                    )}
                   />
                   <Field
                     label="City"
                     value={draft.communicationCity}
-                    onChangeText={(next) => set("communicationCity", next)}
+                    onChangeText={(next) => set("communicationCity", cleanPlace(next))}
                     placeholder="Tirupati"
+                    maxLength={40}
+                    autoCapitalize="words"
+                    error={show(placeError(draft.communicationCity, "city"))}
                   />
                   <Field
                     label="Landmark"
                     value={draft.communicationLandmark}
-                    onChangeText={(next) => set("communicationLandmark", next)}
+                    onChangeText={(next) => set("communicationLandmark", next.replace(/^ +/, ""))}
                     placeholder="Near the railway station"
+                    maxLength={80}
                   />
                   <Field
                     label="State"
                     value={draft.communicationState}
-                    onChangeText={(next) => set("communicationState", next)}
+                    onChangeText={(next) => set("communicationState", cleanPlace(next))}
                     placeholder="Andhra Pradesh"
+                    maxLength={40}
+                    autoCapitalize="words"
+                    error={show(placeError(draft.communicationState, "state"))}
                   />
                   <Field
                     label="Pincode"
                     value={draft.communicationPincode}
-                    onChangeText={(next) =>
-                      set("communicationPincode", next.replace(/[^0-9]/g, "").slice(0, 6))
-                    }
+                    onChangeText={(next) => set("communicationPincode", cleanPincode(next))}
                     placeholder="517501"
                     keyboardType="number-pad"
+                    maxLength={6}
+                    error={show(pincodeError(draft.communicationPincode))}
                   />
                 </View>
               )}
@@ -723,20 +870,33 @@ export default function RiderRegister() {
               <Field
                 label="Make"
                 value={draft.vehicleBrand}
-                onChangeText={(next) => set("vehicleBrand", next)}
+                onChangeText={(next) => set("vehicleBrand", cleanTitle(next, 30))}
                 placeholder="Honda"
+                maxLength={30}
+                autoCapitalize="words"
+                error={show(titleError(draft.vehicleBrand, "vehicle make"))}
               />
               <Field
                 label="Model"
                 value={draft.vehicleModel}
-                onChangeText={(next) => set("vehicleModel", next)}
+                onChangeText={(next) => set("vehicleModel", cleanTitle(next, 30))}
                 placeholder="Activa 6G"
+                maxLength={30}
+                error={show(titleError(draft.vehicleModel, "vehicle model"))}
               />
+              {/*
+                Letters and digits only, upper-cased as typed, and checked
+                against the RTO format (AP03BX4417, or 22BH1234AA for the
+                Bharat series) before the step can be left.
+              */}
               <Field
                 label="Number plate"
                 value={draft.vehicleNumber}
-                onChangeText={(next) => set("vehicleNumber", next.toUpperCase())}
-                placeholder="AP 03 BX 4417"
+                onChangeText={(next) => set("vehicleNumber", cleanVehicleNumber(next))}
+                placeholder="AP03BX4417"
+                autoCapitalize="characters"
+                maxLength={10}
+                error={show(vehicleNumberError(draft.vehicleNumber))}
               />
             </Panel>
 
@@ -765,13 +925,28 @@ export default function RiderRegister() {
                       </View>
                       {/* "Choose", not "Upload": the file goes up with the
                           application, once there is an account to attach it to. */}
-                      <Button
-                        label={uploaded ? "Replace" : "Choose"}
-                        variant="outline"
-                        accent="brand"
-                        size="sm"
-                        onPress={() => void chooseDocument(doc.type, doc.label)}
-                      />
+                      <View className="items-end gap-1.5">
+                        <Button
+                          label={uploaded ? "Replace" : "Choose"}
+                          variant="outline"
+                          accent="brand"
+                          size="sm"
+                          onPress={() => void chooseDocument(doc.type, doc.label)}
+                        />
+                        {uploaded && (
+                          <Pressable
+                            onPress={() => removeDocument(doc.type)}
+                            hitSlop={8}
+                            accessibilityLabel={`Remove ${doc.label}`}
+                            className="flex-row items-center gap-1 px-1 py-1 active:opacity-60"
+                          >
+                            <Ionicons name="trash-outline" size={14} color={colors.bad.default} />
+                            <Txt size="tiny" weight="semibold" tone="brand">
+                              Remove
+                            </Txt>
+                          </Pressable>
+                        )}
+                      </View>
                     </View>
                   );
                 })}
@@ -785,27 +960,38 @@ export default function RiderRegister() {
             <Field
               label="Account holder name"
               value={draft.accountHolderName}
-              onChangeText={(next) => set("accountHolderName", next)}
+              onChangeText={(next) => set("accountHolderName", cleanName(next))}
               placeholder="As it appears at the bank"
+              maxLength={50}
+              autoCapitalize="words"
+              error={show(nameError(draft.accountHolderName, "account holder name"))}
             />
             <Field
               label="Bank name"
               value={draft.bankName}
-              onChangeText={(next) => set("bankName", next)}
+              onChangeText={(next) => set("bankName", cleanBankName(next))}
               placeholder="State Bank of India"
+              maxLength={60}
+              autoCapitalize="words"
+              error={show(bankNameError(draft.bankName))}
             />
             <Field
               label="Account number"
               value={draft.accountNumber}
-              onChangeText={(next) => set("accountNumber", next.replace(/\D/g, ""))}
-              placeholder="Account number"
+              onChangeText={(next) => set("accountNumber", cleanAccountNumber(next))}
+              placeholder="9 to 18 digits"
               keyboardType="number-pad"
+              maxLength={18}
+              error={show(accountNumberError(draft.accountNumber))}
             />
             <Field
               label="IFSC code"
               value={draft.ifscCode}
-              onChangeText={(next) => set("ifscCode", next.toUpperCase().replace(/\s/g, ""))}
+              onChangeText={(next) => set("ifscCode", cleanIfsc(next))}
               placeholder="SBIN0001234"
+              autoCapitalize="characters"
+              maxLength={11}
+              error={show(ifscError(draft.ifscCode))}
             />
             <Txt size="tiny" tone="muted" className="mb-1 mt-3">
               Account type
@@ -836,7 +1022,10 @@ export default function RiderRegister() {
                   ["Emergency contact", `${draft.emergencyContactName} · ${draft.emergencyContactPhone}`],
                   ["Address", `${draft.address}, ${draft.city}`],
                   ["Location", draft.latitude ? "Captured" : "Not captured"],
-                  ["Vehicle", `${draft.vehicleBrand} ${draft.vehicleModel} · ${draft.vehicleNumber}`],
+                  [
+                    "Vehicle",
+                    `${draft.vehicleBrand} ${draft.vehicleModel} · ${formatVehicleNumber(draft.vehicleNumber)}`,
+                  ],
                   ["Documents", `${Object.keys(draft.documents).length} uploaded`],
                   ["Bank", `${draft.bankName} · ${draft.accountNumber.slice(-4).padStart(8, "•")}`],
                 ].map(([label, value]) => (
@@ -862,7 +1051,7 @@ export default function RiderRegister() {
         */}
         {problem && (
           <View className="mt-3">
-            <NoteBar tone="amber" icon="information-circle" detail={problem} />
+            <NoteBar tone={tried ? "red" : "amber"} icon="information-circle" detail={problem} />
           </View>
         )}
 
@@ -876,17 +1065,40 @@ export default function RiderRegister() {
               onPress={() => goto(step - 1)}
             />
           )}
+          {/*
+            Not greyed out while something is missing: a button that ignores
+            the tap reads as slow or broken. Pressing it points at what is
+            wrong instead, field by field.
+          */}
           <Button
             label={
-              busy ? "Submitting…" : step === STEPS.length - 1 ? "Submit application" : "Continue"
+              busy
+                ? progress ?? "Submitting…"
+                : step === STEPS.length - 1
+                  ? "Submit application"
+                  : "Continue"
             }
             accent="brand"
             className="flex-[1.6]"
-            disabled={Boolean(problem) || busy}
-            onPress={() => (step === STEPS.length - 1 ? void submit() : goto(step + 1))}
+            loading={busy}
+            disabled={busy}
+            onPress={() => {
+              Keyboard.dismiss();
+              if (problem) {
+                setTried(true);
+                return;
+              }
+              if (step === STEPS.length - 1) void submit();
+              else goto(step + 1);
+            }}
           />
         </View>
-      </ScrollView>
+        {busy && (
+          <Txt size="tiny" tone="muted" className="mt-2 text-center">
+            Please keep the app open until your application is sent.
+          </Txt>
+        )}
+      </KeyboardScroll>
     </SafeAreaView>
   );
 }

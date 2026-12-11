@@ -5,6 +5,7 @@ import { Button, Card, Divider, Toggle, Txt, colors } from "@/components/ui";
 import { ScreenHeader } from "@/components/screen-header";
 import { api } from "@/lib/api";
 import { useStore } from "@/lib/store";
+import { KeyboardScroll } from "@/components/keyboard";
 
 /**
  * How this kitchen takes orders.
@@ -86,7 +87,7 @@ export default function OrderSettings() {
   return (
     <SafeAreaView edges={["top"]} className="flex-1 bg-surface">
       <ScreenHeader title="Order Settings" />
-      <ScrollView contentContainerClassName="pb-28">
+      <KeyboardScroll contentContainerClassName="pb-28">
         <Card className="mx-4 mt-3 overflow-hidden">
           <View className="flex-row items-center gap-3 px-3 py-3">
             <View className="min-w-0 flex-1">
@@ -119,7 +120,7 @@ export default function OrderSettings() {
           Delivery distance and the area you serve are set under Delivery Area.
           Opening times are set under Working Hours.
         </Txt>
-      </ScrollView>
+      </KeyboardScroll>
 
       <View className="absolute inset-x-0 bottom-0 border-t border-line bg-surface px-4 pb-6 pt-3">
         <Button label={saving ? "Saving…" : "Save settings"} onPress={save} disabled={saving} />

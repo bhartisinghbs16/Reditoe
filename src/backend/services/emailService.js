@@ -25,6 +25,8 @@ export const sendEmail = async (to, subject, html) => {
           'api-key': process.env.BREVO_API_KEY,
           'Content-Type': 'application/json',
         },
+        // Never hang a request on a provider that has stopped answering.
+        timeout: 10000,
       }
     );
 

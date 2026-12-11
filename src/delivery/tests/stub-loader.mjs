@@ -6,6 +6,17 @@
  */
 const ASYNC_STORAGE = '@react-native-async-storage/async-storage';
 
+/*
+ * secure-storage.ts wraps expo-secure-store and react-native, neither of which
+ * loads under Node; the tests only need somewhere to keep the token.
+ */
+const secureStub = `
+  const store = new Map();
+  export const getSecureItem = async (key) => store.get(key) ?? null;
+  export const setSecureItem = async (key, value) => { store.set(key, value); };
+  export const removeSecureItem = async (key) => { store.delete(key); };
+`;
+
 const stub = `
   const store = new Map();
   export default {
@@ -16,6 +27,12 @@ const stub = `
 `;
 
 export async function resolve(specifier, context, next) {
+  if (/\/secure-storage(\.ts)?$/.test(specifier)) {
+    return {
+      url: `data:text/javascript,${encodeURIComponent(secureStub)}`,
+      shortCircuit: true,
+    };
+  }
   if (specifier === ASYNC_STORAGE) {
     return {
       url: `data:text/javascript,${encodeURIComponent(stub)}`,

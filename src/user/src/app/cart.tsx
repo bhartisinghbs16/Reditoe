@@ -20,6 +20,7 @@ import { BillBreakdown } from "@/components/bill";
 import { shadow } from "@/lib/theme";
 import { currency, currencyExact } from "@/lib/format";
 import { useStore } from "@/lib/store";
+import { KeyboardScroll } from "@/components/keyboard";
 
 /**
  * "Your Cart", copied from the reference: the address card, the item rows with
@@ -67,7 +68,7 @@ export default function CartScreen() {
         }
       />
 
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerClassName="pb-44">
+      <KeyboardScroll showsVerticalScrollIndicator={false} contentContainerClassName="pb-44">
         {/* Deliver to */}
         <Card className="mx-4 mt-1 flex-row items-start gap-3 p-3">
           <Ionicons name="location" size={22} color={colors.brand[600]} />
@@ -267,7 +268,7 @@ export default function CartScreen() {
           </Txt>
           <BillBreakdown totals={totals} />
         </View>
-      </ScrollView>
+      </KeyboardScroll>
 
       {/* Checkout bar */}
       <View className="absolute inset-x-0 bottom-0 bg-surface px-4 pb-4 pt-2">

@@ -29,3 +29,14 @@ src/docs
 src/deploy
 src/scripts
 .github
+
+# Client documents, invoices and screenshots kept at the repository root. Not
+# part of any app, and not something to send to Expo's servers with a build.
+/*.pdf
+/*.md
+/*.jpeg
+/*.jpg
+/*.png
+/*.mp4
+/.tmp-invoice-out
+/builds

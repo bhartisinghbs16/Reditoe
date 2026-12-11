@@ -6,6 +6,7 @@ import { Button, Card, Divider, Toggle, Txt, colors } from "@/components/ui";
 import { ScreenHeader } from "@/components/screen-header";
 import { api } from "@/lib/api";
 import { useStore } from "@/lib/store";
+import { KeyboardScroll } from "@/components/keyboard";
 
 /**
  * When this kitchen is open.
@@ -190,7 +191,7 @@ export default function WorkingHours() {
     <SafeAreaView edges={["top"]} className="flex-1 bg-surface">
       <ScreenHeader title="Working Hours" />
 
-      <ScrollView contentContainerClassName="pb-28">
+      <KeyboardScroll contentContainerClassName="pb-28">
         <Txt size="tiny" tone="muted" className="px-4 pb-1 pt-3">
           Add a slot for each service. A day with no slots is closed.
         </Txt>
@@ -271,7 +272,7 @@ export default function WorkingHours() {
             {problem}
           </Txt>
         )}
-      </ScrollView>
+      </KeyboardScroll>
 
       <View className="absolute inset-x-0 bottom-0 border-t border-line bg-surface px-4 pb-6 pt-3">
         <Button label={saving ? "Saving…" : "Save working hours"} onPress={save} disabled={saving} />

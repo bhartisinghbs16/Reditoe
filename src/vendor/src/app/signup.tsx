@@ -1,5 +1,5 @@
 import React from "react";
-import { Linking, Modal, Pressable, ScrollView, View } from "react-native";
+import { Keyboard, Linking, Modal, Pressable, ScrollView, View } from "react-native";
 import { useRouter, useLocalSearchParams } from "expo-router";
 import * as DocumentPicker from "expo-document-picker";
 import * as Location from "expo-location";
@@ -23,6 +23,25 @@ import { useStore } from "@/lib/store";
 import { VerifiedField } from "@/components/verified-field";
 import { tints, type TintName } from "@/lib/theme";
 import { requestLocationWithDisclosure } from "@/lib/location-permission";
+import { KeyboardScroll, type KeyboardScrollRef } from "@/components/keyboard";
+import { shrinkImage } from "@/lib/shrink-image";
+import {
+  accountNumberError,
+  bankNameError,
+  cleanAccountNumber,
+  cleanBankName,
+  cleanIfsc,
+  cleanName,
+  cleanPincode,
+  cleanPlace,
+  cleanTitle,
+  firstError,
+  ifscError,
+  nameError,
+  pincodeError,
+  placeError,
+  titleError,
+} from "@/lib/validation";
 
 /**
  * Vendor Sign Up — a copy of the reference five-step onboarding flow:
@@ -174,6 +193,8 @@ interface Form {
   confirmAccountNumber: string;
   ifsc: string;
   accountType: string;
+  /** What was picked in the bank list; "Other" opens a box to type the name. */
+  bankChoice: string;
   /**
    * Where the restaurant actually is.
    *
@@ -233,7 +254,10 @@ function RestaurantStep({
   emailProof,
   setEmailProof,
   accountEmail,
+  show,
 }: {
+  /** The message for a field, once Continue has been tried on this step. */
+  show: (message: string | null) => string | null;
   cuisines: string[];
   toggleCuisine: (name: string) => void;
   form: Form;
@@ -356,15 +380,21 @@ function RestaurantStep({
           placeholder="Enter restaurant name"
           icon="storefront-outline"
           maxLength={50}
+          autoCapitalize="words"
           value={form.restaurantName}
-          onChangeText={(next) => setField("restaurantName", next)}
+          onChangeText={(next) => setField("restaurantName", cleanTitle(next, 50))}
+          error={show(titleError(form.restaurantName, "restaurant name"))}
         />
         <TextField
           label="Owner / Contact Person"
+          required
           placeholder="Who should we contact?"
           icon="person-outline"
+          maxLength={50}
+          autoCapitalize="words"
           value={form.contactPersonName}
-          onChangeText={(next) => setField("contactPersonName", next)}
+          onChangeText={(next) => setField("contactPersonName", cleanName(next))}
+          error={show(nameError(form.contactPersonName, "contact person's name"))}
           className="mt-3"
         />
 
@@ -389,7 +419,10 @@ function RestaurantStep({
           placeholder="Enter referral code"
           icon="gift-outline"
           value={form.referralCode}
-          onChangeText={(next) => setField("referralCode", next.toUpperCase())}
+          autoCapitalize="characters"
+          onChangeText={(next) =>
+            setField("referralCode", next.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12))
+          }
           className="mt-3"
         />
 
@@ -399,8 +432,10 @@ function RestaurantStep({
           placeholder="Street and area"
           icon="location-outline"
           multiline
+          maxLength={200}
           value={form.street}
-          onChangeText={(next) => setField("street", next)}
+          onChangeText={(next) => setField("street", next.replace(/^\s+/, ""))}
+          error={show(!form.street.trim() ? "Enter the restaurant address." : null)}
           className="mt-3"
         />
 
@@ -410,17 +445,21 @@ function RestaurantStep({
             required
             placeholder="Enter city"
             icon="business-outline"
+            autoCapitalize="words"
             value={form.city}
-            onChangeText={(next) => setField("city", next)}
+            onChangeText={(next) => setField("city", cleanPlace(next))}
+            error={show(placeError(form.city, "city"))}
             className="flex-1"
           />
           <TextField
             label="Pincode"
+            required
             placeholder="Enter pincode"
             icon="location-outline"
             keyboardType="numeric"
             value={form.zipCode}
-            onChangeText={(next) => setField("zipCode", next)}
+            onChangeText={(next) => setField("zipCode", cleanPincode(next))}
+            error={show(pincodeError(form.zipCode))}
             className="flex-1"
           />
         </View>
@@ -483,23 +522,35 @@ function RestaurantStep({
 
 /* ── Step 2 — Documents ─────────────────────────────────────────────────── */
 
+/**
+ * A file the vendor has chosen, held on the phone until the account exists.
+ *
+ * Documents used to be sent the moment they were picked, to an endpoint that
+ * needs a signed-in vendor with a restaurant on file. A new vendor has neither
+ * until the application is submitted, so every upload was refused and the
+ * step could not be finished. They are now sent straight after registration,
+ * which is also what makes "Remove" simple: nothing has left the phone yet.
+ */
+export interface HeldFile {
+  uri: string;
+  name: string;
+  mimeType?: string | null;
+  /** The browser's own File, on the web only. */
+  file?: File;
+}
+
 function DocumentsStep({
-  uploaded,
-  onUploaded,
+  files,
+  onAdd,
+  onRemove,
 }: {
-  uploaded: Record<string, string>;
-  onUploaded: (type: string, name: string) => void;
+  files: Record<string, HeldFile[]>;
+  onAdd: (type: string, file: HeldFile, multiple: boolean) => void;
+  onRemove: (type: string, index: number) => void;
 }) {
   const [busy, setBusy] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
 
-  /**
-   * Picks a file and sends it.
-   *
-   * The buttons had no handler at all, so the whole step was decorative — a
-   * vendor could tap Upload on every row and submit an application with no
-   * documents attached, which is the reported fault.
-   */
   const pick = async (doc: (typeof DOCUMENTS)[number]) => {
     setError(null);
     try {
@@ -509,53 +560,29 @@ function DocumentsStep({
       });
       if (picked.canceled || !picked.assets?.[0]) return;
 
-      const file = picked.assets[0];
       setBusy(doc.type);
-
-      const body = new FormData();
-
-      /*
-       * The two platforms want different things in a FormData part, and this
-       * only ever built the native one.
-       *
-       * On the web the picker hands back a real File, and appending
-       * {uri, name, type} instead makes the browser serialise an object -
-       * which is what "Not supported format data part implementation" is
-       * complaining about. The server then receives no file at all. The
-       * comment here used to claim both were passed through as-is; they were
-       * not.
-       */
-      if (file.file) {
-        body.append("document", file.file, file.name ?? `${doc.type}`);
-      } else {
-        body.append("document", {
-          uri: file.uri,
-          name: file.name ?? `${doc.type}.jpg`,
-          // A picker that reports no type leaves the part untyped, which some
-          // servers reject outright; guessed from the extension instead.
-          type: file.mimeType ?? mimeFromName(file.name) ?? "image/jpeg",
-        } as any);
+      // Photos are shrunk now, so they are quick to send and under the
+      // server's 5 MB limit; PDFs are kept as they are.
+      const asset = await shrinkImage(picked.assets[0]);
+      if (!asset.file && !asset.uri) {
+        throw new Error("That file could not be read. Please choose it again.");
       }
-
-      body.append("documentType", doc.type);
-
-      await uploadKycDocument(body);
-      /*
-       * A section that takes several photos counts them, rather than showing
-       * only the name of the last one uploaded.
-       */
-      onUploaded(
+      const size = asset.size ?? asset.file?.size;
+      if (size && size > 5 * 1024 * 1024) {
+        throw new Error(`That file is over 5 MB. Please choose a smaller ${doc.label}.`);
+      }
+      onAdd(
         doc.type,
-        doc.multiple
-          ? (() => {
-              const already = Number(/^(\d+)/.exec(uploaded[doc.type] ?? "")?.[1] ?? 0);
-              const total = already + 1;
-              return `${total} image${total === 1 ? "" : "s"} uploaded`;
-            })()
-          : file.name ?? doc.label
+        {
+          uri: asset.uri,
+          name: asset.name ?? `${doc.type}.jpg`,
+          mimeType: asset.mimeType ?? mimeFromName(asset.name),
+          file: asset.file,
+        },
+        Boolean(doc.multiple)
       );
     } catch (reason: any) {
-      setError(reason?.message ?? `Could not upload the ${doc.label}.`);
+      setError(reason?.message ?? `Could not read the ${doc.label}.`);
     } finally {
       setBusy(null);
     }
@@ -567,12 +594,10 @@ function DocumentsStep({
         icon="shield-checkmark"
         tint="red"
         title="Secure & Verified"
-        detail="Your documents are safe with us and will only be used for verification."
+        detail="Your documents are safe with us and will only be used for verification. They are sent when you submit your application."
       />
 
-      {error && (
-        <NoteCard icon="alert-circle" tint="red" title="Upload failed" detail={error} />
-      )}
+      {error && <NoteCard icon="alert-circle" tint="red" title="Could not add that file" detail={error} />}
 
       <Card className="overflow-hidden">
         <View className="px-4 pb-3 pt-4">
@@ -585,47 +610,89 @@ function DocumentsStep({
         </View>
 
         {DOCUMENTS.map((doc) => {
-          const done = uploaded[doc.type];
+          const chosen = files[doc.type] ?? [];
+          const done = chosen.length > 0;
           return (
-            <View
-              key={doc.label}
-              className="flex-row items-center gap-3 border-t border-line px-3.5 py-3"
-            >
-              <IconPlate
-                icon={done ? "checkmark-circle" : doc.icon}
-                tint={done ? "green" : doc.tint}
-                size={40}
-              />
-              <View className="min-w-0 flex-1">
-                <View className="flex-row items-center gap-0.5">
-                  <Txt size="sm" weight="bold" numberOfLines={2} className="shrink">
-                    {doc.label}
+            <View key={doc.label} className="border-t border-line px-3.5 py-3">
+              <View className="flex-row items-center gap-3">
+                <IconPlate
+                  icon={done ? "checkmark-circle" : doc.icon}
+                  tint={done ? "green" : doc.tint}
+                  size={40}
+                />
+                <View className="min-w-0 flex-1">
+                  <View className="flex-row items-center gap-0.5">
+                    <Txt size="sm" weight="bold" numberOfLines={2} className="shrink">
+                      {doc.label}
+                    </Txt>
+                    {doc.required && (
+                      <Txt size="sm" weight="bold" tone="brand">
+                        *
+                      </Txt>
+                    )}
+                  </View>
+                  <Txt size="micro" tone={done ? "ok" : "muted"} numberOfLines={2}>
+                    {done
+                      ? doc.multiple
+                        ? `${chosen.length} image${chosen.length === 1 ? "" : "s"} added`
+                        : "Added"
+                      : doc.detail}
                   </Txt>
-                  {doc.required && (
-                    <Txt size="sm" weight="bold" tone="brand">
-                      *
+                  {!done && (
+                    <Txt size="micro" tone="faint" numberOfLines={1}>
+                      ({doc.formats})
                     </Txt>
                   )}
                 </View>
-                {/* Once it is on file, say which file — a tick alone leaves the
-                    vendor guessing whether the right thing went up. */}
-                <Txt size="micro" tone={done ? "ok" : "muted"} numberOfLines={2}>
-                  {done ?? doc.detail}
-                </Txt>
-                {!done && (
-                  <Txt size="micro" tone="faint" numberOfLines={1}>
-                    ({doc.formats})
-                  </Txt>
+                {/* A single document is replaced; photos are added to. */}
+                {(!done || doc.multiple) && (
+                  <Button
+                    label={
+                      busy === doc.type
+                        ? "Preparing…"
+                        : done
+                          ? "Add more"
+                          : doc.action ?? "Upload"
+                    }
+                    icon={done ? "add-outline" : "cloud-upload-outline"}
+                    variant="outline"
+                    size="sm"
+                    disabled={busy !== null}
+                    onPress={() => void pick(doc)}
+                  />
                 )}
               </View>
-              <Button
-                label={busy === doc.type ? "Uploading…" : done ? "Replace" : doc.action ?? "Upload"}
-                icon={done ? "refresh-outline" : "cloud-upload-outline"}
-                variant="outline"
-                size="sm"
-                disabled={busy !== null}
-                onPress={() => void pick(doc)}
-              />
+
+              {/*
+                Each chosen file with a way to take it off again, so a wrong
+                or blurred photo can be removed and chosen again.
+              */}
+              {chosen.map((file, index) => (
+                <View
+                  key={`${file.uri}-${index}`}
+                  className="ml-[52px] mt-2 flex-row items-center gap-2 rounded-tile bg-surface-sunken px-3 py-2"
+                >
+                  <Ionicons
+                    name={file.mimeType === "application/pdf" ? "document-outline" : "image-outline"}
+                    size={16}
+                    color={colors.ink.muted}
+                  />
+                  <Txt size="tiny" className="min-w-0 flex-1" numberOfLines={1}>
+                    {file.name}
+                  </Txt>
+                  <Pressable
+                    onPress={() => onRemove(doc.type, index)}
+                    hitSlop={8}
+                    accessibilityLabel={`Remove ${file.name}`}
+                    className="flex-row items-center gap-1 rounded-full border border-line bg-surface px-2.5 py-1.5 active:opacity-60"
+                  >
+                    <Ionicons name="trash-outline" size={14} color={colors.bad.default} />
+                    <Txt size="tiny" weight="semibold" tone="bad">
+                      Remove
+                    </Txt>
+                  </Pressable>
+                </View>
+              ))}
             </View>
           );
         })}
@@ -634,7 +701,7 @@ function DocumentsStep({
       <NoteCard
         icon="information-circle"
         tint="red"
-        detail="Note: All documents are mandatory except Menu. Please ensure documents are clear and not expired."
+        detail="Note: Documents marked * are mandatory. Please ensure documents are clear and not expired. Tap Remove to take a file off and choose it again."
       />
     </View>
   );
@@ -704,9 +771,11 @@ function ChoiceSheet({
 function BankStep({
   form,
   setField,
+  show,
 }: {
   form: Form;
   setField: (key: keyof Form, value: string) => void;
+  show: (message: string | null) => string | null;
 }) {
   const [picking, setPicking] = React.useState<"bank" | "type" | null>(null);
 
@@ -739,8 +808,10 @@ function BankStep({
           placeholder="Enter account holder name as per bank"
           icon="person-outline"
           maxLength={50}
+          autoCapitalize="words"
           value={form.accountHolderName}
-          onChangeText={(next) => setField("accountHolderName", next)}
+          onChangeText={(next) => setField("accountHolderName", cleanName(next))}
+          error={show(nameError(form.accountHolderName, "account holder name"))}
         />
 
         <SelectField
@@ -749,9 +820,29 @@ function BankStep({
           placeholder="Select your bank"
           icon="business-outline"
           className="mt-3"
-          value={form.bankName || undefined}
+          value={form.bankChoice || undefined}
           onPress={() => setPicking("bank")}
         />
+        {!form.bankChoice && show("Choose your bank.") && (
+          <Txt size="micro" tone="bad" className="mt-1">
+            Choose your bank.
+          </Txt>
+        )}
+        {/* A bank that is not in the list is typed in - letters only. */}
+        {form.bankChoice === "Other" && (
+          <TextField
+            label="Your bank's name"
+            required
+            placeholder="Enter the bank name"
+            icon="business-outline"
+            maxLength={60}
+            autoCapitalize="words"
+            value={form.bankName}
+            onChangeText={(next) => setField("bankName", cleanBankName(next))}
+            error={show(bankNameError(form.bankName))}
+            className="mt-3"
+          />
+        )}
 
         <TextField
           label="Account Number"
@@ -762,7 +853,8 @@ function BankStep({
           maxLength={18}
           className="mt-3"
           value={form.accountNumber}
-          onChangeText={(next) => setField("accountNumber", next.replace(/[^0-9]/g, ""))}
+          onChangeText={(next) => setField("accountNumber", cleanAccountNumber(next))}
+          error={show(accountNumberError(form.accountNumber))}
         />
 
         <TextField
@@ -774,9 +866,8 @@ function BankStep({
           maxLength={18}
           className="mt-3"
           value={form.confirmAccountNumber}
-          onChangeText={(next) =>
-            setField("confirmAccountNumber", next.replace(/[^0-9]/g, ""))
-          }
+          onChangeText={(next) => setField("confirmAccountNumber", cleanAccountNumber(next))}
+          error={show(!form.confirmAccountNumber ? "Re-enter the account number." : null)}
         />
         {mismatch && (
           <Txt size="micro" tone="bad" className="mt-1">
@@ -790,8 +881,10 @@ function BankStep({
             placeholder="Enter IFSC code"
             icon="key-outline"
             maxLength={11}
+            autoCapitalize="characters"
             value={form.ifsc}
-            onChangeText={(next) => setField("ifsc", next.toUpperCase().replace(/\s/g, ""))}
+            onChangeText={(next) => setField("ifsc", cleanIfsc(next))}
+            error={show(ifscError(form.ifsc))}
           />
         </View>
 
@@ -804,14 +897,22 @@ function BankStep({
           value={form.accountType || undefined}
           onPress={() => setPicking("type")}
         />
+        {!form.accountType && show("Choose the account type.") && (
+          <Txt size="micro" tone="bad" className="mt-1">
+            Choose the account type.
+          </Txt>
+        )}
       </Card>
 
       <ChoiceSheet
         title="Select your bank"
         options={BANKS}
         visible={picking === "bank"}
-        selected={form.bankName}
-        onPick={(value) => setField("bankName", value)}
+        selected={form.bankChoice}
+        onPick={(value) => {
+          setField("bankChoice", value);
+          setField("bankName", value === "Other" ? "" : value);
+        }}
         onClose={() => setPicking(null)}
       />
       <ChoiceSheet
@@ -875,7 +976,9 @@ function ReviewStep({
   cuisines,
   form,
   onEditStep,
+  files,
 }: {
+  files: Record<string, HeldFile[]>;
   confirmed: boolean;
   setConfirmed: (next: boolean) => void;
   agreed: boolean;
@@ -915,17 +1018,24 @@ function ReviewStep({
         tint="green"
         onEdit={() => onEditStep(1)}
       >
-        {DOCUMENTS.map((doc) => (
-          <View key={doc.label} className="flex-row items-center gap-2 py-1.5">
-            <Ionicons name="checkmark-circle" size={15} color={colors.ok.default} />
-            <Txt size="sm" tone="soft" className="flex-1" numberOfLines={1}>
-              {doc.label.replace(" (Optional)", "")}
-            </Txt>
-            <Txt size="tiny" weight="semibold" tone="ok">
-              View
-            </Txt>
-          </View>
-        ))}
+        {DOCUMENTS.map((doc) => {
+          const count = files[doc.type]?.length ?? 0;
+          return (
+            <View key={doc.label} className="flex-row items-center gap-2 py-1.5">
+              <Ionicons
+                name={count ? "checkmark-circle" : "ellipse-outline"}
+                size={15}
+                color={count ? colors.ok.default : colors.ink.faint}
+              />
+              <Txt size="sm" tone="soft" className="flex-1" numberOfLines={1}>
+                {doc.label.replace(" (Optional)", "")}
+              </Txt>
+              <Txt size="tiny" weight="semibold" tone={count ? "ok" : "faint"}>
+                {count ? (doc.multiple ? `${count} added` : "Added") : "Not added"}
+              </Txt>
+            </View>
+          );
+        })}
       </ReviewSection>
 
       {/* Documents and bank details are collected on steps 2 and 3, but
@@ -938,10 +1048,14 @@ function ReviewStep({
         tint="violet"
         onEdit={() => onEditStep(2)}
       >
-        <Txt size="tiny" tone="muted">
-          Bank details and documents are added from Settings after your account is
-          created — registration only needs the restaurant itself.
-        </Txt>
+        <KeyValue label="Account Holder" value={form.accountHolderName || "—"} />
+        <KeyValue label="Bank" value={form.bankName || "—"} />
+        <KeyValue
+          label="Account Number"
+          value={form.accountNumber ? `••••${form.accountNumber.slice(-4)}` : "—"}
+        />
+        <KeyValue label="IFSC" value={form.ifsc || "—"} />
+        <KeyValue label="Account Type" value={form.accountType || "—"} />
       </ReviewSection>
 
       <NoteCard
@@ -1100,9 +1214,17 @@ export default function VendorSignUp() {
   const [cuisines, setCuisines] = React.useState<string[]>(["North Indian"]);
   const [confirmed, setConfirmed] = React.useState(false);
   const [agreed, setAgreed] = React.useState(false);
-  /** documentType -> the file name we put up, so the step can show what is done. */
-  const [uploaded, setUploaded] = React.useState<Record<string, string>>({});
+  /** documentType -> the files chosen for it, held until the account exists. */
+  const [files, setFiles] = React.useState<Record<string, HeldFile[]>>({});
+  /** Files already sent, so a retry after a dropped upload does not resend them. */
+  const sentFiles = React.useRef(new Set<string>());
   const [busy, setBusy] = React.useState(false);
+  /** What Submit is doing right now, so a long wait says why. */
+  const [progress, setProgress] = React.useState<string | null>(null);
+  /** Field messages appear once Continue has been tried on a step. */
+  const [tried, setTried] = React.useState(false);
+  const scroller = React.useRef<KeyboardScrollRef>(null);
+  const show = (message: string | null) => (tried ? message : null);
   const [error, setError] = React.useState<string | null>(null);
   const [result, setResult] = React.useState<{ applicationId: string; message: string } | null>(
     null
@@ -1122,6 +1244,7 @@ export default function VendorSignUp() {
     confirmAccountNumber: "",
     ifsc: "",
     accountType: "",
+    bankChoice: "",
     latitude: "",
     longitude: "",
     referralCode: "",
@@ -1184,17 +1307,51 @@ export default function VendorSignUp() {
   const [emailProof, setEmailProof] = React.useState<string | null>(null);
 
   const missingDocuments = DOCUMENTS.filter(
-    (doc) => doc.required && !uploaded[doc.type]
+    (doc) => doc.required && !files[doc.type]?.length
   );
 
   const stepProblem =
-    step === 0 && !emailProof && !accountEmail
-      ? "Verify the restaurant's email address to continue."
+    step === 0
+      ? firstError(
+          titleError(form.restaurantName, "restaurant name"),
+          nameError(form.contactPersonName, "contact person's name"),
+          cuisines.length === 0 ? "Choose at least one cuisine." : null,
+          !form.street.trim() ? "Enter the restaurant address." : null,
+          placeError(form.city, "city"),
+          pincodeError(form.zipCode),
+          !emailProof && !accountEmail ? "Verify the restaurant's email address to continue." : null
+        )
       : step === 1 && missingDocuments.length > 0
-      ? missingDocuments.length === 1
-        ? `Upload your ${missingDocuments[0].label} before continuing.`
-        : `Still to upload: ${missingDocuments.map((doc) => doc.label).join(", ")}.`
-      : null;
+        ? missingDocuments.length === 1
+          ? `Upload your ${missingDocuments[0].label} before continuing.`
+          : `Still to upload: ${missingDocuments.map((doc) => doc.label).join(", ")}.`
+        : step === 2
+          ? firstError(
+              nameError(form.accountHolderName, "account holder name"),
+              !form.bankChoice ? "Choose your bank." : bankNameError(form.bankName),
+              accountNumberError(form.accountNumber),
+              !form.confirmAccountNumber
+                ? "Re-enter the account number to confirm it."
+                : form.confirmAccountNumber !== form.accountNumber
+                  ? "The two account numbers do not match."
+                  : null,
+              ifscError(form.ifsc),
+              !form.accountType ? "Choose the account type." : null
+            )
+          : null;
+
+  /**
+   * Moves to a step straight away: keyboard closed, new step shown from the
+   * top. The page used to stay scrolled down where the buttons were, so the
+   * next step began off screen and the button seemed not to have worked.
+   */
+  const goto = (next: number) => {
+    Keyboard.dismiss();
+    setError(null);
+    setTried(false);
+    setStep(next);
+    scroller.current?.scrollTo({ y: 0, animated: false });
+  };
 
   /** Back out of sign-up: forget the verified number and return to Login. */
   const leaveSignUp = () => {
@@ -1206,20 +1363,87 @@ export default function VendorSignUp() {
   const review = step === 3;
 
   const requiredDocs = DOCUMENTS.filter((doc) => doc.required);
-  const allDocsUploaded = requiredDocs.every((doc) => uploaded[doc.type]);
+  const allDocsUploaded = requiredDocs.every((doc) => files[doc.type]?.length);
 
   /**
    * Move on once every required document is in.
    *
    * The brief asks for the step to advance by itself rather than leaving the
-   * vendor to work out that they are finished. Only from the documents step,
-   * and the delay is there so the last tick is seen before the screen changes.
+   * vendor to work out that they are finished. Only at the moment the last one
+   * is added: coming back to this step to remove or swap a file must not
+   * throw the vendor straight out of it again. The delay is there so the last
+   * tick is seen before the screen changes.
    */
+  const wasComplete = React.useRef(allDocsUploaded);
   React.useEffect(() => {
-    if (step !== 1 || !allDocsUploaded) return;
-    const timer = setTimeout(() => setStep(2), 700);
+    const justCompleted = allDocsUploaded && !wasComplete.current;
+    wasComplete.current = allDocsUploaded;
+    if (step !== 1 || !justCompleted) return;
+    const timer = setTimeout(() => goto(2), 700);
     return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step, allDocsUploaded]);
+
+  const addFile = (type: string, file: HeldFile, multiple: boolean) =>
+    setFiles((current) => ({
+      ...current,
+      [type]: multiple ? [...(current[type] ?? []), file] : [file],
+    }));
+  const removeFile = (type: string, index: number) =>
+    setFiles((current) => ({
+      ...current,
+      [type]: (current[type] ?? []).filter((_, at) => at !== index),
+    }));
+
+  /** Sends one held file to the account that registration just created. */
+  const sendFile = async (type: string, held: HeldFile) => {
+    const body = new FormData();
+    if (held.file) {
+      body.append("document", held.file, held.name);
+    } else {
+      body.append("document", {
+        uri: held.uri,
+        name: held.name,
+        // An untyped part is refused by some servers; guessed from the name.
+        type: held.mimeType ?? mimeFromName(held.name) ?? "image/jpeg",
+      } as any);
+    }
+    body.append("documentType", type);
+    await uploadKycDocument(body);
+  };
+
+  /**
+   * Sends every held document, three at a time, each retried once. Returns
+   * the labels of any that still did not go.
+   */
+  const sendFiles = async () => {
+    const queue = DOCUMENTS.flatMap((doc) =>
+      (files[doc.type] ?? []).map((held) => ({ doc, held, key: `${doc.type}:${held.uri}` }))
+    ).filter((item) => !sentFiles.current.has(item.key));
+    const failed = new Set<string>();
+    let sent = 0;
+    setProgress(`Uploading documents (0/${queue.length})…`);
+    for (let at = 0; at < queue.length; at += 3) {
+      await Promise.all(
+        queue.slice(at, at + 3).map(async ({ doc, held, key }) => {
+          try {
+            await sendFile(doc.type, held);
+          } catch {
+            try {
+              await sendFile(doc.type, held);
+            } catch {
+              failed.add(doc.label.replace(" (Optional)", ""));
+              return;
+            }
+          }
+          sentFiles.current.add(key);
+          sent += 1;
+          setProgress(`Uploading documents (${sent}/${queue.length})…`);
+        })
+      );
+    }
+    return [...failed];
+  };
 
   /** The three the API refuses without. */
   const missing = !form.restaurantName.trim()
@@ -1232,31 +1456,43 @@ export default function VendorSignUp() {
 
   const submit = async () => {
     if (missing) {
+      goto(0);
       setError(missing);
-      setStep(0);
       return;
     }
     setBusy(true);
     setError(null);
     try {
-      const registration = await registerVendor({
-        ...form,
-        cuisine: cuisines.join(", "),
-        emailProof,
-        phoneProof,
-        referralCode: form.referralCode.trim() || undefined,
-      });
-      setResult({
-        applicationId: registration.applicationId,
-        message: registration.message,
-      });
-      // The number has done its job; the account exists and signs in with it.
-      cancelSignUp();
-      setStep(4);
+      // Registered once: a retry after a failed upload only sends documents.
+      let registration = result;
+      if (!registration) {
+        setProgress("Creating your account…");
+        const created = await registerVendor({
+          ...form,
+          cuisine: cuisines.join(", "),
+          emailProof,
+          phoneProof,
+          referralCode: form.referralCode.trim() || undefined,
+        });
+        registration = { applicationId: created.applicationId, message: created.message };
+        setResult(registration);
+        // The number has done its job; the account exists and signs in with it.
+        cancelSignUp();
+      }
+
+      const failed = await sendFiles();
+      if (failed.length > 0) {
+        throw new Error(
+          `Your restaurant is registered, but ${failed.join(", ")} did not upload. ` +
+            "Check your connection and tap Submit again to send them."
+        );
+      }
+      goto(4);
     } catch (reason: any) {
       setError(reason?.message ?? "Couldn't submit your registration.");
     } finally {
       setBusy(false);
+      setProgress(null);
     }
   };
 
@@ -1276,7 +1512,15 @@ export default function VendorSignUp() {
             </View>
           }
         />
-        <WizardSteps steps={STEPS} current={step} icons={STEP_ICONS} onStep={setStep} />
+        {/* Back to an earlier step only: jumping ahead skipped its checks. */}
+        <WizardSteps
+          steps={STEPS}
+          current={step}
+          icons={STEP_ICONS}
+          onStep={(next) => {
+            if (next < step && step !== 4 && !busy) goto(next);
+          }}
+        />
       </View>
 
       {error && (
@@ -1288,7 +1532,11 @@ export default function VendorSignUp() {
         </View>
       )}
 
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerClassName="px-4 pb-6 pt-3">
+      <KeyboardScroll
+        ref={scroller}
+        showsVerticalScrollIndicator={false}
+        contentContainerClassName="px-4 pb-6 pt-3"
+      >
         {step === 0 && resume && (
           <View className="mb-3">
             <NoteCard
@@ -1308,18 +1556,14 @@ export default function VendorSignUp() {
             emailProof={emailProof}
             setEmailProof={setEmailProof}
             accountEmail={accountEmail}
+            show={show}
           />
         )}
         {step === 1 && (
           <>
-            <DocumentsStep
-              uploaded={uploaded}
-              onUploaded={(type, name) =>
-                setUploaded((current) => ({ ...current, [type]: name }))
-              }
-            />
+            <DocumentsStep files={files} onAdd={addFile} onRemove={removeFile} />
             {/* Named, so the vendor knows which one is holding them up. */}
-            {stepProblem && (
+            {stepProblem && tried && (
               <NoteCard
                 icon="alert-circle"
                 tint="red"
@@ -1329,7 +1573,7 @@ export default function VendorSignUp() {
             )}
           </>
         )}
-        {step === 2 && <BankStep form={form} setField={setField} />}
+        {step === 2 && <BankStep form={form} setField={setField} show={show} />}
         {review && (
           <ReviewStep
             confirmed={confirmed}
@@ -1338,7 +1582,8 @@ export default function VendorSignUp() {
             setAgreed={setAgreed}
             cuisines={cuisines}
             form={form}
-            onEditStep={setStep}
+            files={files}
+            onEditStep={(next) => goto(next)}
           />
         )}
         {complete && <CompleteStep form={form} result={result} />}
@@ -1352,7 +1597,7 @@ export default function VendorSignUp() {
             </Txt>
           </Txt>
         </View>
-      </ScrollView>
+      </KeyboardScroll>
 
       <View className="flex-row gap-2.5 border-t border-line bg-surface px-4 pb-6 pt-3">
         {complete ? (
@@ -1383,16 +1628,26 @@ export default function VendorSignUp() {
                 icon="chevron-back"
                 variant="plain"
                 className="flex-1"
-                onPress={() => setStep((current) => current - 1)}
+                disabled={busy}
+                onPress={() => goto(step - 1)}
               />
             )}
             <Button
-              label={busy ? "Submitting…" : review ? "Submit for Verification" : "Save & Continue"}
+              label={
+                busy
+                  ? progress ?? "Submitting…"
+                  : review
+                    ? result
+                      ? "Retry upload"
+                      : "Submit for Verification"
+                    : "Save & Continue"
+              }
               iconRight={busy ? undefined : "chevron-forward"}
               loading={busy}
-              disabled={(review && (!confirmed || !agreed)) || Boolean(stepProblem)}
+              disabled={busy || (review && (!confirmed || !agreed))}
               className={step > 0 ? "flex-[1.6]" : "flex-1"}
               onPress={() => {
+                Keyboard.dismiss();
                 /*
                  * A step is not finished until it is finished. This used to
                  * increment the step with no check at all, so a restaurant
@@ -1401,11 +1656,14 @@ export default function VendorSignUp() {
                  * opened the application and had nothing to approve.
                  */
                 if (stepProblem) {
+                  // Each field with a problem now says so in red.
+                  setTried(true);
                   setError(stepProblem);
                   return;
                 }
                 setError(null);
-                review ? submit() : setStep((current) => current + 1);
+                if (review) void submit();
+                else goto(step + 1);
               }}
             />
           </>

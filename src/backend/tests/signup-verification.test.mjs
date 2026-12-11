@@ -95,3 +95,30 @@ test('asking again once the provider is back sends the code', async () => {
   assert.equal(retry.status, 200);
   assert.equal(emails.length, 1);
 });
+
+test('a slow email provider does not hold up the answer', async () => {
+  const original = axios.post;
+  let release;
+  axios.post = (url, body) =>
+    new Promise((resolve) => {
+      release = () => {
+        emails.push({ url, to: body.to?.[0]?.email, subject: body.subject, html: body.htmlContent });
+        resolve({ data: { messageId: 'slow' } });
+      };
+    });
+  process.env.EMAIL_WAIT_MS = '50';
+  try {
+    const started = Date.now();
+    const response = await askForCode('slow@example.com');
+    assert.equal(response.status, 200);
+    assert.ok(Date.now() - started < 4000, 'answered without waiting for the provider');
+    // The code is stored and the message still goes once the provider answers.
+    assert.ok(await SignupVerification.findOne({ channel: 'email', value: 'slow@example.com' }));
+    release();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(emails.length, 1);
+  } finally {
+    axios.post = original;
+    delete process.env.EMAIL_WAIT_MS;
+  }
+});

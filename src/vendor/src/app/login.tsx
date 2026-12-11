@@ -1,7 +1,6 @@
 import React from "react";
 import {
   Image,
-  KeyboardAvoidingView,
   Platform,
   Pressable,
   ScrollView,
@@ -14,6 +13,7 @@ import { TextField } from "@/components/form";
 import { Button, Card, Txt, colors } from "@/components/ui";
 import { LOGO_RATIO } from "@/components/brand";
 import { useStore } from "@/lib/store";
+import { KeyboardScroll } from "@/components/keyboard";
 
 /**
  * Vendor sign-in, and the way into sign-up.
@@ -121,11 +121,8 @@ export default function Login() {
 
   return (
     <SafeAreaView edges={["top", "bottom"]} className="flex-1 bg-surface-sunken">
-      <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-        className="flex-1"
-      >
-        <ScrollView
+      <View className="flex-1">
+        <KeyboardScroll
           contentContainerClassName="flex-grow justify-center px-5 py-6"
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
@@ -176,16 +173,16 @@ export default function Login() {
                   value={otp}
                   onChangeText={(next) => setOtp(next.replace(/\D/g, "").slice(0, 6))}
                 />
-                <Pressable
-                  onPress={askForCode}
+                {/* A real button: the line of small text it replaced was
+                    easy to miss and hard to tap. */}
+                <Button
+                  label={resendIn > 0 ? `Send code again in ${resendIn}s` : "Send code again"}
+                  icon="refresh-outline"
+                  variant="outline"
                   disabled={resendIn > 0 || busy}
-                  hitSlop={8}
-                  className="mt-2 self-start"
-                >
-                  <Txt size="tiny" weight="bold" tone={resendIn > 0 ? "faint" : "brand"}>
-                    {resendIn > 0 ? `Send it again in ${resendIn}s` : "Send it again"}
-                  </Txt>
-                </Pressable>
+                  onPress={askForCode}
+                  className="mt-3"
+                />
               </View>
             )}
 
@@ -254,8 +251,8 @@ export default function Login() {
               </View>
             ))}
           </View>
-        </ScrollView>
-      </KeyboardAvoidingView>
+        </KeyboardScroll>
+      </View>
     </SafeAreaView>
   );
 }

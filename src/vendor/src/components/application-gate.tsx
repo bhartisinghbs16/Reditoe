@@ -5,6 +5,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Button, Card, IconPlate, Txt, colors } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useStore } from "@/lib/store";
+import { KeyboardScroll } from "@/components/keyboard";
 
 /**
  * What a vendor sees before their application is approved.
@@ -89,7 +90,7 @@ export function ApplicationGate({ children }: { children: React.ReactNode }) {
 
   return (
     <SafeAreaView edges={["top"]} className="flex-1 bg-surface-sunken">
-      <ScrollView contentContainerClassName="p-4 pb-10">
+      <KeyboardScroll contentContainerClassName="p-4 pb-10">
         <Card className="items-center p-6">
           <IconPlate
             icon={rejected ? "alert-circle" : "time-outline"}
@@ -167,7 +168,7 @@ export function ApplicationGate({ children }: { children: React.ReactNode }) {
             onPress={() => void signOut()}
           />
         </View>
-      </ScrollView>
+      </KeyboardScroll>
     </SafeAreaView>
   );
 }

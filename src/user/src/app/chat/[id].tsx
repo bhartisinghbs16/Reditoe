@@ -1,7 +1,6 @@
 import React from "react";
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
   Platform,
   Pressable,
   ScrollView,
@@ -14,6 +13,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Txt, colors } from "@/components/ui";
 import { ScreenHeader } from "@/components/screen-header";
 import { api, type OrderChat } from "@/lib/api";
+import { KeyboardAvoider } from "@/components/keyboard";
 
 /**
  * Messaging the delivery partner about this order.
@@ -83,8 +83,8 @@ export default function OrderChatScreen() {
         onBack={() => router.back()}
       />
 
-      <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
+      <KeyboardAvoider
+        behavior="padding"
         keyboardVerticalOffset={Platform.OS === "ios" ? 90 : 0}
         className="flex-1"
       >
@@ -163,7 +163,7 @@ export default function OrderChatScreen() {
             </Pressable>
           </View>
         )}
-      </KeyboardAvoidingView>
+      </KeyboardAvoider>
     </SafeAreaView>
   );
 }

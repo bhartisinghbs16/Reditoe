@@ -11,6 +11,7 @@ import {
   type ViewProps,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { KeyboardScroll } from "@/components/keyboard";
 import { Ionicons } from "@expo/vector-icons";
 import { colors, shadow, toneStyles, type Tone } from "@/lib/theme";
 
@@ -126,13 +127,14 @@ export function Screen({
   contentClassName?: string;
 }) {
   const body = scroll ? (
-    <ScrollView
+    // Keeps the field being typed into above the keyboard.
+    <KeyboardScroll
       className="flex-1"
       contentContainerClassName={`pb-8 ${contentClassName}`}
       showsVerticalScrollIndicator={false}
     >
       {children}
-    </ScrollView>
+    </KeyboardScroll>
   ) : (
     <View className={`flex-1 ${contentClassName}`}>{children}</View>
   );
