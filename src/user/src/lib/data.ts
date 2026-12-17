@@ -134,6 +134,12 @@ export interface Offer {
   expiresOn: string;
   accent: AccentKey;
   group: "Restaurants" | "Delivery" | "Wallet" | "Bank Offers" | "Specials";
+  /**
+   * The restaurants this coupon is for. Empty or missing: every restaurant.
+   * The server refuses a coupon at any other restaurant, so the app does not
+   * offer it there either.
+   */
+  restaurantIds?: string[];
 }
 
 /* ── Catalogue ──────────────────────────────────────────────────────────── */

@@ -34,9 +34,23 @@ export class ApiError extends Error {
     this.payload = payload;
   }
 
-  /** Session expired / not an admin — the shell redirects to login on this. */
+  /**
+   * Session expired / not an admin — the shell redirects to login on this.
+   * A 403 that only means "your role does not include this" is not one: the
+   * admin stays signed in and the page says they have no access.
+   */
   get isAuthError() {
-    return this.status === 401 || this.status === 403;
+    if (this.status === 401) return true;
+    return this.status === 403 && !this.isPermissionError;
+  }
+
+  /** Signed in, but the admin's role does not cover this. */
+  get isPermissionError() {
+    const code =
+      this.payload && typeof this.payload === "object"
+        ? (this.payload as { code?: unknown }).code
+        : undefined;
+    return this.status === 403 && code === "NO_PERMISSION";
   }
 }
 
@@ -350,6 +364,13 @@ export interface AdminUser {
   phone?: string;
   role: string;
   avatar?: string;
+  /**
+   * What this admin's role allows, as "resource:action" ("*" = everything).
+   * Sent by /admin/auth/me; missing means not loaded yet.
+   */
+  permissions?: string[];
+  /** The role's name, e.g. "Support team". */
+  roleName?: string;
 }
 
 interface LoginResponse {

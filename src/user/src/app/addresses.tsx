@@ -163,9 +163,9 @@ export default function AddressesScreen() {
       },
     ]);
 
-  // Saved addresses come from the account once signed in; the sample book
-  // stands in while anonymous so the screen is never blank.
-  const live = signedIn && savedAddresses.length > 0;
+  // Saved addresses come from the account once signed in - none is none, not
+  // the sample book; the samples stand in only while anonymous.
+  const live = signedIn;
   const shown = live
     ? savedAddresses.map((a) => ({
         id: a.id,

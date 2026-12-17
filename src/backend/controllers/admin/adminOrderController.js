@@ -8,6 +8,7 @@ import Wallet from '../../models/Wallet.js';
 import WalletTransaction from '../../models/WalletTransaction.js';
 import { refundPayment } from '../../services/refundGatewayService.js';
 import User from '../../models/User.js';
+import Restaurant from '../../models/Restaurant.js';
 import DeliveryBoy from '../../models/DeliveryBoy.js';
 import Dispute from '../../models/Dispute.js';
 import mongoose from 'mongoose';
@@ -54,8 +55,30 @@ const ALLOWED_TRANSITIONS = {
 };
 
 /**
+ * The payment filter as the console offers it, mapped to what orders store.
+ * Orders keep the gateway (razorpay / cashfree), not the instrument, so "UPI"
+ * and "Card" both mean an online payment.
+ */
+const PAYMENT_METHOD_FILTER = {
+  online: ['razorpay', 'cashfree'],
+  upi: ['razorpay', 'cashfree'],
+  card: ['razorpay', 'cashfree'],
+  razorpay: ['razorpay'],
+  cashfree: ['cashfree'],
+  cod: ['cod'],
+  cash: ['cod'],
+  wallet: ['wallet'],
+};
+
+const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
  * GET /admin/orders - List all orders (paginated, filterable)
- * Query: page, limit, status, restaurantId, riderId, fromDate, toDate
+ * Query: page, limit, search, status, paymentMethod, restaurantId, riderId,
+ * city, state, fromDate, toDate
+ *
+ * search matches the order number, the order id, the customer's name, phone or
+ * email, and the restaurant's name.
  */
 export const getOrders = async (req, res) => {
   try {
@@ -91,6 +114,36 @@ export const getOrders = async (req, res) => {
     if (riderId && typeof riderId === 'string' && mongoose.Types.ObjectId.isValid(riderId)) {
       filter.riderId = new mongoose.Types.ObjectId(riderId);
     }
+    const paymentMethod = String(req.query.paymentMethod || '').trim().toLowerCase();
+    if (paymentMethod && PAYMENT_METHOD_FILTER[paymentMethod]) {
+      filter.paymentMethod = { $in: PAYMENT_METHOD_FILTER[paymentMethod] };
+    }
+
+    const search = String(req.query.search || '').trim().replace(/^#/, '').slice(0, 80);
+    if (search) {
+      const pattern = new RegExp(escapeRegex(search), 'i');
+      const digits = search.replace(/\D/g, '');
+      const [customers, restaurants] = await Promise.all([
+        User.find({
+          $or: [
+            { name: pattern },
+            { email: pattern },
+            { phone: pattern },
+            // "98765 43210" or "+91 98765..." still finds the stored number.
+            ...(digits.length >= 4 ? [{ phone: new RegExp(digits) }] : []),
+          ],
+        }).select('_id').limit(500).lean(),
+        Restaurant.find({ name: pattern }).select('_id').limit(200).lean(),
+      ]);
+      const anyOf = [{ orderNumber: pattern }];
+      if (mongoose.Types.ObjectId.isValid(search) && search.length === 24) {
+        anyOf.push({ _id: new mongoose.Types.ObjectId(search) });
+      }
+      if (customers.length) anyOf.push({ userId: { $in: customers.map((u) => u._id) } });
+      if (restaurants.length) anyOf.push({ restaurantId: { $in: restaurants.map((r) => r._id) } });
+      filter.$or = anyOf;
+    }
+
     if (fromDate || toDate) {
       const dateFilter = {};
       if (fromDate) {

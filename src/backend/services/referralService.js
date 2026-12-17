@@ -9,7 +9,15 @@ import WalletTransaction from '../models/WalletTransaction.js';
 import Settings from '../models/Settings.js';
 import ReferralInvite from '../models/ReferralInvite.js';
 
-const normalizeCode = (code) => (code || '').toString().trim().toUpperCase();
+export const normalizeCode = (code) => {
+  const plain = (code || '').toString().trim().toUpperCase();
+  const bare = plain.replace(/[^A-Z0-9]/g, '');
+  let m = bare.match(/^REF(USR|VEN|RDR)([A-Z0-9]{8})$/);
+  if (m) return `REF-${m[1]}-${m[2]}`;
+  m = bare.match(/^VIN([A-Z0-9]{8})$/);
+  if (m) return `VIN-${m[1]}`;
+  return plain;
+};
 
 const generateCandidateCode = () => {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';

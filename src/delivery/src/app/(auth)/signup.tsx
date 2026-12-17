@@ -17,7 +17,7 @@ import {
 } from "@/components/ui";
 import { AppBar } from "@/components/screen-header";
 import { RiderHero } from "@/components/brand";
-import { cleanEmail, cleanName, emailError, nameError } from "@/lib/validation";
+import { cleanEmail, cleanName, cleanReferralCode, emailError, nameError } from "@/lib/validation";
 
 /**
  * Create Account, reproduced from the reference: the courier artwork, the card
@@ -122,7 +122,7 @@ export default function Signup() {
         ...draft,
         name: name.trim(),
         email: email.trim(),
-        referralCode: referral.trim() || undefined,
+        referralCode: referral.trim().toUpperCase() || undefined,
       });
       router.replace("/(auth)/register");
     } catch (caught) {
@@ -193,7 +193,7 @@ export default function Signup() {
               placeholder="Referral Code (Optional)"
               icon="gift-outline"
               value={referral}
-              onChangeText={(next) => setReferral(next.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12))}
+              onChangeText={(next) => setReferral(cleanReferralCode(next))}
               autoCapitalize="characters"
             />
           </View>

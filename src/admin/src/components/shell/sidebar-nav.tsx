@@ -4,7 +4,8 @@ import * as React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ChevronRight, LifeBuoy } from "lucide-react";
-import { isActive, navigation, type NavItem } from "@/lib/nav";
+import { isActive, navigationFor, type NavItem } from "@/lib/nav";
+import { useSession } from "@/components/providers";
 import { cn } from "@/lib/utils";
 import { BrandLockup } from "@/components/shell/brand";
 
@@ -141,6 +142,9 @@ function NavRow({ item, onNavigate }: { item: NavItem; onNavigate?: () => void }
  * is exactly when the drawer opens, slamming it shut again.
  */
 export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
+  // Every admin used to see every menu, whatever their role allowed.
+  const { user } = useSession();
+  const navigation = React.useMemo(() => navigationFor(user?.permissions), [user?.permissions]);
   return (
     <div className="flex h-full flex-col bg-sidebar">
       <div className="flex h-14 shrink-0 items-center border-b border-white/10 px-3">

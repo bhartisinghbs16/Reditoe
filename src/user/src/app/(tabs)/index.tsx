@@ -19,7 +19,7 @@ import { accents } from "@/lib/theme";
 import { currency } from "@/lib/format";
 import { hero, img } from "@/lib/images";
 import { useStore } from "@/lib/store";
-import { mediaUrl } from "@/lib/api";
+import { api, mediaUrl } from "@/lib/api";
 
 /**
  * Home, built to the client's reference screens.
@@ -844,8 +844,39 @@ function ExploreTiles() {
 /** Purple referral strip. */
 function ReferralStrip() {
   const router = useRouter();
+  const { signedIn } = useStore();
+  const [config, setConfig] = React.useState<
+    { enabled: boolean; referrerAmount: number; refereeAmount: number } | null
+  >(null);
+
+  React.useEffect(() => {
+    let live = true;
+    api
+      .referralConfig()
+      .then((next) => live && setConfig(next))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  // Switched off by the admin: no banner promising a reward that can't be earned.
+  if (config && !config.enabled) return null;
+
+  const you = config?.referrerAmount ?? 0;
+  const friend = config?.refereeAmount ?? 0;
+  const rewardLine =
+    you > 0 && friend > 0
+      ? `You get ${currency(you)} · Friend gets ${currency(friend)}`
+      : you > 0
+        ? `Get ${currency(you)} for every friend who joins`
+        : "Invite friends to Reditoe";
+
   return (
-    <Pressable onPress={() => router.push("/account")} className="mx-4 mt-6 active:opacity-90">
+    <Pressable
+      onPress={() => router.push((signedIn ? "/referrals" : "/signin") as never)}
+      className="mx-4 mt-6 active:opacity-90"
+    >
       <LinearGradient
         colors={["#6d28d9", "#7c3aed", "#8b5cf6"]}
         start={{ x: 0, y: 0 }}
@@ -864,7 +895,7 @@ function ReferralStrip() {
               Refer your friends & Earn Rewards
             </Txt>
             <Txt size="tiny" className="mt-0.5 text-white/85">
-              You get ₹100 · Friend gets ₹100
+              {rewardLine}
             </Txt>
           </View>
 

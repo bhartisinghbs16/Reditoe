@@ -23,11 +23,31 @@ router.get('/validate/:code', validateReferralCode);
 // POST /api/referral/process-reward - Process referral reward (internal use)
 router.post('/process-reward', processReferralReward);
 
+// GET /api/referral/config - is the programme on, and what does each side get.
+// Public and read-only: the home-page banner shows it before sign-in too.
+router.get('/config', async (req, res) => {
+  try {
+    const { getReferralProgramConfig } = await import('../services/referralService.js');
+    const config = await getReferralProgramConfig();
+    res.json({
+      status: 'success',
+      data: {
+        enabled: config.enabled !== false,
+        referrerAmount: Number(config.userReferralAmount) || 0,
+        refereeAmount: Number(config.refereeRewardAmount) || 0,
+      },
+    });
+  } catch (error) {
+    res.status(500).json({ status: 'error', message: 'Could not load referral settings' });
+  }
+});
+
 // Shareable HTTPS referral link. It opens the target app deep-link when installed.
 router.get('/open/:code', async (req, res) => {
   try {
     const { ReferralInvite } = await import('../models/ReferralInvite.js');
-    const invite = await ReferralInvite.findOne({ code: String(req.params.code || '').trim().toUpperCase() }).lean();
+    const { normalizeCode } = await import('../services/referralService.js');
+    const invite = await ReferralInvite.findOne({ code: normalizeCode(req.params.code) }).lean();
     if (!invite) return res.status(404).send('Referral link not found');
     const schemes = { user: 'reditoe', vendor: 'reditoevendor', delivery_partner: 'reditoerider' };
     const route = invite.targetType === 'user' ? 'signin' : 'signup';

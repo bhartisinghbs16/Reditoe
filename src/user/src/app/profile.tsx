@@ -70,6 +70,17 @@ export default function ProfileScreen() {
   // it were what the customer typed.
   const [name, setName] = React.useState(authUser?.name ?? "");
   const [saving, setSaving] = React.useState(false);
+  // The account may still be loading when this screen opens (straight after
+  // sign-up, or on a slow network). Until the customer types here, keep the box
+  // in step with the account, so the name fills in as soon as it arrives.
+  const edited = React.useRef(false);
+  React.useEffect(() => {
+    if (!edited.current) setName(authUser?.name ?? "");
+  }, [authUser?.name]);
+  // And fetch it fresh on open, so a change made elsewhere shows here too.
+  React.useEffect(() => {
+    void reloadAuthedData();
+  }, [reloadAuthedData]);
 
   const save = async () => {
     const problem = nameError(name);
@@ -104,7 +115,10 @@ export default function ProfileScreen() {
           <Field
             label="Full name"
             value={name}
-            onChangeText={(next) => setName(cleanName(next))}
+            onChangeText={(next) => {
+              edited.current = true;
+              setName(cleanName(next));
+            }}
             placeholder="Your name"
           />
           <Field

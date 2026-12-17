@@ -415,6 +415,20 @@ export const getUserPermissions = async (req, res) => {
   try {
     const user = req.user;
 
+    // adminProtect has already resolved the role (Super Admin included).
+    if (req.userPermissions) {
+      return res.status(200).json({
+        status: 'success',
+        data: {
+          permissions: req.userPermissions,
+          role: req.userRole
+            ? { name: req.userRole.name, displayName: req.userRole.displayName, level: req.userRole.level }
+            : { name: 'admin', displayName: 'Administrator', level: 1 },
+          organizationId: user.organizationId || null,
+        },
+      });
+    }
+
     // RBAC user
     if (user.rbacRole && user.rbacRole.name) {
       const permissions = [];

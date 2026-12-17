@@ -142,7 +142,8 @@ export const getAvailableCoupons = async (req, res) => {
     if (restaurantId) {
       query.$or = [
         { isGlobal: true },
-        { applicableRestaurants: restaurantId }
+        { applicableRestaurants: restaurantId },
+        { applicableRestaurants: { $size: 0 } },
       ];
     }
 

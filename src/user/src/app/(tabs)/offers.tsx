@@ -253,6 +253,13 @@ export default function OffersScreen() {
           className="mb-3 mt-6 px-4"
         />
 
+        {shown.length === 0 && (
+          <Txt size="sm" tone="muted" className="mx-4 mb-2">
+            No coupons right now{itemCount > 0 ? " for this restaurant" : ""}. New offers
+            show up here as soon as they go live.
+          </Txt>
+        )}
+
         {shown.map((offer) => (
           <CouponTicket
             key={offer.id}
@@ -306,8 +313,7 @@ export default function OffersScreen() {
           <Ionicons name="information-circle-outline" size={17} color={colors.ink.muted} />
           <Txt size="tiny" tone="muted" className="flex-1">
             One coupon applies per order. Discounts come off the item total before
-            taxes; free-delivery codes waive the fee instead. Minimum order{" "}
-            {currency(offers[0].minOrder)} and above.
+            taxes; free-delivery codes waive the fee instead. Each coupon shows its own minimum order.
           </Txt>
         </View>
       </ScrollView>

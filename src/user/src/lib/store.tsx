@@ -99,6 +99,8 @@ export interface PlacedOrder {
   deliveredAt?: string;
   totals: Totals;
   addressId: string;
+  /** Where this order was sent, as the order itself recorded it. */
+  deliveryTo?: { line: string; city: string };
   paymentMethod: string;
   paymentDetail: string;
 }
@@ -559,6 +561,14 @@ function toPlacedOrder(raw: ApiOrder): PlacedOrder {
     etaAt: new Date(new Date(placedAt).getTime() + etaMinutes * 60_000).toISOString(),
     totals: totalsFromApiOrder(raw, itemTotal),
     addressId: "",
+    deliveryTo: raw.deliveryAddress?.street
+      ? {
+          line: raw.deliveryAddress.street,
+          city: [raw.deliveryAddress.city, raw.deliveryAddress.zipCode]
+            .filter(Boolean)
+            .join(" - "),
+        }
+      : undefined,
     paymentMethod: raw.paymentMethod ?? "",
     paymentDetail: raw.paymentMethod ?? "",
   };
@@ -933,7 +943,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     api
       .coupons()
       .then((live) => {
-        if (!cancelled && live.length > 0) setCouponList(live);
+        // The live list, even when it is empty: the samples are only for when
+        // the server cannot be reached, and cannot be redeemed anyway.
+        if (!cancelled) setCouponList(live);
       })
       .catch(() => {
         // Coupons are a nicety; the sample ones stay if the call fails.
@@ -1039,6 +1051,20 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, [catalogue.dishes, cartReady, lines.length]);
 
   const cartRestaurantId = lines[0]?.restaurantId ?? null;
+
+  /*
+   * The coupons this cart can use: ones for every restaurant, plus ones made
+   * for the restaurant being ordered from. Coupons belonging to other
+   * restaurants were shown here and then refused at checkout.
+   */
+  const usableOffers = useMemo(
+    () =>
+      couponList.filter((offer) => {
+        const only = offer.restaurantIds ?? [];
+        return only.length === 0 || (cartRestaurantId !== null && only.includes(cartRestaurantId));
+      }),
+    [couponList, cartRestaurantId]
+  );
 
   const addLine = useCallback<StoreValue["addLine"]>((dish, options) => {
     const extras = options?.extras ?? [];
@@ -1510,6 +1536,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
        * between "the server is not reachable" and the server's own
        * "Invalid ObjectId provided for restaurantId".
        */
+      // Nowhere to deliver to: no saved address and current location not in use.
+      if (!deliveryAddress.street.trim()) {
+        throw new Error("Add a delivery address before placing the order.");
+      }
       if (dataSource !== "api") {
         throw new Error(
           "These restaurants are sample data — the server could not be reached. " +
@@ -1598,7 +1628,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
    * the delivery against its coordinates rather than the customer's.
    */
   const addressBook = useMemo<StoreValue["addresses"]>(() => {
-    if (!token || savedAddresses.length === 0) return seedAddresses;
+    // Signed in: the customer's own book, even when it is empty. Falling back
+    // to the samples here showed strangers' addresses, and deleting one sent
+    // an id the server has never seen ("Address not found").
+    if (!token) return seedAddresses;
     return savedAddresses.map((a) => {
       const type =
         a.label === "Office" || a.label === "Work"
@@ -1657,8 +1690,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
     const entry = addressBook.find((a) => a.id === selectedAddressId) ?? addressBook[0];
     return {
-      label: entry?.label ?? "",
-      line: entry?.line ?? "",
+      label: entry?.label ?? "No address yet",
+      line: entry?.line ?? "Tap Change to add where to deliver",
       city: entry?.city ?? "",
       latitude: entry?.latitude,
       longitude: entry?.longitude,
@@ -1816,7 +1849,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       cartRestaurantId,
       itemCount,
       appliedOffer,
-      offers: couponList,
+      offers: usableOffers,
       totals,
       addLine,
       setQuantity,
@@ -1909,7 +1942,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       cartRestaurantId,
       itemCount,
       appliedOffer,
-      couponList,
+      usableOffers,
       totals,
       useWallet,
       billStatus,
@@ -1934,7 +1967,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       dataSource,
       apiError,
       catalogue,
-      couponList,
+      usableOffers,
       token,
       authReady,
       authUser,

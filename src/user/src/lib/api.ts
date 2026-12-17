@@ -574,6 +574,8 @@ interface ApiCoupon {
   maxDiscountValue?: number;
   endDate?: string;
   isActive?: boolean;
+  isGlobal?: boolean;
+  applicableRestaurants?: Array<string | { _id?: string } | null>;
 }
 
 interface ApiModifierOption {
@@ -775,6 +777,14 @@ export function toOffer(api: ApiCoupon, index: number): Offer {
     // The API has no grouping, so everything lands under Restaurants and the
     // category row still filters to something.
     group: freeDelivery ? "Delivery" : "Restaurants",
+    // Same rule the server checks at checkout: a coupon that is not global and
+    // names restaurants is for those restaurants only.
+    restaurantIds:
+      api.isGlobal === false
+        ? (api.applicableRestaurants ?? [])
+            .map((r) => (typeof r === "string" ? r : r?._id ?? ""))
+            .filter(Boolean)
+        : [],
   };
 }
 
@@ -885,7 +895,13 @@ export interface ApiOrder {
   status?: string;
   paymentMethod?: string;
   paymentStatus?: string;
-  deliveryAddress?: { coordinates?: { latitude?: number; longitude?: number } } | null;
+  deliveryAddress?: {
+    street?: string;
+    city?: string;
+    state?: string;
+    zipCode?: string;
+    coordinates?: { latitude?: number; longitude?: number };
+  } | null;
   estimatedDeliveryMinutes?: number;
   /** What the customer may still do with this order, decided by the server. */
   canCancel?: boolean;
@@ -1212,6 +1228,14 @@ export const api = {
   async createReferralInvite(targetType: "user" | "vendor" | "delivery_partner") {
     const res = await request<{ data: { code: string; targetType: string; rewardAmount: number; link: string; status: string } }>(
       "/referral/invites", { method: "POST", auth: true, body: { targetType } }
+    );
+    return res.data;
+  },
+
+  /** Whether Refer & Earn is switched on, and the rewards the admin set. */
+  async referralConfig() {
+    const res = await request<{ data: { enabled: boolean; referrerAmount: number; refereeAmount: number } }>(
+      "/referral/config"
     );
     return res.data;
   },

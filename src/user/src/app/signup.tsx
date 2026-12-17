@@ -19,7 +19,7 @@ import { formatDateInput, isoFromDDMMYYYY } from "@/lib/format";
 import { useStore } from "@/lib/store";
 import type { ProfilePhoto } from "@/lib/api";
 import { KeyboardScroll } from "@/components/keyboard";
-import { cleanEmail, cleanName, emailError, nameError } from "@/lib/validation";
+import { cleanEmail, cleanName, cleanReferralCode, emailError, nameError } from "@/lib/validation";
 
 /**
  * Finishing signing up.
@@ -192,7 +192,7 @@ export default function SignUpScreen() {
       email: email.trim(),
       dateOfBirth: dobIso,
       photo,
-      referralCode: referral.trim() || undefined,
+      referralCode: referral.trim().toUpperCase() || undefined,
     });
     if (created) router.replace("/(tabs)");
   };
@@ -294,7 +294,7 @@ export default function SignUpScreen() {
             <Field
               label="Referral code (optional)"
               value={referral}
-              onChange={(next) => setReferral(next.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12))}
+              onChange={(next) => setReferral(cleanReferralCode(next))}
               placeholder="Have one? Enter it here"
               autoCapitalize="characters"
             />

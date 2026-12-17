@@ -51,10 +51,13 @@ export const ORDER_STATUS_OPTIONS = ORDER_STATUSES.map((value) => ({
   label: orderStatusLabel(value),
 }));
 
+/*
+ * What an order can actually be paid with. Orders store the gateway, not the
+ * instrument, so UPI and card payments are both "Online"; separate UPI and
+ * Card filters could never match anything.
+ */
 export const PAYMENT_METHOD_OPTIONS = [
-  { value: "Online", label: "Online" },
-  { value: "UPI", label: "UPI" },
-  { value: "Card", label: "Card" },
+  { value: "Online", label: "Online (UPI / card)" },
   { value: "COD", label: "Cash on delivery" },
   { value: "Wallet", label: "Wallet" },
 ];

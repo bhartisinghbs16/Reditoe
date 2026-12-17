@@ -6,6 +6,8 @@
 
 import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
+import Role from '../models/Role.js';
+import { permissionsForRole } from './rbac.js';
 
 const JWT_SECRET = process.env.JWT_SECRET;
 const JWT_SECRET_FINAL = JWT_SECRET || 'DEV-ONLY-INSECURE-SECRET-DO-NOT-USE-IN-PRODUCTION';
@@ -57,7 +59,9 @@ export const adminProtect = async (req, res, next) => {
         message: 'Finish signing in with your authenticator code.',
       });
     }
-    const currentUser = await User.findById(decoded.id).populate('rbacRole');
+    // Not populated: a role id whose role was deleted must be told apart from
+    // "no role at all", and populate turns both into null.
+    const currentUser = await User.findById(decoded.id);
     if (!currentUser) {
       if (process.env.NODE_ENV === 'development') {
         console.error('[AUTH] User not found for ID:', decoded.id);
@@ -70,16 +74,29 @@ export const adminProtect = async (req, res, next) => {
 
     req.user = currentUser;
 
-    if (currentUser.rbacRole && currentUser.rbacRole.permissions) {
-      const userPermissions = [];
-      currentUser.rbacRole.permissions.forEach(perm => {
-        perm.actions.forEach(action => {
-          userPermissions.push(`${perm.resource}:${action}`);
+    /*
+     * Every account made from "Users & Roles" is saved with role 'admin' AND
+     * the role it was given. The role is what counts: 'admin' alone meant full
+     * access, and a role that had been deleted fell through to it too.
+     */
+    if (currentUser.rbacRole) {
+      const role = await Role.findById(currentUser.rbacRole).lean();
+      if (!role) {
+        return res.status(403).json({
+          status: 'error',
+          message: 'Your admin role no longer exists. Please contact the administrator.',
         });
-      });
-      req.userPermissions = userPermissions;
-      req.userRole = currentUser.rbacRole;
+      }
+      if (role.isActive === false) {
+        return res.status(403).json({
+          status: 'error',
+          message: 'Your role has been deactivated. Please contact the administrator.',
+        });
+      }
+      req.userPermissions = permissionsForRole(role);
+      req.userRole = role;
     } else if (currentUser.role === 'admin') {
+      // The owner account(s), made before roles existed.
       req.userPermissions = ['*'];
       req.userRole = { name: 'admin', displayName: 'Administrator', level: 1 };
     } else {

@@ -6,6 +6,69 @@ import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
 import Role from '../models/Role.js';
 
+/**
+ * What a role lets its holder do, as "resource:action" strings.
+ * The Super Admin role is full access ('*'), the same as the owner account,
+ * so checks that name a role (requireRole) and ones that name a permission
+ * agree about it.
+ */
+export const permissionsForRole = (role) => {
+  if (!role) return [];
+  if (role.name === 'super_admin') return ['*'];
+  const out = [];
+  for (const perm of role.permissions || []) {
+    for (const action of perm.actions || []) out.push(`${perm.resource}:${action}`);
+  }
+  return out;
+};
+
+/**
+ * A refusal for lack of permission. The code lets the admin console tell it
+ * apart from an expired session: this one shows "no access", not the login.
+ */
+const noPermission = (res, message) =>
+  res.status(403).json({ status: 'error', code: 'NO_PERMISSION', message });
+
+const holds = (held, resource, action) =>
+  held.includes('*') ||
+  held.includes(`${resource}:manage`) ||
+  held.includes(`${resource}:${action}`);
+
+/**
+ * Guards a whole admin section. Reading needs `read`; POST needs `create`
+ * or `update` (POST is also used for actions on an existing record); PUT and
+ * PATCH need `update`; DELETE needs `delete`. `manage` covers all four.
+ * With more than one resource, any one of them is enough.
+ *
+ * Usage: router.use('/orders', adminProtect, requireSection('orders'), ordersRoutes)
+ */
+export const requireSection = (...resources) => (req, res, next) => {
+  const held = req.userPermissions || [];
+  const method = req.method.toUpperCase();
+  const actions =
+    method === 'GET' || method === 'HEAD' || method === 'OPTIONS'
+      ? ['read']
+      : method === 'POST'
+        ? ['create', 'update']
+        : method === 'DELETE'
+          ? ['delete']
+          : ['update'];
+  const allowed = resources.some((resource) =>
+    actions.some((action) => holds(held, resource, action))
+  );
+  if (allowed) return next();
+  return noPermission(
+    res,
+    `Your role does not allow this. It needs ${resources.join(' or ')} access (${actions.join(' or ')}).`
+  );
+};
+
+/** Only full-access admins: the owner account and Super Admin. */
+export const requireFullAccess = (req, res, next) => {
+  if ((req.userPermissions || []).includes('*')) return next();
+  return noPermission(res, 'Only a Super Admin can do this.');
+};
+
 const JWT_SECRET = process.env.JWT_SECRET;
 const JWT_SECRET_FINAL = JWT_SECRET || 'DEV-ONLY-INSECURE-SECRET-DO-NOT-USE-IN-PRODUCTION';
 
@@ -41,8 +104,9 @@ export const rbacProtect = async (req, res, next) => {
       });
     }
 
-    // Check if user has admin role (backward compatibility)
-    if (currentUser.role === 'admin') {
+    // The owner account (no role assigned) has full access. An account with a
+    // role is held to that role below, even though it is also saved as 'admin'.
+    if (currentUser.role === 'admin' && !currentUser.rbacRole) {
       req.user = currentUser;
       req.userPermissions = ['*']; // Full access for legacy admins
       return next();
@@ -60,14 +124,7 @@ export const rbacProtect = async (req, res, next) => {
       req.user = currentUser;
       req.userRole = currentUser.rbacRole;
       
-      // Flatten permissions for easier checking
-      const permissions = [];
-      currentUser.rbacRole.permissions.forEach(perm => {
-        perm.actions.forEach(action => {
-          permissions.push(`${perm.resource}:${action}`);
-        });
-      });
-      req.userPermissions = permissions;
+      req.userPermissions = permissionsForRole(currentUser.rbacRole);
       
       return next();
     }
@@ -95,12 +152,10 @@ export const requirePermission = (permission) => {
       return next();
     }
 
-    // Check specific permission
-    if (!req.userPermissions || !req.userPermissions.includes(permission)) {
-      return res.status(403).json({
-        status: 'error',
-        message: `Access denied. Required permission: ${permission}`,
-      });
+    // Check specific permission (`manage` on the resource covers it)
+    const held = req.userPermissions || [];
+    if (!held.includes(permission) && !held.includes(`${permission.split(':')[0]}:manage`)) {
+      return noPermission(res, `Access denied. Required permission: ${permission}`);
     }
 
     next();
@@ -128,10 +183,7 @@ export const requireAnyPermission = (...permissions) => {
         held.includes(`${permission.split(':')[0]}:manage`)
     );
     if (!allowed) {
-      return res.status(403).json({
-        status: 'error',
-        message: `Access denied. Required permission: ${permissions.join(' or ')}`,
-      });
+      return noPermission(res, `Access denied. Required permission: ${permissions.join(' or ')}`);
     }
     next();
   };
@@ -143,17 +195,15 @@ export const requireAnyPermission = (...permissions) => {
  */
 export const requireRole = (roles) => {
   return (req, res, next) => {
-    // Legacy admin check
-    if (req.user.role === 'admin') {
+    // Full access (owner account or Super Admin). This used to pass anyone
+    // saved as 'admin' - which is every account made from Users & Roles.
+    if ((req.userPermissions || []).includes('*')) {
       return next();
     }
 
     // RBAC role check
     if (!req.userRole || !roles.includes(req.userRole.name)) {
-      return res.status(403).json({
-        status: 'error',
-        message: `Access denied. Required role: ${roles.join(' or ')}`,
-      });
+      return noPermission(res, `Access denied. Required role: ${roles.join(' or ')}`);
     }
 
     next();

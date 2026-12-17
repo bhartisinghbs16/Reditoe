@@ -38,7 +38,7 @@ export default function AccountScreen() {
     useStore();
 
   const defaultAddress = addresses.find((a) => a.isDefault) ?? addresses[0];
-  const addressStyle = addressTypeStyle[defaultAddress.type];
+  const addressStyle = defaultAddress ? addressTypeStyle[defaultAddress.type] : null;
 
   const orderShortcuts = [
     { icon: "bag-handle-outline" as const, label: "All Orders", accent: "red" as const, filter: "All" },
@@ -278,32 +278,34 @@ export default function AccountScreen() {
         <Card className="mx-4 mt-4 p-4">
           <SectionHead title="My Addresses" onAction={() => router.push("/addresses")} />
           <Divider className="my-3" />
-          <Pressable
-            onPress={() => router.push("/addresses")}
-            className="flex-row items-start gap-3 active:opacity-70"
-          >
-            <IconTile
-              icon={addressStyle.icon}
-              tint={accents[addressStyle.accent]}
-              size={44}
-            />
-            <View className="min-w-0 flex-1">
-              <View className="flex-row items-center gap-2">
-                <Txt weight="bold">{defaultAddress.label}</Txt>
-                {defaultAddress.isDefault && <OutlineBadge label="Default" tone="brand" />}
+          {defaultAddress && addressStyle && (
+            <Pressable
+              onPress={() => router.push("/addresses")}
+              className="flex-row items-start gap-3 active:opacity-70"
+            >
+              <IconTile
+                icon={addressStyle.icon}
+                tint={accents[addressStyle.accent]}
+                size={44}
+              />
+              <View className="min-w-0 flex-1">
+                <View className="flex-row items-center gap-2">
+                  <Txt weight="bold">{defaultAddress.label}</Txt>
+                  {defaultAddress.isDefault && <OutlineBadge label="Default" tone="brand" />}
+                </View>
+                <Txt size="tiny" tone="muted" className="mt-0.5">
+                  {defaultAddress.line}
+                </Txt>
+                <Txt size="tiny" tone="muted">
+                  {defaultAddress.city}
+                </Txt>
+                <Txt size="tiny" tone="muted" className="mt-0.5">
+                  {defaultAddress.phone}
+                </Txt>
               </View>
-              <Txt size="tiny" tone="muted" className="mt-0.5">
-                {defaultAddress.line}
-              </Txt>
-              <Txt size="tiny" tone="muted">
-                {defaultAddress.city}
-              </Txt>
-              <Txt size="tiny" tone="muted" className="mt-0.5">
-                {defaultAddress.phone}
-              </Txt>
-            </View>
-            <Ionicons name="chevron-forward" size={17} color={colors.ink.faint} />
-          </Pressable>
+              <Ionicons name="chevron-forward" size={17} color={colors.ink.faint} />
+            </Pressable>
+          )}
 
           <Pressable
             onPress={() => router.push("/addresses")}

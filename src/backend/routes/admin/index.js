@@ -5,6 +5,7 @@
  */
 import express from 'express';
 import { adminProtect } from '../../middleware/adminAuth.js';
+import { requireSection as can } from '../../middleware/rbac.js';
 import { listDeletionRequests } from '../../controllers/accountDeletionController.js';
 import { recordAdminActivity } from '../../middleware/activityLogger.js';
 import authRoutes from './authRoutes.js';
@@ -64,7 +65,7 @@ router.use('/auth', authRoutes);
 
 // What the API is actually wired up to, read from the API rather than guessed
 // from tick-boxes in the settings document.
-router.get('/system/integrations', adminProtect, getIntegrationStatus);
+router.get('/system/integrations', adminProtect, can('settings'), getIntegrationStatus);
 
 // The cities and states this platform actually has data for, for the filters.
 router.get('/locations', adminProtect, getKnownLocations);
@@ -78,52 +79,52 @@ router.get('/locations', adminProtect, getKnownLocations);
 router.use(recordAdminActivity);
 
 // Protected routes (admin only) - apply adminProtect to each route group
-router.get('/account-deletion-requests', adminProtect, listDeletionRequests);
-router.use('/dashboard', adminProtect, dashboardRoutes);
-router.use('/orders', adminProtect, ordersRoutes);
-router.use('/restaurants', adminProtect, restaurantsRoutes);
-router.use('/gst', adminProtect, gstRoutes);
-router.use('/service-areas', adminProtect, serviceAreaRoutes);
-router.use('/vendor-support', adminProtect, vendorSupportRoutes);
-router.use('/vendor-settlements', adminProtect, vendorSettlementsRoutes);
-router.use('/vendor-analytics', adminProtect, vendorAnalyticsRoutes);
-router.use('/reviews', adminProtect, reviewsRoutes);
-router.use('/users', adminProtect, usersRoutes);
-router.use('/riders', adminProtect, ridersRoutes);
-router.use('/payouts', adminProtect, payoutsRoutes);
-router.use('/payments', adminProtect, paymentsRoutes);
-router.use('/notifications', adminProtect, notificationsRoutes);
-router.use('/menu-items', adminProtect, menuRoutes);
-router.use('/settings', adminProtect, settingsRoutes);
-router.use('/marketing', adminProtect, marketingRoutes);
-router.use('/campaigns', adminProtect, campaignRoutes);
-router.use('/coupons', adminProtect, couponRoutes);
-router.use('/incentives', adminProtect, adminIncentivesRoutes);
+router.get('/account-deletion-requests', adminProtect, can('users'), listDeletionRequests);
+router.use('/dashboard', adminProtect, can('dashboard'), dashboardRoutes);
+router.use('/orders', adminProtect, can('orders'), ordersRoutes);
+router.use('/restaurants', adminProtect, can('restaurants', 'vendors'), restaurantsRoutes);
+router.use('/gst', adminProtect, can('financial'), gstRoutes);
+router.use('/service-areas', adminProtect, can('settings', 'restaurants'), serviceAreaRoutes);
+router.use('/vendor-support', adminProtect, can('vendors', 'users'), vendorSupportRoutes);
+router.use('/vendor-settlements', adminProtect, can('financial'), vendorSettlementsRoutes);
+router.use('/vendor-analytics', adminProtect, can('analytics', 'vendors'), vendorAnalyticsRoutes);
+router.use('/reviews', adminProtect, can('restaurants', 'vendors'), reviewsRoutes);
+router.use('/users', adminProtect, can('users'), usersRoutes);
+router.use('/riders', adminProtect, can('riders'), ridersRoutes);
+router.use('/payouts', adminProtect, can('financial'), payoutsRoutes);
+router.use('/payments', adminProtect, can('financial'), paymentsRoutes);
+router.use('/notifications', adminProtect, can('notifications', 'marketing'), notificationsRoutes);
+router.use('/menu-items', adminProtect, can('restaurants', 'vendors'), menuRoutes);
+router.use('/settings', adminProtect, can('settings'), settingsRoutes);
+router.use('/marketing', adminProtect, can('marketing'), marketingRoutes);
+router.use('/campaigns', adminProtect, can('marketing'), campaignRoutes);
+router.use('/coupons', adminProtect, can('marketing'), couponRoutes);
+router.use('/incentives', adminProtect, can('riders', 'marketing'), adminIncentivesRoutes);
 
 router.use('/rbac', adminProtect, rbacRoutes);
 
-router.use('/reports', adminProtect, reportsRoutes);
-router.use('/invoices', adminProtect, invoiceRoutes);
-router.use('/advanced-reports', adminProtect, reportRoutes);
-router.use('/user-support', adminProtect, userSupportRoutes);
+router.use('/reports', adminProtect, can('reports'), reportsRoutes);
+router.use('/invoices', adminProtect, can('financial'), invoiceRoutes);
+router.use('/advanced-reports', adminProtect, can('reports'), reportRoutes);
+router.use('/user-support', adminProtect, can('users'), userSupportRoutes);
 // analyticsRoutes first (revenue, orders, etc.) - before advancedAnalyticsRoutes
-router.use('/analytics', adminProtect, analyticsRoutes);
-router.use('/analytics', adminProtect, advancedAnalyticsRoutes);
-router.use('/organizations', adminProtect, organizationRoutes);
-router.use('/backups', adminProtect, backupRoutes);
-router.use('/emails', adminProtect, emailRoutes);
+router.use('/analytics', adminProtect, can('analytics'), analyticsRoutes);
+router.use('/analytics', adminProtect, can('analytics'), advancedAnalyticsRoutes);
+router.use('/organizations', adminProtect, can('settings'), organizationRoutes);
+router.use('/backups', adminProtect, can('backups'), backupRoutes);
+router.use('/emails', adminProtect, can('notifications'), emailRoutes);
 router.use('/files', adminProtect, fileUploadRoutes);
-router.use('/cache', adminProtect, cacheRoutes);
-router.use('/refunds', adminProtect, refundRoutes);
-router.use('/disputes', adminProtect, disputeRoutes);
-router.use('/tasks', adminProtect, tasksRoutes);
-router.use('/search', adminProtect, globalSearchRoutes);
-router.use('/delivery-boys', adminProtect, deliveryBoysRoutes);
-router.use('/riders/tracking', adminProtect, ridersTrackingRoutes);
-router.use('/rider-withdrawals', adminProtect, riderWithdrawalsRoutes);
-router.use('/vendor-withdrawals', adminProtect, vendorWithdrawalsRoutes);
-router.use('/bulk-operations', adminProtect, bulkOperationsRoutes);
-router.use('/advanced-reporting', adminProtect, advancedReportingRoutes);
+router.use('/cache', adminProtect, can('settings'), cacheRoutes);
+router.use('/refunds', adminProtect, can('orders', 'financial'), refundRoutes);
+router.use('/disputes', adminProtect, can('orders'), disputeRoutes);
+router.use('/tasks', adminProtect, can('dashboard'), tasksRoutes);
+router.use('/search', adminProtect, can('dashboard'), globalSearchRoutes);
+router.use('/delivery-boys', adminProtect, can('riders'), deliveryBoysRoutes);
+router.use('/riders/tracking', adminProtect, can('riders'), ridersTrackingRoutes);
+router.use('/rider-withdrawals', adminProtect, can('financial'), riderWithdrawalsRoutes);
+router.use('/vendor-withdrawals', adminProtect, can('financial'), vendorWithdrawalsRoutes);
+router.use('/bulk-operations', adminProtect, can('settings'), bulkOperationsRoutes);
+router.use('/advanced-reporting', adminProtect, can('reports'), advancedReportingRoutes);
 
 // Catch-all for unmatched admin routes - prevents breaking on unknown paths
 router.use((req, res) => {

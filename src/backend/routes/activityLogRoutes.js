@@ -2,9 +2,10 @@ import express from 'express';
 import ActivityLog from '../models/ActivityLog.js';
 import User from '../models/User.js';
 import { adminProtect } from '../middleware/adminAuth.js';
+import { requireSection } from '../middleware/rbac.js';
 
 const router = express.Router();
-router.use(adminProtect);
+router.use(adminProtect, requireSection('settings'));
 
 // Get all activity logs with pagination and filtering
 router.get('/', async (req, res) => {

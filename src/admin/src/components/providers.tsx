@@ -78,6 +78,19 @@ function SessionProvider({ children }: { children: React.ReactNode }) {
       setUser: (next) => {
         setUser(next);
         setStatus(next ? "authenticated" : "unauthenticated");
+        // The sign-in answer does not carry the role's permissions; /me does.
+        // Until it lands the menus show only pages open to every admin.
+        if (next && !next.permissions) {
+          api
+            .get<{ user: AdminUser } | AdminUser>("/admin/auth/me")
+            .then((data) => {
+              const full = "user" in (data as { user?: AdminUser })
+                ? (data as { user: AdminUser }).user
+                : (data as AdminUser);
+              setUser((current) => (current ? { ...current, ...full } : current));
+            })
+            .catch(() => {});
+        }
       },
       signOut,
     }),

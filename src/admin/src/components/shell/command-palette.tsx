@@ -10,15 +10,21 @@ import {
   CommandItem,
   CommandList,
 } from "@/components/ui/command";
-import { auxiliaryRoutes, flatNavigation, type FlatNavEntry } from "@/lib/nav";
+import { auxiliaryRoutes, canAccess, flatNavigation, type FlatNavEntry } from "@/lib/nav";
 import { useGlobalSearch } from "@/lib/queries";
+import { useSession } from "@/components/providers";
 
 const destinations: FlatNavEntry[] = [...flatNavigation, ...auxiliaryRoutes];
 
-const grouped = destinations.reduce<Record<string, FlatNavEntry[]>>((acc, entry) => {
-  (acc[entry.section] ??= []).push(entry);
-  return acc;
-}, {});
+/** The pages this admin may open, grouped by sidebar section. */
+function groupedFor(permissions: string[] | undefined) {
+  return destinations
+    .filter((entry) => canAccess(permissions, entry.access))
+    .reduce<Record<string, FlatNavEntry[]>>((acc, entry) => {
+      (acc[entry.section] ??= []).push(entry);
+      return acc;
+    }, {});
+}
 
 export function CommandPalette({
   open,
@@ -28,6 +34,8 @@ export function CommandPalette({
   onOpenChange: (open: boolean) => void;
 }) {
   const router = useRouter();
+  const { user } = useSession();
+  const grouped = React.useMemo(() => groupedFor(user?.permissions), [user?.permissions]);
 
   /**
    * What has been typed, and what the server makes of it.

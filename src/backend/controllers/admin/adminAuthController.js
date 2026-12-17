@@ -122,6 +122,9 @@ export const adminMe = async (req, res) => {
           lastLogin: user.lastLogin,
           createdAt: user.createdAt,
           updatedAt: user.updatedAt,
+          // What this admin may open, so the console shows only those menus.
+          permissions: req.userPermissions || [],
+          roleName: req.userRole?.displayName || req.userRole?.name || 'Administrator',
         },
       },
     });

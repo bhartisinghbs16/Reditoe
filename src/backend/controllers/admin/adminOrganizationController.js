@@ -292,7 +292,7 @@ export const switchOrganization = async (req, res) => {
     const user = req.user;
     
     // Only super admins can switch organizations
-    if (user.role !== 'admin' && user.rbacRole?.name !== 'super_admin') {
+    if (!(req.userPermissions || []).includes('*')) {
       return res.status(403).json({
         status: 'error',
         message: 'Access denied. Only super admins can switch organizations.'

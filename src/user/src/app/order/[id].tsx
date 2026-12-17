@@ -128,8 +128,15 @@ export default function OrderDetailScreen() {
   const restaurantName = restaurant?.name || order.restaurantInfo?.name || "Restaurant";
   const restaurantAddress = order.restaurantInfo?.address || "";
   const restaurantPhone = order.restaurantInfo?.phone || "";
-  const address = addresses.find((a) => a.id === order.addressId) ?? addresses[0];
-  const addressStyle = addressTypeStyle[address.type];
+  // The address this order went to: the saved one it was placed against, or
+  // what the order itself recorded. Never "the first address in the book".
+  const savedAddress = addresses.find((a) => a.id === order.addressId);
+  const address = savedAddress
+    ? savedAddress
+    : order.deliveryTo
+      ? { label: "Delivery address", type: "Other" as const, line: order.deliveryTo.line, city: order.deliveryTo.city, phone: "" }
+      : null;
+  const addressStyle = address ? addressTypeStyle[address.type] : null;
   const justPlaced = placed === "1";
 
   const delivered = order.status === "Delivered";
@@ -533,34 +540,38 @@ export default function OrderDetailScreen() {
         )}
 
         {/* Address */}
-        <Card className="mx-4 mt-4 p-3">
-          <Txt weight="bold" className="mb-2">
-            Delivery Address
-          </Txt>
-          <View className="flex-row items-start gap-3">
-            <IconTile icon={addressStyle.icon} tint={accents[addressStyle.accent]} size={44} />
-            <View className="min-w-0 flex-1">
-              <View className="flex-row items-center gap-2">
-                <Txt weight="bold">{address.label}</Txt>
-                <Pressable onPress={() => router.push("/addresses")} hitSlop={8}>
-                  <Txt size="tiny" weight="bold" tone="brand">
-                    Change
+        {address && addressStyle && (
+          <Card className="mx-4 mt-4 p-3">
+            <Txt weight="bold" className="mb-2">
+              Delivery Address
+            </Txt>
+            <View className="flex-row items-start gap-3">
+              <IconTile icon={addressStyle.icon} tint={accents[addressStyle.accent]} size={44} />
+              <View className="min-w-0 flex-1">
+                <View className="flex-row items-center gap-2">
+                  <Txt weight="bold">{address.label}</Txt>
+                  <Pressable onPress={() => router.push("/addresses")} hitSlop={8}>
+                    <Txt size="tiny" weight="bold" tone="brand">
+                      Change
+                    </Txt>
+                  </Pressable>
+                </View>
+                <Txt size="tiny" tone="soft" className="mt-0.5">
+                  {address.line},
+                </Txt>
+                <Txt size="tiny" tone="soft">
+                  {address.city}
+                </Txt>
+                {address.phone ? (
+                  <Txt size="tiny" tone="muted" className="mt-0.5">
+                    {address.phone}
                   </Txt>
-                </Pressable>
+                ) : null}
               </View>
-              <Txt size="tiny" tone="soft" className="mt-0.5">
-                {address.line},
-              </Txt>
-              <Txt size="tiny" tone="soft">
-                {address.city}
-              </Txt>
-              <Txt size="tiny" tone="muted" className="mt-0.5">
-                {address.phone}
-              </Txt>
+              <Ionicons name="chevron-forward" size={17} color={colors.ink.faint} />
             </View>
-            <Ionicons name="chevron-forward" size={17} color={colors.ink.faint} />
-          </View>
-        </Card>
+          </Card>
+        )}
 
         {/* Items */}
         <Card className="mx-4 mt-4 p-3">

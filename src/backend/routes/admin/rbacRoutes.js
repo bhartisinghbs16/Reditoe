@@ -15,7 +15,7 @@ import {
   getOrganizationsForDropdown,
 } from '../../controllers/admin/adminRbacController.js';
 import { adminProtect } from '../../middleware/adminAuth.js';
-import { rbacProtect, requirePermission, requireRole } from '../../middleware/rbac.js';
+import { requireFullAccess } from '../../middleware/rbac.js';
 
 const router = express.Router();
 
@@ -23,7 +23,15 @@ const router = express.Router();
 // This allows existing admin users to access RBAC functionality
 router.use(adminProtect);
 
-// Role management routes - allow legacy admins full access
+// Current user permissions (for frontend access control) - any admin.
+router.get('/permissions', getUserPermissions);
+
+/*
+ * Making roles and admin accounts is Super Admin work. It was open to every
+ * admin, so any role could make itself - or a new account - a Super Admin.
+ */
+router.use(requireFullAccess);
+
 router.get('/roles', getRoles);
 router.post('/roles', createRole);
 router.put('/roles/:id', updateRole);
@@ -35,7 +43,5 @@ router.get('/organizations', getOrganizationsForDropdown);
 router.post('/users', createAdminUser);
 router.put('/users/:id', updateAdminUser);
 
-// Current user permissions (for frontend access control)
-router.get('/permissions', getUserPermissions);
 
 export default router;

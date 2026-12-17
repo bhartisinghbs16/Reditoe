@@ -35,6 +35,7 @@ import {
   cleanPincode,
   cleanPlace,
   cleanTitle,
+  cleanReferralCode,
   firstError,
   ifscError,
   nameError,
@@ -421,7 +422,7 @@ function RestaurantStep({
           value={form.referralCode}
           autoCapitalize="characters"
           onChangeText={(next) =>
-            setField("referralCode", next.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12))
+            setField("referralCode", cleanReferralCode(next))
           }
           className="mt-3"
         />
@@ -1472,7 +1473,7 @@ export default function VendorSignUp() {
           cuisine: cuisines.join(", "),
           emailProof,
           phoneProof,
-          referralCode: form.referralCode.trim() || undefined,
+          referralCode: form.referralCode.trim().toUpperCase() || undefined,
         });
         registration = { applicationId: created.applicationId, message: created.message };
         setResult(registration);

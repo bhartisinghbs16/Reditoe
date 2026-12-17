@@ -9,6 +9,7 @@ import { Topbar } from "@/components/shell/topbar";
 import { CommandPalette, useCommandPalette } from "@/components/shell/command-palette";
 import { BrandMark } from "@/components/shell/brand";
 import { hueForRoute } from "@/lib/accent";
+import { accessForPath, canAccess, navigationFor } from "@/lib/nav";
 import { cn } from "@/lib/utils";
 
 function BootScreen() {
@@ -32,10 +33,35 @@ const WASH: Record<string, string> = {
   fuchsia: "from-fuchsia-100/60",
 };
 
+/**
+ * Shown in place of a page the admin's role does not include - reached from
+ * an old link or by typing the address. The server refuses the data anyway.
+ */
+function NoAccess({ permissions }: { permissions?: string[] }) {
+  const first = navigationFor(permissions)[0]?.items[0];
+  return (
+    <div className="mx-auto mt-16 max-w-md rounded-xl border bg-card p-6 text-center shadow-sm">
+      <h1 className="text-lg font-semibold">You don&apos;t have access to this page</h1>
+      <p className="mt-2 text-sm text-muted-foreground">
+        Your admin role does not include this section. Ask a Super Admin to change your
+        role if you need it.
+      </p>
+      {first && (
+        <a
+          href={first.href}
+          className="mt-4 inline-flex h-9 items-center rounded-lg bg-primary px-4 text-sm font-semibold text-white"
+        >
+          Go to {first.label}
+        </a>
+      )}
+    </div>
+  );
+}
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
-  const { status } = useSession();
+  const { status, user } = useSession();
   const [drawerOpen, setDrawerOpen] = React.useState(false);
   const palette = useCommandPalette();
 
@@ -44,6 +70,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [status, router]);
 
   if (status !== "authenticated") return <BootScreen />;
+
+  const allowed = canAccess(user?.permissions, accessForPath(pathname));
 
   return (
     <div className="flex min-h-svh">
@@ -74,7 +102,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               "dark:opacity-[0.07]"
             )}
           />
-          <div className="relative mx-auto w-full max-w-[110rem]">{children}</div>
+          <div className="relative mx-auto w-full max-w-[110rem]">
+            {allowed ? children : <NoAccess permissions={user?.permissions} />}
+          </div>
         </main>
       </div>
 
