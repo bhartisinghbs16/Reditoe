@@ -12,11 +12,18 @@ import { readIdentifier } from '../utils/identifier.js';
  * Google Play requires two things: a way to do it inside the app, and a web
  * page where somebody who no longer has the app can ask. Both are here.
  *
- * Deleting removes the personal details - name, number, email, photo,
- * addresses, bank and identity details, device tokens - and signs the person
- * out everywhere. What the law makes the business keep (orders, invoices,
- * payments, payouts) stays, attached to an account that now reads "Deleted
- * user", so a vendor's sales and a customer's tax invoice do not change.
+ * Deleting deactivates the account and signs the person out everywhere; the
+ * account is never removed.
+ *
+ * A customer's account (client request, 17 Dec 2026) keeps its name, email,
+ * phone and order history for authorised admins, and shows as "Deleted" in
+ * the admin panel. The email and phone on the live record are replaced with
+ * placeholders, so the same number can register again - as a new account with
+ * a new id, linked to nothing from this one.
+ *
+ * A vendor's or rider's account has its personal details removed and reads
+ * "Deleted user"; what the law makes the business keep (orders, invoices,
+ * payments, payouts) stays either way.
  */
 
 /** An order in any of these is finished, or never really started. */
@@ -61,11 +68,24 @@ export const anonymiseAccount = async (user) => {
   const unset = {};
   for (const field of CLEARED) unset[field] = 1;
 
+  const isCustomer = (user.role || 'user') === 'user';
+  // Kept for admins: who this customer was.
+  const keep = isCustomer
+    ? {
+        deletedProfile: {
+          name: user.name || '',
+          email: user.email || '',
+          phone: user.phone || '',
+        },
+      }
+    : {};
+
   await User.collection.updateOne(
     { _id: user._id },
     {
       $set: {
-        name: 'Deleted user',
+        ...keep,
+        name: isCustomer ? user.name || 'Customer' : 'Deleted user',
         email: `deleted+${id}@deleted.reditoe.com`,
         // Freed so the same number can sign up again as a new account.
         phone: `deleted-${id}`,

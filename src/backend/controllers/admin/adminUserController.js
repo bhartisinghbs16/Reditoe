@@ -7,6 +7,7 @@ import Order from '../../models/Order.js';
 import Membership from '../../models/Membership.js';
 import Wallet from '../../models/Wallet.js';
 import WalletTransaction from '../../models/WalletTransaction.js';
+import { describeWallet } from '../../services/walletBuckets.js';
 import Review from '../../models/Review.js';
 import mongoose from 'mongoose';
 
@@ -14,6 +15,23 @@ import mongoose from 'mongoose';
  * GET /admin/users - List all customers (role = 'user')
  * Query: page, limit, search, status (active/blocked)
  */
+/**
+ * A deleted customer as the console shows them: their own email and phone
+ * from what was kept at deletion, not the placeholders that freed the number,
+ * and `isDeleted` so the list can say "Deleted".
+ */
+const withDeletedProfile = (user) => {
+  if (!user?.deletedAt) return { ...user, isDeleted: false };
+  const kept = user.deletedProfile || {};
+  return {
+    ...user,
+    isDeleted: true,
+    name: kept.name || user.name,
+    email: kept.email || '',
+    phone: kept.phone || '',
+  };
+};
+
 export const getUsers = async (req, res) => {
   try {
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
@@ -39,20 +57,27 @@ export const getUsers = async (req, res) => {
     if (city) filter['savedAddresses.city'] = exactly(city);
     if (state) filter['savedAddresses.state'] = exactly(state);
     
-    // Search by name, email, phone
+    // Search by name, email, phone - a deleted customer's kept details too.
     if (search) {
+      const like = { $regex: search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' };
       filter.$or = [
-        { name: { $regex: search, $options: 'i' } },
-        { email: { $regex: search, $options: 'i' } },
-        { phone: { $regex: search, $options: 'i' } }
+        { name: like },
+        { email: like },
+        { phone: like },
+        { 'deletedProfile.email': like },
+        { 'deletedProfile.phone': like },
       ];
     }
 
-    // Filter by status
+    // Filter by status. A deleted account is its own status, not "blocked".
     if (status === 'active') {
       filter.isBlocked = false;
+      filter.deletedAt = null;
     } else if (status === 'blocked') {
       filter.isBlocked = true;
+      filter.deletedAt = null;
+    } else if (status === 'deleted') {
+      filter.deletedAt = { $ne: null };
     }
 
     const [users, total] = await Promise.all([
@@ -72,7 +97,7 @@ export const getUsers = async (req, res) => {
       page,
       totalPages: Math.ceil(total / limit),
       data: {
-        users,
+        users: users.map(withDeletedProfile),
       },
     });
   } catch (error) {
@@ -201,7 +226,7 @@ export const getUserById = async (req, res) => {
     res.status(200).json({
       status: 'success',
       data: {
-        user,
+        user: withDeletedProfile(user),
         stats: {
           totalOrders: totals.totalOrders || 0,
           totalSpent: Number((totals.totalSpent || 0).toFixed(2)),
@@ -220,6 +245,8 @@ export const getUserById = async (req, res) => {
           lastTransactionAt: walletDoc?.lastTransactionAt ?? null,
           /** Money an admin has withheld; still theirs, but not spendable. */
           heldAmount: Number(walletDoc?.heldAmount ?? 0),
+          // User added balance and admin added balance, with each credit's %.
+          ...describeWallet(walletDoc ?? { balance: Number(user.walletBalance ?? 0), adminCredits: [] }),
           spendable: Math.max(
             0,
             Number(walletDoc?.balance ?? user.walletBalance ?? 0) -

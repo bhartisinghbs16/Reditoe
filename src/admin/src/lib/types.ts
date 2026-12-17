@@ -32,6 +32,12 @@ export interface Customer extends Timestamped {
   profilePhoto?: string;
   role?: string;
   isBlocked?: boolean;
+  /**
+   * The customer deleted their account. Kept, with their details and orders,
+   * for admins; the number is free to sign up again as a new account.
+   */
+  isDeleted?: boolean;
+  deletedAt?: string;
   isProfileComplete?: boolean;
   /** Undefined on accounts that predate verification; only false means unverified. */
   accountVerified?: boolean;
@@ -81,6 +87,19 @@ export interface Customer extends Timestamped {
     lastTransactionAt: string | null;
     /** Money an admin is withholding. Part of the balance, not spendable. */
     heldAmount?: number;
+    /** Money the customer added: pays up to 100% of an order. */
+    userBalance?: number;
+    /** Admin added balance still unused, and each credit's share of an order. */
+    adminBalance?: number;
+    adminCredits?: {
+      id: string;
+      amount: number;
+      remaining: number;
+      usagePercent: number;
+      comment: string;
+      source: string;
+      createdAt?: string;
+    }[];
     spendable?: number;
   };
   /** Every admin change to this wallet, newest first. */

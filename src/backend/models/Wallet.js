@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { reconcileLots } from '../services/walletBuckets.js';
 
 const walletSchema = new mongoose.Schema({
   userId: {
@@ -52,6 +53,31 @@ const walletSchema = new mongoose.Schema({
     min: 0,
   },
 
+  /**
+   * Admin added balance, one entry per credit (see services/walletBuckets.js).
+   * `remaining` is what is left of it; `usagePercent` the share of an order
+   * it may pay, set when it was added. The rest of `balance` is the
+   * customer's own money, usable up to 100% of an order.
+   */
+  adminCredits: {
+    type: [
+      new mongoose.Schema(
+        {
+          amount: { type: Number, required: true, min: 0 },
+          remaining: { type: Number, required: true, min: 0 },
+          usagePercent: { type: Number, min: 1, max: 100, default: 100 },
+          comment: { type: String, default: '' },
+          source: { type: String, enum: ['admin', 'referral'], default: 'admin' },
+          addedBy: { type: String, default: '' },
+          addedByName: { type: String, default: '' },
+          createdAt: { type: Date, default: Date.now },
+        },
+        { _id: true }
+      ),
+    ],
+    default: [],
+  },
+
   // Statistics
   totalSpent: {
     type: Number,
@@ -73,6 +99,12 @@ const walletSchema = new mongoose.Schema({
 // Indexes for better performance
 walletSchema.index({ userId: 1, balance: -1 });
 walletSchema.index({ lastUpdated: -1 });
+
+// Never more admin credit on record than there is money in the wallet.
+walletSchema.pre('save', function keepLotsInsideBalance(next) {
+  reconcileLots(this);
+  next();
+});
 
 // Virtual for checking if wallet is active
 walletSchema.virtual('isActive').get(function() {

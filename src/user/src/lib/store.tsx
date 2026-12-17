@@ -153,8 +153,7 @@ const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
  * charges against this: Pay waits for the server's own figures.
  *
  * It follows the server's rules so an estimate lands close to the real thing:
- * the coupon comes off the item total, the platform fee is 2% of it (minimum
- * 8), and GST is 5% on the food and 18% on the delivery and platform fees.
+ * the coupon comes off the item total, the platform fee is a fixed 10, and GST is 5% on the food and 18% on the delivery and platform fees.
  * What it cannot know is the distance, so delivery is the restaurant's flat
  * fee. It no longer waives delivery above a threshold or for Plus members -
  * the server charges delivery to everyone, and an estimate promising "FREE"
@@ -185,7 +184,7 @@ export function computeTotals(
 
   const delivery = hasItems ? round2(restaurant?.deliveryFee ?? 0) : 0;
   const packaging = hasItems ? round2(restaurant?.packagingFee ?? 0) : 0;
-  const platformFee = hasItems ? round2(Math.max(itemTotal * 0.02, 8)) : 0;
+  const platformFee = hasItems ? 10 : 0;
   const taxes = hasItems
     ? round2(
         round2(itemTotal * 0.05) +
@@ -244,8 +243,13 @@ interface StoreValue {
   cartRestaurantId: string | null;
   itemCount: number;
   appliedOffer: Offer | null;
-  /** Live coupons when the API has them, the sample list otherwise. */
+  /**
+   * The coupons this cart can use. Empty until a dish is in the cart: offers
+   * are shown where they apply, not as a catalogue.
+   */
   offers: Offer[];
+  /** Active coupons made for this restaurant alone, for its own page. */
+  restaurantOffers: (restaurantId: string) => Offer[];
 
   /* Auth. Everything below the catalogue and coupons needs a signed-in user. */
   signedIn: boolean;
@@ -293,8 +297,8 @@ interface StoreValue {
     name: string;
     email: string;
     /** ISO date, YYYY-MM-DD. */
-    dateOfBirth: string;
-    photo: ProfilePhoto;
+    dateOfBirth?: string;
+    photo?: ProfilePhoto;
     referralCode?: string;
   }) => Promise<boolean>;
   signOut: () => void;
@@ -316,6 +320,11 @@ interface StoreValue {
     /** Held back by support; part of the balance but not spendable. */
     heldAmount: number;
     spendable: number;
+    /** Money the customer added: pays up to 100% of an order. */
+    userBalance: number;
+    /** Credit from Reditoe, with the share of an order each part may pay. */
+    adminBalance: number;
+    adminCredits: { id: string; remaining: number; usagePercent: number; source: string }[];
   } | null;
   walletTransactions: { id: string; title: string; amount: number; at: string }[];
   membershipInfo: { active: boolean; planLabel: string | null; validTill: string | null;
@@ -1054,16 +1063,28 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   /*
    * The coupons this cart can use: ones for every restaurant, plus ones made
-   * for the restaurant being ordered from. Coupons belonging to other
-   * restaurants were shown here and then refused at checkout.
+   * for the restaurant being ordered from, plus any issued to this customer -
+   * and only those whose minimum order the basket meets. Nothing at all while
+   * the cart is empty (client request, 17 Dec 2026): offers appear at
+   * checkout, against the order they would apply to.
    */
+  const cartItemTotal = lines.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0);
   const usableOffers = useMemo(
     () =>
-      couponList.filter((offer) => {
-        const only = offer.restaurantIds ?? [];
-        return only.length === 0 || (cartRestaurantId !== null && only.includes(cartRestaurantId));
-      }),
-    [couponList, cartRestaurantId]
+      cartRestaurantId === null
+        ? []
+        : couponList.filter((offer) => {
+            const only = offer.restaurantIds ?? [];
+            const forThisRestaurant = only.length === 0 || only.includes(cartRestaurantId);
+            return forThisRestaurant && cartItemTotal >= (offer.minOrder || 0);
+          }),
+    [couponList, cartRestaurantId, cartItemTotal]
+  );
+
+  const restaurantOffers = useCallback(
+    (restaurantId: string) =>
+      couponList.filter((offer) => (offer.restaurantIds ?? []).includes(restaurantId)),
+    [couponList]
   );
 
   const addLine = useCallback<StoreValue["addLine"]>((dish, options) => {
@@ -1162,6 +1183,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       // The name and contact details, so an edit on the profile screen - or
       // one made by support - shows up without signing out and back in.
       settle(api.me(), (user) => setAuthUser(toAuthUser(user))),
+      // Again with the session, so coupons issued to this customer are listed.
+      settle(api.coupons(), setCouponList),
       settle(api.wallet(), (res) => {
         setWallet({
           balance: res.data.wallet.balance,
@@ -1169,6 +1192,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           heldAmount: res.data.wallet.heldAmount ?? 0,
           spendable:
             res.data.wallet.spendable ?? res.data.wallet.balance,
+          userBalance: res.data.wallet.userBalance ?? res.data.wallet.balance,
+          adminBalance: res.data.wallet.adminBalance ?? 0,
+          adminCredits: res.data.wallet.adminCredits ?? [],
         });
         setWalletTransactions(
           res.data.transactions.map((txn) => ({
@@ -1332,6 +1358,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setWallet(null);
     setWalletTransactions([]);
     setMembershipInfo(null);
+    // Coupons issued to the last customer are theirs, not this phone's.
+    setCouponList((list) => list.filter((offer) => !offer.issuedToYou));
     setSavedAddresses([]);
     setRefundSummary(null);
     /*
@@ -1850,6 +1878,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       itemCount,
       appliedOffer,
       offers: usableOffers,
+      restaurantOffers,
       totals,
       addLine,
       setQuantity,
@@ -1943,6 +1972,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       itemCount,
       appliedOffer,
       usableOffers,
+      restaurantOffers,
       totals,
       useWallet,
       billStatus,

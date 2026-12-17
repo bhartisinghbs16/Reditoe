@@ -17,7 +17,7 @@ import {
   createWalletTopUp,
   verifyWalletTopUp,
 } from '../controllers/user/razorpayController.js';
-import { protect } from '../middleware/auth.js';
+import { protect, optionalProtect } from '../middleware/auth.js';
 import { getCustomerDeliveryCode } from '../controllers/handoverController.js';
 import { adminProtect } from '../middleware/adminAuth.js';
 import orderCommunicationRoutes from './orderCommunicationRoutes.js';
@@ -35,7 +35,7 @@ router.get('/:orderId/invoice-link', protect, createCustomerInvoiceLink);
 router.post('/create', protect, createOrder);
 router.post('/pricing-preview', protect, previewOrderPricing);
 router.get('/my-orders', protect, getMyOrders);
-router.get('/coupons', getAvailableCoupons);
+router.get('/coupons', optionalProtect, getAvailableCoupons);
 router.post('/coupons/validate', protect, validateCoupon);
 /**
  * The customer and their delivery partner, talking about one order.

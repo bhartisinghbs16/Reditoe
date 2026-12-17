@@ -42,7 +42,15 @@ const AUDIENCES = [
   { value: "all_users", label: "All users" },
   { value: "new", label: "New users" },
   { value: "partners", label: "Delivery partners" },
+  { value: "specific", label: "Specific customers" },
 ];
+
+/** The phone numbers or emails typed into "Issue to", one entry each. */
+const customerEntries = (raw: string) =>
+  raw
+    .split(/[\s,;]+/)
+    .map((entry) => entry.trim())
+    .filter(Boolean);
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri"];
@@ -83,6 +91,8 @@ interface FormState {
   code: string;
   description: string;
   audience: string;
+  /** Phone numbers or emails, when the audience is specific customers. */
+  issueTo: string;
   discountType: string;
   discountValue: string;
   minOrderValue: string;
@@ -104,6 +114,7 @@ const EMPTY: FormState = {
   code: "",
   description: "",
   audience: "all_users",
+  issueTo: "",
   discountType: "flat",
   discountValue: "",
   minOrderValue: "",
@@ -223,6 +234,8 @@ export default function CreateOfferPage() {
     if (isFlat && minOrder > 0 && discountValue >= minOrder)
       next.discountValue =
         "The flat discount is at or above the minimum order value.";
+    if (form.audience === "specific" && customerEntries(form.issueTo).length === 0)
+      next.issueTo = "Enter at least one customer's phone number or email.";
     if (!form.startDate) next.startDate = "A start date is required.";
     if (!form.endDate) next.endDate = "An end date is required.";
     if (
@@ -255,7 +268,9 @@ export default function CreateOfferPage() {
         usageLimit: Number(form.usageLimit) || undefined,
         validFrom: form.startDate || undefined,
         validTill: form.endDate || undefined,
-        applicableFor: form.audience === "all_users" ? "all" : form.audience,
+        applicableFor:
+          form.audience === "all_users" || form.audience === "specific" ? "all" : form.audience,
+        assignedTo: form.audience === "specific" ? customerEntries(form.issueTo) : undefined,
         isActive: true,
       });
       toast.success(`${form.name} created — the behaviour toggles aren't stored yet.`);
@@ -397,6 +412,24 @@ export default function CreateOfferPage() {
                   </SelectContent>
                 </Select>
               </Field>
+
+              {form.audience === "specific" ? (
+                <Field
+                  label="Issue to"
+                  htmlFor="issueTo"
+                  required
+                  error={errors.issueTo}
+                  hint="Customer phone numbers or emails, one per line. Only these customers see this coupon in the app and only they can use it - for example a coupon given in place of a refund."
+                >
+                  <Textarea
+                    id="issueTo"
+                    rows={3}
+                    value={form.issueTo}
+                    placeholder={"9876543210\nname@example.com"}
+                    onChange={(event) => set("issueTo", event.target.value)}
+                  />
+                </Field>
+              ) : null}
 
               <Field label="Discount Type" htmlFor="discountType" required>
                 <Select

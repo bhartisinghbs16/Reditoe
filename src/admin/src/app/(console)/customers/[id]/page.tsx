@@ -143,7 +143,9 @@ export default function CustomerDetailPage() {
     action: WalletAction;
     amount: string;
     comment: string;
-  }>({ action: "add", amount: "", comment: "" });
+    /** For "add": the share of any one order this credit may pay. */
+    usagePercent: string;
+  }>({ action: "add", amount: "", comment: "", usagePercent: "100" });
   const [editOpen, setEditOpen] = React.useState(false);
   const [edit, setEdit] = React.useState({
     name: "",
@@ -345,7 +347,11 @@ export default function CustomerDetailPage() {
         ]}
         actions={
           <>
-            <Button variant="outline" disabled={setBlocked.isPending} onClick={toggleBlock}>
+            <Button
+              variant="outline"
+              disabled={setBlocked.isPending || data.isDeleted}
+              onClick={toggleBlock}
+            >
               {data.isBlocked ? (
                 <UserRoundCheck className="size-4" />
               ) : (
@@ -495,9 +501,22 @@ export default function CustomerDetailPage() {
                 <span className="size-16 shrink-0 rounded-full bg-muted" />
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="truncate text-lg font-semibold">{data.name}</h2>
-                    <StatusBadge status={data.isBlocked ? "blocked" : "active"} />
+                    <h2 className="truncate text-lg font-semibold">
+                      {data.name}
+                      {data.isDeleted ? " (Deleted)" : ""}
+                    </h2>
+                    <StatusBadge
+                      status={data.isDeleted ? "deleted" : data.isBlocked ? "blocked" : "active"}
+                    />
                   </div>
+                  {data.isDeleted ? (
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      The customer deleted this account
+                      {data.deletedAt ? ` on ${new Date(data.deletedAt).toLocaleDateString("en-IN")}` : ""}.
+                      Its details and orders are kept here for admins only. If the same number signs
+                      up again it becomes a new account with a new Customer ID.
+                    </p>
+                  ) : null}
                   <p className="mt-0.5 text-xs text-muted-foreground">
                     Customer ID: {data._id.slice(-8).toUpperCase()}
                   </p>
@@ -714,6 +733,33 @@ export default function CustomerDetailPage() {
                 : ""}
             </p>
 
+            {/* The two balances (client request, 17 Dec 2026). */}
+            <div className="mt-2 space-y-1 rounded-md border border-border p-2 text-xs">
+              <div className="flex justify-between gap-2">
+                <span className="text-muted-foreground">User added (up to 100% of an order)</span>
+                <span data-numeric className="font-medium">
+                  {currency(data.wallet?.userBalance ?? data.wallet?.balance ?? 0)}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-muted-foreground">Admin added</span>
+                <span data-numeric className="font-medium">
+                  {currency(data.wallet?.adminBalance ?? 0)}
+                </span>
+              </div>
+              {(data.wallet?.adminCredits ?? []).map((lot) => (
+                <div key={lot.id} className="flex justify-between gap-2 pl-2 text-muted-foreground">
+                  <span className="truncate">
+                    {lot.source === "referral" ? "Referral reward" : lot.comment || "Admin credit"} ·
+                    up to {lot.usagePercent}% of an order
+                  </span>
+                  <span data-numeric>
+                    {currency(lot.remaining)} of {currency(lot.amount)}
+                  </span>
+                </div>
+              ))}
+            </div>
+
             {(data.wallet?.heldAmount ?? 0) > 0 ? (
               <p className="mt-2 rounded-md bg-amber-50 px-2 py-1.5 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-200">
                 {currency(data.wallet?.heldAmount ?? 0)} on hold. The customer
@@ -764,6 +810,24 @@ export default function CustomerDetailPage() {
                   setCredit((current) => ({ ...current, amount: event.target.value }))
                 }
               />
+              {credit.action === "add" ? (
+                <div className="flex items-center gap-2">
+                  <Input
+                    type="number"
+                    min={1}
+                    max={100}
+                    aria-label="Usable per order (%)"
+                    className="h-9 w-20"
+                    value={credit.usagePercent}
+                    onChange={(event) =>
+                      setCredit((current) => ({ ...current, usagePercent: event.target.value }))
+                    }
+                  />
+                  <span className="text-xs text-muted-foreground">
+                    % of an order this credit can pay
+                  </span>
+                </div>
+              ) : null}
               <Input
                 placeholder="Reason (required)"
                 className="h-9"
@@ -778,7 +842,9 @@ export default function CustomerDetailPage() {
                 disabled={
                   adjustWallet.isPending ||
                   !(Number(credit.amount) > 0) ||
-                  credit.comment.trim().length < 3
+                  credit.comment.trim().length < 3 ||
+                  (credit.action === "add" &&
+                    !(Number(credit.usagePercent) >= 1 && Number(credit.usagePercent) <= 100))
                 }
                 onClick={() =>
                   adjustWallet.mutate(
@@ -786,11 +852,19 @@ export default function CustomerDetailPage() {
                       action: credit.action,
                       amount: Number(credit.amount),
                       comment: credit.comment.trim(),
+                      ...(credit.action === "add"
+                        ? { usagePercent: Number(credit.usagePercent) }
+                        : {}),
                     },
                     {
                       onSuccess: () => {
                         toast.success("Wallet updated");
-                        setCredit({ action: credit.action, amount: "", comment: "" });
+                        setCredit({
+                          action: credit.action,
+                          amount: "",
+                          comment: "",
+                          usagePercent: "100",
+                        });
                       },
                       onError: (error) =>
                         toast.error(

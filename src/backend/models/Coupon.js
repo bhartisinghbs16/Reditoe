@@ -98,6 +98,16 @@ const couponSchema = new mongoose.Schema({
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Restaurant',
   }],
+  /**
+   * Customers this coupon was issued to. Empty: an ordinary coupon for
+   * everyone. Otherwise only these customers see it in the app and only they
+   * can redeem it - see services/couponAssignment.js.
+   */
+  assignedUsers: {
+    type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
+    default: [],
+    index: true,
+  },
   userType: {
     type: String,
     enum: ['all', 'new_user', 'regular'],

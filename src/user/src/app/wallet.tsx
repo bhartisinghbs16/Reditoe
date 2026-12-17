@@ -214,6 +214,52 @@ export default function WalletScreen() {
         </View>
 
         {/*
+          The two balances (client request, 17 Dec 2026). Money the customer
+          added pays up to the whole order; Reditoe credit pays up to the share
+          of an order set when it was given.
+        */}
+        {signedIn && wallet ? (
+          <Card className="mx-4 mt-4 p-4">
+            <View className="flex-row items-start justify-between gap-3">
+              <View className="min-w-0 flex-1">
+                <Txt size="sm" weight="semibold">
+                  Added by you
+                </Txt>
+                <Txt size="tiny" tone="muted">
+                  Can pay up to 100% of an order
+                </Txt>
+              </View>
+              <Txt weight="bold">₹{wallet.userBalance.toFixed(2)}</Txt>
+            </View>
+            <View className="my-3 h-px bg-line" />
+            <View className="flex-row items-start justify-between gap-3">
+              <View className="min-w-0 flex-1">
+                <Txt size="sm" weight="semibold">
+                  Reditoe credit
+                </Txt>
+                <Txt size="tiny" tone="muted">
+                  {wallet.adminCredits.length === 0
+                    ? "Credit given to you by Reditoe appears here"
+                    : wallet.adminCredits.length === 1
+                      ? `Can pay up to ${wallet.adminCredits[0].usagePercent}% of an order`
+                      : "Each credit pays up to its own share of an order"}
+                </Txt>
+              </View>
+              <Txt weight="bold">₹{wallet.adminBalance.toFixed(2)}</Txt>
+            </View>
+            {wallet.adminCredits.length > 1
+              ? wallet.adminCredits.map((credit) => (
+                  <Txt key={credit.id} size="tiny" tone="soft" className="mt-1">
+                    ₹{credit.remaining.toFixed(2)}
+                    {credit.source === "referral" ? " referral reward" : ""} · up to{" "}
+                    {credit.usagePercent}% of an order
+                  </Txt>
+                ))
+              : null}
+          </Card>
+        ) : null}
+
+        {/*
           Quick actions. All three carried no handler at all, so the row was
           three pictures that did nothing when pressed.
         */}

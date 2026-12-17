@@ -453,16 +453,14 @@ describe('signing up as a customer', () => {
     assert.equal(await User.countDocuments(), 1);
   });
 
-  test('wants every detail: name, email, date of birth and a photo', async () => {
+  test('wants a name and email; a date of birth, if given, must be real', async () => {
     const proof = await newCustomer();
     const cases = [
       [customer(proof, { name: 'A' }), {}],
       [customer(proof, { email: 'not-an-email' }), {}],
       [customer(proof, { email: undefined }), {}],
-      [customer(proof, { dateOfBirth: undefined }), {}],
       [customer(proof, { dateOfBirth: '31/02/2000' }), {}],
       [customer(proof, { dateOfBirth: '2999-01-01' }), {}],
-      [customer(proof), { photo: false }],
     ];
     for (const [fields, options] of cases) {
       const res = await signUp(fields, options);
@@ -471,6 +469,15 @@ describe('signing up as a customer', () => {
     assert.equal(await User.countDocuments(), 0);
     // None of those spent the proof.
     assert.equal((await signUp(customer(proof))).status, 201);
+  });
+
+  test('photo and date of birth are optional (client request, 17 Dec 2026)', async () => {
+    const proof = await newCustomer();
+    const res = await signUp(customer(proof, { dateOfBirth: undefined }), { photo: false });
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+    const user = await User.findOne({});
+    assert.ok(!user.dateOfBirth);
+    assert.ok(!user.profilePhoto);
   });
 
   test('never leaves an uploaded photo on disk, whatever the answer', async () => {

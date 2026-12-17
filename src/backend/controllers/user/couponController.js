@@ -1,4 +1,5 @@
 import Coupon from '../../models/Coupon.js';
+import { couponIsForUser, visibleToClause } from '../../services/couponAssignment.js';
 
 export const validateCoupon = async (req, res) => {
   try {
@@ -26,10 +27,10 @@ export const validateCoupon = async (req, res) => {
     const coupon = await Coupon.findOne({
       code: code.toUpperCase().trim(),
       isActive: true,
-      isPublic: true,
+      ...visibleToClause(userId),
     });
 
-    if (!coupon) {
+    if (!coupon || !couponIsForUser(coupon, userId)) {
       return res.status(404).json({
         success: false,
         message: 'Invalid or expired coupon code',
@@ -128,26 +129,44 @@ export const validateCoupon = async (req, res) => {
 export const getAvailableCoupons = async (req, res) => {
   try {
     const { restaurantId } = req.query;
+    const userId = req.user?._id || req.user?.id || null;
     const now = new Date();
-    
-    // Base query for active, public, and valid coupons
+
+    /*
+     * Active, in date, and either meant for everyone or issued to the
+     * customer asking. A coupon issued to one customer is never listed for
+     * anybody else, and is not listed at all when nobody is signed in.
+     */
     const query = {
       isActive: true,
-      isPublic: true,
       startDate: { $lte: now },
       endDate: { $gte: now },
+      $and: [visibleToClause(userId)],
     };
 
     // If restaurant is provided, we can filter globally applicable OR restaurant-specific coupons
     if (restaurantId) {
-      query.$or = [
-        { isGlobal: true },
-        { applicableRestaurants: restaurantId },
-        { applicableRestaurants: { $size: 0 } },
-      ];
+      query.$and.push({
+        $or: [
+          { isGlobal: true },
+          { applicableRestaurants: restaurantId },
+          { applicableRestaurants: { $size: 0 } },
+        ],
+      });
     }
 
-    const coupons = await Coupon.find(query).sort({ createdAt: -1 });
+    const coupons = await Coupon.find(query)
+      .select('-redemptionHistory -assignedUsers')
+      .sort({ createdAt: -1 })
+      .lean();
+    // Marked so the app can say "issued to you" without seeing anyone's id.
+    const issuedToYou = userId
+      ? new Set(
+          (await Coupon.find({ _id: { $in: coupons.map((c) => c._id) }, assignedUsers: userId }).select('_id'))
+            .map((c) => String(c._id))
+        )
+      : new Set();
+    for (const coupon of coupons) coupon.issuedToYou = issuedToYou.has(String(coupon._id));
 
     return res.json({
       success: true,

@@ -162,6 +162,15 @@ const orderSchema = new mongoose.Schema({
     default: 0,
     min: 0,
   },
+  /** How `walletUsed` split between the customer's own money and admin credit. */
+  walletBreakdown: {
+    fromUser: { type: Number, default: 0 },
+    fromAdmin: { type: Number, default: 0 },
+    /** Which admin credits paid, so a cancellation can put each one back. */
+    lots: [{ lotId: String, amount: Number, _id: false }],
+    /** Set once the wallet money has been given back on cancellation. */
+    returnedAt: Date,
+  },
   tip: {
     type: Number,
     default: 0,

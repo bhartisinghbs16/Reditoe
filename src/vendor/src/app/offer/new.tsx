@@ -60,6 +60,11 @@ export default function NewOffer() {
   const [maxDiscount, setMaxDiscount] = React.useState("");
   const [expiry, setExpiry] = React.useState("");
   const [description, setDescription] = React.useState("");
+  /**
+   * A customer's mobile number, to issue this offer to them alone: only they
+   * see it in the app and only they can use it. Empty: an offer for everyone.
+   */
+  const [issueTo, setIssueTo] = React.useState("");
   const [saving, setSaving] = React.useState(false);
 
   const problem = (() => {
@@ -71,6 +76,8 @@ export default function NewOffer() {
     const iso = isoFrom(expiry);
     if (!iso) return "Enter the expiry date as DD/MM/YYYY.";
     if (new Date(iso) <= new Date()) return "The expiry date has already passed.";
+    if (issueTo.trim() && issueTo.replace(/\D/g, "").length < 10)
+      return "Enter the customer's 10-digit mobile number, or leave it empty.";
     return null;
   })();
 
@@ -91,6 +98,7 @@ export default function NewOffer() {
         // Only meaningful on a percentage: a flat amount off is already capped.
         maxDiscountAmount:
           discountType === "percentage" && maxDiscount ? Number(maxDiscount) : undefined,
+        assignedTo: issueTo.trim() ? [issueTo.replace(/\D/g, "").slice(-10)] : undefined,
       });
       await refresh();
       Alert.alert("Offer created", `${code.trim().toUpperCase()} is live.`);
@@ -182,6 +190,20 @@ export default function NewOffer() {
             onChangeText={setDescription}
             className="mt-3"
           />
+
+          <TextField
+            label="Issue to one customer (optional)"
+            placeholder="Customer's mobile number"
+            icon="person-outline"
+            value={issueTo}
+            onChangeText={setIssueTo}
+            keyboardType="phone-pad"
+            maxLength={14}
+            className="mt-3"
+          />
+          <Txt size="tiny" tone="muted" className="mt-1">
+            Only this customer will see and be able to use the offer.
+          </Txt>
         </Card>
 
         {problem && (

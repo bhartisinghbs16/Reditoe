@@ -16,6 +16,19 @@ import XLSX from 'xlsx';
 import User from '../../models/User.js';
 import Wallet from '../../models/Wallet.js';
 import WalletTransaction from '../../models/WalletTransaction.js';
+import { addAdminLot, removeFromLotsFirst } from '../../services/walletBuckets.js';
+
+/**
+ * The share of an order an admin credit may pay, 1-100, from the form's
+ * "Usable per order (%)". Missing means 100. Null when it is not a number in
+ * range, so the caller can refuse it.
+ */
+const readUsagePercent = (value) => {
+  if (value === undefined || value === null || value === '') return 100;
+  const percent = Number(value);
+  if (!Number.isFinite(percent) || percent < 1 || percent > 100) return null;
+  return Math.round(percent);
+};
 
 /** Nobody credits more than this in one go without splitting it up. */
 const MAX_SINGLE_CREDIT = 100000;
@@ -27,7 +40,7 @@ const MAX_SINGLE_CREDIT = 100000;
  * the app reads one and the console reads the other, and they were allowed to
  * disagree before anything wrote to both.
  */
-const creditOne = async ({ user, amount, comment, adminId, adminName, session }) => {
+const creditOne = async ({ user, amount, comment, adminId, adminName, session, usagePercent = 100 }) => {
   const value = Number(amount);
   if (!Number.isFinite(value) || value <= 0) {
     throw new Error('Amount must be a positive number');
@@ -52,6 +65,14 @@ const creditOne = async ({ user, amount, comment, adminId, adminName, session })
   wallet.balance = after;
   wallet.totalAdded = Math.round((Number(wallet.totalAdded || 0) + rounded) * 100) / 100;
   wallet.lastTransactionAt = new Date();
+  // Admin added balance: pays at most `usagePercent` of any one order.
+  addAdminLot(wallet, {
+    amount: rounded,
+    usagePercent,
+    comment: comment?.trim() || '',
+    by: adminId ? String(adminId) : 'admin',
+    byName: adminName || 'admin',
+  });
   await wallet.save({ session: session ?? undefined });
 
   await WalletTransaction.create(
@@ -137,6 +158,14 @@ export const adjustCustomerWallet = async (req, res) => {
     }
     const amount = Math.round(value * 100) / 100;
 
+    const usagePercent = readUsagePercent(req.body?.usagePercent);
+    if (action === 'add' && usagePercent === null) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Usable per order must be a percentage from 1 to 100.',
+      });
+    }
+
     const user = await User.findOne({ _id: id, role: 'user' }).lean();
     if (!user) {
       return res.status(404).json({ status: 'error', message: 'Customer not found' });
@@ -181,7 +210,17 @@ export const adjustCustomerWallet = async (req, res) => {
     if (action === 'add') {
       wallet.balance = Math.round((before + amount) * 100) / 100;
       wallet.totalAdded = Math.round((Number(wallet.totalAdded || 0) + amount) * 100) / 100;
+      // Admin added balance: pays at most `usagePercent` of any one order.
+      addAdminLot(wallet, {
+        amount,
+        usagePercent,
+        comment,
+        by: String(req.user?._id ?? 'admin'),
+        byName: req.user?.name || req.user?.email || 'admin',
+      });
     } else if (action === 'remove') {
+      // Taken back from admin credit first, then from the customer's own money.
+      removeFromLotsFirst(wallet, amount);
       wallet.balance = Math.round((before - amount) * 100) / 100;
       wallet.totalSpent = Math.round((Number(wallet.totalSpent || 0) + amount) * 100) / 100;
     } else if (action === 'hold') {
@@ -213,6 +252,7 @@ export const adjustCustomerWallet = async (req, res) => {
       metadata: {
         action,
         comment,
+        ...(action === 'add' ? { usagePercent } : {}),
         heldBefore,
         heldAfter: wallet.heldAmount,
         adjustedBy: String(req.user?._id ?? 'admin'),
@@ -255,21 +295,23 @@ export const downloadWalletCreditTemplate = async (_req, res) => {
    * where it cannot be submitted by accident.
    */
   const sheet = XLSX.utils.aoa_to_sheet([
-    ['customerId', 'phoneNumber', 'amount', 'comment'],
+    ['customerId', 'phoneNumber', 'amount', 'comment', 'usagePercent'],
   ]);
-  sheet['!cols'] = [{ wch: 26 }, { wch: 18 }, { wch: 10 }, { wch: 40 }];
+  sheet['!cols'] = [{ wch: 26 }, { wch: 18 }, { wch: 10 }, { wch: 40 }, { wch: 14 }];
 
   const notes = XLSX.utils.aoa_to_sheet([
     ['How this file is read'],
     [''],
     ['An example of a filled row, on the Credits sheet:'],
-    ['customerId', 'phoneNumber', 'amount', 'comment'],
-    ['', '+919876543210', 500, 'Goodwill credit'],
+    ['customerId', 'phoneNumber', 'amount', 'comment', 'usagePercent'],
+    ['', '+919876543210', 500, 'Goodwill credit', 20],
     [''],
     ['Give either customerId or phoneNumber. If both are given, they must'],
     ['point at the same customer, or the row is rejected.'],
     ['amount must be a positive number, at most ' + MAX_SINGLE_CREDIT + '.'],
     ['comment is stored against the credit so the reason survives.'],
+    ['usagePercent is the share of any one order this credit can pay, 1 to 100.'],
+    ['Leave it empty for 100.'],
     [''],
     ['Every row is checked before any money moves. If one row is wrong,'],
     ['nothing is credited and the problems are listed back to you - a'],
@@ -326,6 +368,8 @@ export const bulkCreditWallets = async (req, res) => {
       const phone = String(row.phoneNumber ?? '').trim();
       const amount = Number(row.amount);
       const comment = String(row.comment ?? '').trim();
+      // Optional column: the share of an order this credit may pay. 100 if empty.
+      const usagePercent = readUsagePercent(row.usagePercent ?? row.usablePercent);
 
       /*
        * Skip rows with nothing in them. Spreadsheets carry trailing blank
@@ -348,6 +392,10 @@ export const bulkCreditWallets = async (req, res) => {
         problems.push(`Row ${line}: amount cannot exceed ${MAX_SINGLE_CREDIT}`);
         continue;
       }
+      if (usagePercent === null) {
+        problems.push(`Row ${line}: usagePercent must be from 1 to 100`);
+        continue;
+      }
 
       const query = { role: 'user' };
       if (customerId) {
@@ -368,7 +416,7 @@ export const bulkCreditWallets = async (req, res) => {
         continue;
       }
 
-      planned.push({ user, amount, comment, line });
+      planned.push({ user, amount, comment, line, usagePercent });
     }
 
     if (problems.length === 0 && planned.length === 0) {
@@ -395,6 +443,7 @@ export const bulkCreditWallets = async (req, res) => {
           user: entry.user,
           amount: entry.amount,
           comment: entry.comment,
+          usagePercent: entry.usagePercent,
           adminId: req.user?._id,
           adminName: req.user?.name || req.user?.email || 'admin',
         });

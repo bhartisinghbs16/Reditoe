@@ -11,23 +11,23 @@ import {
 import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Card, IconTile, SectionHead, Txt, colors } from "@/components/ui";
+import { Card, SectionHead, Txt, colors } from "@/components/ui";
 import { LinearGradient, Photo } from "@/components/photo";
 import { DishCard, RestaurantCard } from "@/components/cards";
-import { categories, exploreTiles, offers, trustPoints } from "@/lib/data";
-import { accents } from "@/lib/theme";
+import { categories, offers, trustPoints } from "@/lib/data";
 import { currency } from "@/lib/format";
 import { hero, img } from "@/lib/images";
 import { useStore } from "@/lib/store";
-import { api, mediaUrl } from "@/lib/api";
+import { mediaUrl } from "@/lib/api";
 
 /**
  * Home, built to the client's reference screens.
  *
  * The five home mockups are variations on one page, so this is their union in
- * the order they share: header, promo carousel, categories, offer rail, the
- * restaurant rail, the trust strip, the delivery-verification banner, popular
- * dishes, the explore tiles and the two membership strips.
+ * the order they share: header, promo carousel, categories, the restaurant
+ * rail, the trust strip and popular dishes. The offer rail, explore tiles,
+ * Refer & Earn, membership and coupon strips were taken off at the client's
+ * request (17 Dec 2026): offers are shown in the cart, where they apply.
  */
 
 function Header() {
@@ -72,7 +72,7 @@ function Header() {
       >
         {/*
           Opens the account tab, which is where everything this icon implies
-          actually lives - orders, addresses, wallet, Plus. It had no press
+          actually lives - orders, addresses, wallet. It had no press
           handler at all, so it was a picture of a menu button.
         */}
         <Pressable
@@ -519,7 +519,7 @@ function PromoCarousel() {
  * choosing the twentieth cuisine left no visible sign of it anywhere.
  */
 const ROW_LIMIT = 8;
-const ITEM_WIDTH = 78;
+const ITEM_WIDTH = 66;
 
 function CategoryRow({ onSeeAll }: { onSeeAll: () => void }) {
   const { foodCategories, selectedCategory, setSelectedCategory } = useStore();
@@ -559,7 +559,7 @@ function CategoryRow({ onSeeAll }: { onSeeAll: () => void }) {
       style={{ width: ITEM_WIDTH }}
       className="items-center active:opacity-70"
     >
-      <View className="h-[62px] w-[62px] items-center justify-center">
+      <View className="h-[48px] w-[48px] items-center justify-center">
         {children}
       </View>
       <Txt
@@ -575,7 +575,7 @@ function CategoryRow({ onSeeAll }: { onSeeAll: () => void }) {
           jump up and down by three pixels as the choice moves along it. */}
       <View
         style={{ backgroundColor: active ? colors.brand[600] : "transparent" }}
-        className="mt-1.5 h-[3px] w-[46px] rounded-full"
+        className="mt-1.5 h-[3px] w-[36px] rounded-full"
       />
     </Pressable>
   );
@@ -593,8 +593,8 @@ function CategoryRow({ onSeeAll }: { onSeeAll: () => void }) {
           active={!selectedCategory}
           onPress={() => setSelectedCategory(null)}
         >
-          <View className="h-[54px] w-[54px] items-center justify-center rounded-full bg-brand-50">
-            <Ionicons name="restaurant" size={24} color={colors.brand[600]} />
+          <View className="h-[42px] w-[42px] items-center justify-center rounded-full bg-brand-50">
+            <Ionicons name="restaurant" size={19} color={colors.brand[600]} />
           </View>
         </Item>
 
@@ -610,12 +610,12 @@ function CategoryRow({ onSeeAll }: { onSeeAll: () => void }) {
               onPress={() => setSelectedCategory(active ? null : category.name)}
             >
               {art ? (
-                <Photo uri={img(art.photo, 200)} width={58} height={58} radius={29} />
+                <Photo uri={img(art.photo, 200)} width={46} height={46} radius={23} />
               ) : category.image ? (
-                <Photo uri={category.image} width={58} height={58} radius={29} />
+                <Photo uri={category.image} width={46} height={46} radius={23} />
               ) : (
-                <View className="h-[54px] w-[54px] items-center justify-center rounded-full bg-brand-50">
-                  <Ionicons name="fast-food" size={24} color={colors.brand[600]} />
+                <View className="h-[42px] w-[42px] items-center justify-center rounded-full bg-brand-50">
+                  <Ionicons name="fast-food" size={19} color={colors.brand[600]} />
                 </View>
               )}
             </Item>
@@ -723,68 +723,6 @@ function AllCategoriesSheet({
   );
 }
 
-/** "Best Offers for You" — pastel coupon tiles with a copyable code. */
-function OfferRail() {
-  const router = useRouter();
-
-  return (
-    <ScrollView
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      contentContainerClassName="gap-3 px-4"
-    >
-      {offers.slice(0, 4).map((offer) => {
-        const tint = accents[offer.accent];
-        return (
-          <Pressable
-            key={offer.id}
-            onPress={() => router.push("/offers")}
-            style={{ width: 168, backgroundColor: tint.bg }}
-            className="overflow-hidden rounded-card p-3 active:opacity-80"
-          >
-            <View className="flex-row items-start justify-between">
-              <View className="min-w-0 flex-1">
-                {offer.lead ? (
-                  <Txt size="tiny" weight="bold" style={{ color: tint.fg }}>
-                    {offer.lead}
-                  </Txt>
-                ) : null}
-                <Txt weight="bold" style={{ color: tint.fg }} className="text-[26px] leading-8">
-                  {offer.figure}
-                </Txt>
-                <Txt size="sm" weight="bold" style={{ color: tint.fg }}>
-                  {offer.trail}
-                </Txt>
-              </View>
-              <View
-                style={{ backgroundColor: tint.fg }}
-                className="h-7 w-7 items-center justify-center rounded-full"
-              >
-                <Ionicons name="pricetag" size={13} color="#ffffff" />
-              </View>
-            </View>
-
-            <Txt size="tiny" tone="soft" numberOfLines={2} className="mt-2 h-8">
-              {offer.maxDiscount ? `Up to ${currency(offer.maxDiscount)}\n` : ""}
-              on orders above {currency(offer.minOrder)}
-            </Txt>
-
-            <View className="mt-2 flex-row items-center justify-between rounded-lg bg-white px-2.5 py-1.5">
-              <Txt size="micro" weight="bold" tone="muted">
-                CODE:{" "}
-                <Txt size="micro" weight="bold" style={{ color: tint.fg }}>
-                  {offer.code}
-                </Txt>
-              </Txt>
-              <Ionicons name="copy-outline" size={13} color={colors.ink.faint} />
-            </View>
-          </Pressable>
-        );
-      })}
-    </ScrollView>
-  );
-}
-
 /** Green trust strip the reference places under the restaurant rail. */
 function TrustStrip() {
   return (
@@ -811,169 +749,6 @@ function TrustStrip() {
   );
 }
 
-function ExploreTiles() {
-  const router = useRouter();
-  return (
-    <ScrollView
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      contentContainerClassName="gap-3 px-4"
-    >
-      {exploreTiles.map((tile) => (
-        <Pressable
-          key={tile.id}
-          onPress={() => router.push("/search")}
-          style={{ width: 176 }}
-          className="flex-row items-center gap-2.5 rounded-card bg-surface-sunken p-3 active:opacity-80"
-        >
-          <IconTile icon={tile.icon} tint={accents[tile.accent]} size={34} />
-          <View className="min-w-0 flex-1">
-            <Txt size="sm" weight="bold" numberOfLines={1}>
-              {tile.title}
-            </Txt>
-            <Txt size="micro" tone="muted" numberOfLines={1}>
-              {tile.detail}
-            </Txt>
-          </View>
-        </Pressable>
-      ))}
-    </ScrollView>
-  );
-}
-
-/** Purple referral strip. */
-function ReferralStrip() {
-  const router = useRouter();
-  const { signedIn } = useStore();
-  const [config, setConfig] = React.useState<
-    { enabled: boolean; referrerAmount: number; refereeAmount: number } | null
-  >(null);
-
-  React.useEffect(() => {
-    let live = true;
-    api
-      .referralConfig()
-      .then((next) => live && setConfig(next))
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, []);
-
-  // Switched off by the admin: no banner promising a reward that can't be earned.
-  if (config && !config.enabled) return null;
-
-  const you = config?.referrerAmount ?? 0;
-  const friend = config?.refereeAmount ?? 0;
-  const rewardLine =
-    you > 0 && friend > 0
-      ? `You get ${currency(you)} · Friend gets ${currency(friend)}`
-      : you > 0
-        ? `Get ${currency(you)} for every friend who joins`
-        : "Invite friends to Reditoe";
-
-  return (
-    <Pressable
-      onPress={() => router.push((signedIn ? "/referrals" : "/signin") as never)}
-      className="mx-4 mt-6 active:opacity-90"
-    >
-      <LinearGradient
-        colors={["#6d28d9", "#7c3aed", "#8b5cf6"]}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        style={{ borderRadius: 14, padding: 14 }}
-      >
-        <View className="flex-row items-center gap-3">
-          <View className="h-14 w-14 items-center justify-center rounded-xl bg-white/95 px-1">
-            <Txt size="micro" weight="bold" className="text-center text-brand-600">
-              REFER & EARN
-            </Txt>
-          </View>
-
-          <View className="min-w-0 flex-1">
-            <Txt weight="bold" tone="white" numberOfLines={2}>
-              Refer your friends & Earn Rewards
-            </Txt>
-            <Txt size="tiny" className="mt-0.5 text-white/85">
-              {rewardLine}
-            </Txt>
-          </View>
-
-          <View className="flex-row items-center gap-1">
-            <View className="rounded-lg bg-white px-3 py-2">
-              <Txt size="tiny" weight="bold" tone="plus">
-                Refer Now
-              </Txt>
-            </View>
-            <Ionicons name="chevron-forward" size={16} color="#ffffff" />
-          </View>
-        </View>
-      </LinearGradient>
-    </Pressable>
-  );
-}
-
-/** "Join Reditoe Plus" strip. */
-function PlusStrip() {
-  const router = useRouter();
-  return (
-    <Pressable
-      onPress={() => router.push("/plus")}
-      className="mx-4 mt-6 flex-row items-center gap-3 rounded-card bg-sun-50 px-3 py-3 active:opacity-80"
-    >
-      <View className="h-12 w-12 items-center justify-center rounded-full bg-sun-100">
-        <Ionicons name="ribbon" size={24} color={colors.sun[600]} />
-      </View>
-      <View className="min-w-0 flex-1">
-        <View className="flex-row items-center gap-2">
-          <Txt weight="bold">Join Reditoe</Txt>
-          <View className="rounded bg-brand-600 px-1.5 py-0.5">
-            <Txt size="micro" weight="bold" tone="white">
-              Plus
-            </Txt>
-          </View>
-        </View>
-        <Txt size="tiny" tone="muted" numberOfLines={1}>
-          Enjoy FREE delivery, exclusive offers & more!
-        </Txt>
-      </View>
-      <View className="flex-row items-center gap-1 rounded-lg bg-brand-600 px-3 py-2.5">
-        <Txt size="tiny" weight="bold" tone="white">
-          Explore Benefits
-        </Txt>
-        <Ionicons name="chevron-forward" size={13} color="#ffffff" />
-      </View>
-    </Pressable>
-  );
-}
-
-/** Green coupon strip the reference closes the page with. */
-function CouponStrip() {
-  const router = useRouter();
-  return (
-    <Pressable
-      onPress={() => router.push("/offers")}
-      className="mx-4 mt-6 flex-row items-center gap-3 rounded-card border border-leaf-100 bg-leaf-50 px-3 py-3 active:opacity-80"
-    >
-      <Ionicons name="pricetags-outline" size={24} color={colors.leaf[600]} />
-      <View className="min-w-0 flex-1">
-        <Txt weight="bold" numberOfLines={1}>
-          Get up to ₹250 OFF
-        </Txt>
-        <Txt size="tiny" tone="muted" numberOfLines={1}>
-          Apply coupons & save more on every order
-        </Txt>
-      </View>
-      <View className="flex-row items-center gap-0.5 rounded-lg bg-white px-2.5 py-2">
-        <Txt size="tiny" weight="bold">
-          View Offers
-        </Txt>
-        <Ionicons name="chevron-forward" size={13} color={colors.ink.default} />
-      </View>
-    </Pressable>
-  );
-}
-
 /**
  * The header logo, at the artwork's own proportions.
  *
@@ -992,7 +767,6 @@ export default function HomeScreen() {
     visibleRestaurants: restaurants,
     selectedCategory,
     setSelectedCategory,
-    isFirstTimeCustomer,
     apiError,
     reloadCatalogue,
   } = useStore();
@@ -1022,25 +796,6 @@ export default function HomeScreen() {
         <View className="mt-4">
           <CategoryRow onSeeAll={() => setSeeAllCategories(true)} />
         </View>
-
-        {/*
-          Welcome offers, for people who have not ordered yet.
-          
-          They were shown to everybody, so a regular customer saw a first-order
-          promotion on every visit. Hidden once an order exists - and only once
-          the history has actually been read, so it does not flash up on every
-          launch before the answer arrives.
-        */}
-        {isFirstTimeCustomer ? (
-          <View className="mt-6">
-            <SectionHead
-              title="Best Offers for You"
-              onAction={() => router.push("/offers")}
-              className="mb-3 px-4"
-            />
-            <OfferRail />
-          </View>
-        ) : null}
 
         <View className="mt-6">
           {/* The heading says which category is showing, and the action
@@ -1151,14 +906,6 @@ export default function HomeScreen() {
           </ScrollView>
         </View>
 
-        <View className="mt-6">
-          <SectionHead title="Explore More" className="mb-3 px-4" />
-          <ExploreTiles />
-        </View>
-
-        <ReferralStrip />
-        <PlusStrip />
-        <CouponStrip />
       </ScrollView>
 
 

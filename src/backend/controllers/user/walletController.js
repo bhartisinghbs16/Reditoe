@@ -1,6 +1,7 @@
 import Wallet from '../../models/Wallet.js';
 import WalletTransaction from '../../models/WalletTransaction.js';
 import User from '../../models/User.js';
+import { describeWallet, userBalanceOf } from '../../services/walletBuckets.js';
 
 /**
  * Customer wallet.
@@ -45,6 +46,12 @@ export const getWallet = async (req, res) => {
             ? 0
             : Math.max(0, Number(wallet.balance || 0) - Number(wallet.heldAmount || 0)),
           isFrozen: Boolean(wallet.isFrozen),
+          /*
+           * The two balances (client request, 17 Dec 2026): money the
+           * customer added pays up to 100% of an order; each admin credit up
+           * to the percentage set when it was added.
+           */
+          ...describeWallet(wallet),
         },
         transactions: transactions.map((txn) => ({
           id: txn._id,
@@ -169,9 +176,11 @@ export const sendToBank = async (req, res) => {
       });
     }
 
+    // Only the customer's own money can go to a bank; admin credit is for
+    // orders. Money on hold comes out of their own money first.
     const available = Math.max(
       0,
-      Number(wallet.balance || 0) - Number(wallet.heldAmount || 0)
+      userBalanceOf(wallet) - Number(wallet.heldAmount || 0)
     );
     if (available < amount) {
       return res.status(400).json({

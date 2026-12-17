@@ -29,9 +29,8 @@ import { cleanEmail, cleanName, cleanReferralCode, emailError, nameError } from 
  * it is shown, ticked, and cannot be edited, because it is what the server was
  * shown proof of and what the account is created on.
  *
- * What is collected is what the brief asks for - a profile photo, full name,
- * email address and date of birth - and nothing is created until all of it is
- * in hand.
+ * Full name and email address are required; the profile photo, date of birth
+ * and referral code are optional (client request, 17 Dec 2026).
  */
 
 
@@ -126,8 +125,13 @@ export default function SignUpScreen() {
         ? "Your date of birth can't be in the future."
         : null;
 
+  /*
+   * Photo, date of birth and referral code are optional (client request,
+   * 17 Dec 2026). A date that has been started must be finished and real.
+   */
+  const dobUnfinished = dob.length > 0 && !dobIso;
   const ready = Boolean(
-    photo && !nameError(name) && !emailError(email) && dobIso && !dobProblem && agreed
+    !nameError(name) && !emailError(email) && !dobUnfinished && !dobProblem && agreed
   );
 
   /** Gives the customer a way back to the number rather than a dead end. */
@@ -186,12 +190,11 @@ export default function SignUpScreen() {
   };
 
   const submit = async () => {
-    if (!photo || !dobIso) return;
     const created = await completeSignUp({
       name: name.trim(),
       email: email.trim(),
-      dateOfBirth: dobIso,
-      photo,
+      dateOfBirth: dobIso || undefined,
+      photo: photo ?? undefined,
       referralCode: referral.trim().toUpperCase() || undefined,
     });
     if (created) router.replace("/(tabs)");
@@ -242,7 +245,7 @@ export default function SignUpScreen() {
                 </View>
               </Pressable>
               <Txt size="tiny" tone={photoError ? "bad" : "muted"} className="mt-2 text-center">
-                {photoError ?? (photo ? "Tap to change" : "Add a profile photo")}
+                {photoError ?? (photo ? "Tap to change" : "Add a profile photo (optional)")}
               </Txt>
             </View>
 
@@ -282,7 +285,7 @@ export default function SignUpScreen() {
             />
 
             <Field
-              label="Date of birth"
+              label="Date of birth (optional)"
               value={dob}
               onChange={(next) => setDob(formatDateInput(next))}
               placeholder="DD/MM/YYYY"

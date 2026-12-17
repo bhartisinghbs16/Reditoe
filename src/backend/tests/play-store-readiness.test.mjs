@@ -362,10 +362,13 @@ describe('deleting an account', () => {
     assert.equal(done.status, 200, JSON.stringify(done.body));
 
     const record = await User.findById(bob._id);
-    assert.equal(record.name, 'Deleted user');
     assert.ok(record.deletedAt);
+    // The live number and email are freed so the number can sign up again...
     assert.notEqual(record.phone, PHONES.bob);
     assert.doesNotMatch(String(record.email), /bob/i);
+    // ...and who the customer was is kept for admins (client request, 17 Dec 2026).
+    assert.equal(record.deletedProfile.phone, PHONES.bob);
+    assert.equal(record.name, bob.name);
     // The order history is still there.
     assert.equal(await Order.countDocuments({ userId: bob._id }), 1);
   });

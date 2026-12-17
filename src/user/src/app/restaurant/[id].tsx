@@ -27,27 +27,19 @@ import { useStore } from "@/lib/store";
  * for you" rail, the combo card, then the bestseller list.
  */
 
-/** The three delivery facts the reference rules into one card. */
-function DeliveryFacts({
-  eta,
-  freeAbove,
-  packaging,
-}: {
-  eta: string;
-  freeAbove: number;
-  packaging: number;
-}) {
+/**
+ * The delivery facts: the estimated delivery time, and the packing charge the
+ * admin set for this restaurant - shown as set, ₹0 included, because that is
+ * what the bill will carry. (The "free delivery above ₹200" line is gone: no
+ * such rule exists in the bill.)
+ */
+function DeliveryFacts({ eta, packaging }: { eta: string; packaging: number }) {
   const facts = [
-    { icon: "bicycle-outline" as const, title: "Delivery", detail: eta },
-    {
-      icon: "pricetag-outline" as const,
-      title: "Free Delivery",
-      detail: `on orders above ${currency(freeAbove)}`,
-    },
+    { icon: "bicycle-outline" as const, title: "Estimated delivery", detail: eta },
     {
       icon: "cube-outline" as const,
-      title: "Packaging Fee",
-      detail: currency(packaging),
+      title: "Packing charges",
+      detail: packaging > 0 ? currency(packaging) : "₹0",
     },
   ];
 
@@ -62,8 +54,7 @@ function DeliveryFacts({
         >
           <Ionicons name={fact.icon} size={18} color={colors.ink.soft} />
           <View className="min-w-0 flex-1">
-            {/* Left to wrap: "Free Delivery" and "Packaging Fee" both ellipsise
-                on one line at phone width. */}
+            {/* Left to wrap, so a long title never ellipsises at phone width. */}
             <Txt size="micro" weight="bold" numberOfLines={2}>
               {fact.title}
             </Txt>
@@ -152,7 +143,7 @@ function ComboCard({
 export default function RestaurantScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
-  const { addLine, combosForRestaurant, dishById, dishesForRestaurant, favourites, restaurantById, toggleFavourite } = useStore();
+  const { addLine, combosForRestaurant, dishById, dishesForRestaurant, favourites, restaurantById, restaurantOffers, toggleFavourite } = useStore();
   const restaurant = restaurantById(id);
 
   const menu = restaurant ? dishesForRestaurant(restaurant.id) : [];
@@ -180,6 +171,7 @@ export default function RestaurantScreen() {
   }
 
   const isFavourite = favourites.includes(restaurant.id);
+  const ownOffers = restaurantOffers(restaurant.id);
   const combos = combosForRestaurant(restaurant.id);
   const recommended = menu.slice(0, 6);
   const bestsellers = menu.filter((d) => d.tag === "Bestseller");
@@ -224,7 +216,7 @@ export default function RestaurantScreen() {
           <Photo uri={photoUri(restaurant, 300)} width={84} height={84} radius={12} />
 
           <View className="min-w-0 flex-1">
-            {restaurant.offer && (
+            {restaurant.offer && ownOffers.length > 0 && (
               <View className="mb-1.5 self-start rounded-md bg-leaf-50 px-2 py-1">
                 <Txt size="tiny" weight="bold" className="text-leaf-700">
                   {restaurant.offer}
@@ -261,27 +253,28 @@ export default function RestaurantScreen() {
           </View>
         </View>
 
-        {/* Coupon strip */}
-        <Pressable
-          onPress={() => router.push("/offers")}
-          className="mx-4 mt-3 flex-row items-center gap-2 rounded-card border border-sun-100 bg-sun-50 px-3 py-2.5 active:opacity-80"
-        >
-          <Ionicons name="pricetag-outline" size={18} color={colors.sun[600]} />
-          <Txt size="tiny" tone="soft" className="min-w-0 flex-1">
-            Use code <Txt size="tiny" weight="bold">RED20</Txt> & get {restaurant.offer}{" "}
-            on orders above ₹199
-          </Txt>
-          <View className="flex-row items-center gap-0.5">
-            <Txt size="tiny" weight="bold" tone="brand">
-              View all offers
-            </Txt>
-            <Ionicons name="chevron-forward" size={12} color={colors.brand[600]} />
+        {/* This restaurant's own active offers, and nothing when it has none. */}
+        {ownOffers.length > 0 && (
+          <View className="mx-4 mt-3 gap-2">
+            {ownOffers.slice(0, 2).map((offer) => (
+              <View
+                key={offer.id}
+                className="flex-row items-center gap-2 rounded-card border border-sun-100 bg-sun-50 px-3 py-2.5"
+              >
+                <Ionicons name="pricetag-outline" size={18} color={colors.sun[600]} />
+                <Txt size="tiny" tone="soft" className="min-w-0 flex-1">
+                  Use code <Txt size="tiny" weight="bold">{offer.code}</Txt> & get{" "}
+                  {offer.lead ? `${offer.lead.toLowerCase()} ` : ""}
+                  {offer.figure} {offer.trail.toLowerCase()}
+                  {offer.minOrder > 0 ? ` on orders above ${currency(offer.minOrder)}` : ""}
+                </Txt>
+              </View>
+            ))}
           </View>
-        </Pressable>
+        )}
 
         <DeliveryFacts
           eta={`${restaurant.etaMinutes[0]}-${restaurant.etaMinutes[1]} mins`}
-          freeAbove={restaurant.freeDeliveryAbove}
           packaging={restaurant.packagingFee}
         />
 

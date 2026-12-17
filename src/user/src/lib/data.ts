@@ -140,6 +140,8 @@ export interface Offer {
    * offer it there either.
    */
   restaurantIds?: string[];
+  /** Issued to this customer alone, by Reditoe or the restaurant. */
+  issuedToYou?: boolean;
 }
 
 /* ── Catalogue ──────────────────────────────────────────────────────────── */

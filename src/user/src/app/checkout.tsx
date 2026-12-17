@@ -204,9 +204,9 @@ export default function CheckoutScreen() {
   }
 
   /**
-   * The most Reditoe Money this order can take, as the server worked it out
-   * from the balance, what is on hold and the share of the order the platform
-   * allows. This screen used to carry its own copy of that rule, which could
+   * The most Reditoe Money this order can take, as the server worked it out:
+   * the customer's own money up to the whole order, and each Reditoe credit up
+   * to the share of an order set when it was added, less anything on hold. This screen used to carry its own copy of that rule, which could
    * quote one figure while the order took another.
    */
   const walletCap = bill.walletCap ?? 0;
@@ -309,6 +309,23 @@ export default function CheckoutScreen() {
 
     let pending: Awaited<ReturnType<typeof placeOrder>> | null = null;
     try {
+      /*
+       * Reditoe Money covers the whole bill. The customer's own wallet money
+       * can pay up to 100% of an order, so there is nothing left for a gateway
+       * or the rider to collect; the server checks the same and marks it paid.
+       */
+      if (useWallet && shown.toPay === 0) {
+        pending = await placeOrder("wallet", "Reditoe Money", {
+          deferCommit: true,
+          useWallet,
+        });
+        assertSameBill(pending);
+        commitPlacedOrder(pending);
+        setOrdered(true);
+        router.replace(`/order/${pending.id}?placed=1`);
+        return;
+      }
+
       /*
        * Cash takes none of the gateway path: there is nothing to collect
        * here, so the order is committed as soon as the bill checks out
@@ -675,14 +692,16 @@ export default function CheckoutScreen() {
               {placing
                 ? "Processing…"
                 : billReady
-                  ? `Pay ${currencyExact(bill.toPay)}`
+                  ? useWallet && bill.toPay === 0
+                    ? "Place order"
+                    : `Pay ${currencyExact(bill.toPay)}`
                   : billStatus === "pending"
                     ? "Updating bill…"
                     : "Amount unavailable"}
             </Txt>
             {!placing && billReady && (
               <Txt size="micro" tone="white" className="opacity-90">
-                via {methodLabel()}
+                {useWallet && bill.toPay === 0 ? "Paid with Reditoe Money" : `via ${methodLabel()}`}
               </Txt>
             )}
           </Pressable>

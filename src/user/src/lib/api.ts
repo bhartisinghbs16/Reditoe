@@ -561,10 +561,14 @@ interface ApiRestaurant {
   description?: string;
   isOpen?: boolean;
   phone?: string;
+  /** Packing charge per order, set for the restaurant in the admin panel. */
+  dailyPackagingFee?: number;
 }
 
 interface ApiCoupon {
   _id: string;
+  /** Issued to the signed-in customer alone. */
+  issuedToYou?: boolean;
   code: string;
   name?: string;
   description?: string;
@@ -670,8 +674,8 @@ export function toRestaurant(api: ApiRestaurant, index: number): Restaurant {
     photo: photoFor(`${api.name} ${cuisines.join(" ")}`, "curryBread"),
     promoted: index === 0,
     closesAt: api.isOpen === false ? undefined : "11:00 PM",
-    packagingFee: 10,
-    freeDeliveryAbove: 199,
+    packagingFee: Math.max(0, Number(api.dailyPackagingFee) || 0),
+    freeDeliveryAbove: 0,
   };
 }
 
@@ -785,6 +789,7 @@ export function toOffer(api: ApiCoupon, index: number): Offer {
             .map((r) => (typeof r === "string" ? r : r?._id ?? ""))
             .filter(Boolean)
         : [],
+    issuedToYou: api.issuedToYou === true,
   };
 }
 
@@ -1212,7 +1217,11 @@ export const api = {
   },
 
   async coupons(): Promise<Offer[]> {
-    const res = await request<{ data: { coupons: ApiCoupon[] } }>("/orders/coupons");
+    // Signed in when there is a session, so coupons issued to this customer
+    // come back too; the list is open to everyone otherwise.
+    const res = await request<{ data: { coupons: ApiCoupon[] } }>("/orders/coupons", {
+      auth: true,
+    });
     return (res.data?.coupons ?? [])
       .filter((coupon) => coupon.isActive !== false)
       .map(toOffer);
@@ -1282,6 +1291,11 @@ export const api = {
           heldAmount?: number;
           spendable?: number;
           isFrozen?: boolean;
+          /** Money the customer added: pays up to 100% of an order. */
+          userBalance?: number;
+          /** Credit from Reditoe: each pays up to its own share of an order. */
+          adminBalance?: number;
+          adminCredits?: { id: string; remaining: number; usagePercent: number; source: string }[];
         };
         transactions: {
           id: string;
@@ -1530,9 +1544,10 @@ export const api = {
     email: string;
     phone: string;
     phoneProof: string;
-    /** ISO date, YYYY-MM-DD. */
-    dateOfBirth: string;
-    photo: ProfilePhoto;
+    /** ISO date, YYYY-MM-DD. Optional. */
+    dateOfBirth?: string;
+    /** Optional. */
+    photo?: ProfilePhoto;
     referralCode?: string;
   }) {
     const form = new FormData();
@@ -1540,10 +1555,10 @@ export const api = {
     form.append("email", input.email);
     form.append("phone", input.phone);
     form.append("phoneProof", input.phoneProof);
-    form.append("dateOfBirth", input.dateOfBirth);
+    if (input.dateOfBirth) form.append("dateOfBirth", input.dateOfBirth);
     form.append("deviceId", await getDeviceId());
     if (input.referralCode) form.append("referralCode", input.referralCode);
-    await appendPhoto(form, "profilePhoto", input.photo);
+    if (input.photo) await appendPhoto(form, "profilePhoto", input.photo);
 
     const res = await request<{
       token: string;

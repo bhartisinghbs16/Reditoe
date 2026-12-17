@@ -10,6 +10,7 @@ import PaymentLog from '../../models/PaymentLog.js';
 import RefundLog from '../../models/RefundLog.js';
 import Settings from '../../models/Settings.js';
 import Wallet from '../../models/Wallet.js';
+import WalletTransaction from '../../models/WalletTransaction.js';
 import { deriveOrderNumberFromId } from '../../models/Order.js';
 import mongoose from 'mongoose';
 import crypto from 'crypto';
@@ -17,6 +18,8 @@ import axios from 'axios';
 import { computeDynamicEta } from '../../services/etaService.js';
 import notificationService from '../../services/notificationService.js';
 import websocketService from '../../services/websocketService.js';
+import { couponIsForUser } from '../../services/couponAssignment.js';
+import { applyWalletUse, planWalletUse, returnWalletUse } from '../../services/walletBuckets.js';
 
 const toRad = (deg) => (deg * Math.PI) / 180;
 const haversineKm = (a, b) => {
@@ -342,6 +345,14 @@ const calculateCouponDiscount = async ({ couponCode, orderTotal, restaurantId, u
     throw err;
   }
 
+  // A coupon issued to particular customers is theirs alone.
+  if (!couponIsForUser(coupon, userId)) {
+    const err = new Error('Invalid or expired coupon code');
+    err.statusCode = 400;
+    err.code = 'INVALID_COUPON';
+    throw err;
+  }
+
   if (coupon.usageLimit && coupon.usedCount >= coupon.usageLimit) {
     const err = new Error('Coupon usage limit reached');
     err.statusCode = 400;
@@ -407,42 +418,33 @@ const toPaise = (rupees) => Math.round((Number(rupees) || 0) * 100);
 const fromPaise = (paise) => paise / 100;
 const round2 = (rupees) => fromPaise(toPaise(rupees));
 
+/** The platform fee on every order, in rupees. GST at 18% is charged on it. */
+export const PLATFORM_FEE = 10;
+
 /**
- * How much of the order's Reditoe Money balance may go towards it.
+ * How much of the customer's Reditoe Money may go towards this order.
  *
- * The balance less anything on hold, and nothing while the wallet is frozen;
- * capped at a share of what is still owed (set in Settings, ten percent by
- * default) and rounded down to whole rupees.
+ * Two balances (client request, 17 Dec 2026): money the customer added pays
+ * up to 100% of the order; each admin credit pays up to the percentage set
+ * when it was added. Admin credit is used first. See services/walletBuckets.js.
+ * A customer whose balance predates the wallet document is read from the user
+ * record, as their own money.
  */
 const computeWalletUsage = async ({ user, payableBeforeWallet }) => {
   try {
-    const userWallet = await Wallet.findOne({ userId: user._id });
-    const rawBalance = Number(userWallet?.balance ?? user.walletBalance ?? 0);
-    const heldAmount = Number(userWallet?.heldAmount ?? 0);
-    const spendable = userWallet?.isFrozen ? 0 : Math.max(0, rawBalance - heldAmount);
-    if (spendable <= 0) return { walletUsed: 0, spendable: 0, maxWalletPercent: 0 };
-
-    let maxWalletPercent = 10;
-    try {
-      const settings = await Settings.findOne({});
-      if (settings?.walletSettings?.enabled && settings?.walletSettings?.maxUsagePercentage) {
-        maxWalletPercent = settings.walletSettings.maxUsagePercentage;
-      }
-      // Never more than the whole order, whatever the setting says.
-      maxWalletPercent = Math.min(100, Math.max(0, maxWalletPercent));
-    } catch (e) {
-      console.log('Settings fetch error:', e.message);
-    }
-
-    const maxWalletUsage = payableBeforeWallet * (maxWalletPercent / 100);
+    const userWallet =
+      (await Wallet.findOne({ userId: user._id })) ||
+      { balance: Number(user.walletBalance ?? 0), heldAmount: 0, adminCredits: [] };
+    const plan = planWalletUse(userWallet, payableBeforeWallet);
     return {
-      walletUsed: Math.max(0, Math.floor(Math.min(spendable, maxWalletUsage))),
-      spendable,
-      maxWalletPercent,
+      walletUsed: plan.total,
+      spendable: round2(plan.userBalance + plan.adminBalance - Number(userWallet.heldAmount || 0)),
+      fromUser: plan.fromUser,
+      fromAdmin: plan.fromAdmin,
     };
   } catch (walletCheckErr) {
     console.log('Wallet check error:', walletCheckErr.message);
-    return { walletUsed: 0, spendable: 0, maxWalletPercent: 0 };
+    return { walletUsed: 0, spendable: 0, fromUser: 0, fromAdmin: 0 };
   }
 };
 
@@ -483,8 +485,8 @@ const priceOrder = async ({
   const { orderItems, subtotal: rawSubtotal } = await buildPricedOrderItems({ restaurant, items });
   const subtotal = round2(rawSubtotal);
 
-  // Platform fee: 2% of the item total, minimum 8.
-  const platformFee = round2(Math.max(subtotal * 0.02, 8));
+  // Platform fee: a fixed 10 on every order (client decision, 17 Dec 2026).
+  const platformFee = PLATFORM_FEE;
 
   const distancePricing = await computeDistancePricing({ restaurant, deliveryAddress });
   const deliveryFee = round2(distancePricing.deliveryFee);
@@ -533,7 +535,7 @@ const priceOrder = async ({
   // can offer it without carrying its own copy of the cap.
   const wallet = user && (useWallet || quoteWalletCap)
     ? await computeWalletUsage({ user, payableBeforeWallet })
-    : { walletUsed: 0, spendable: 0, maxWalletPercent: 0 };
+    : { walletUsed: 0, spendable: 0, fromUser: 0, fromAdmin: 0 };
   const walletCap = round2(wallet.walletUsed);
   const walletUsed = useWallet ? walletCap : 0;
 
@@ -877,6 +879,21 @@ export const createOrder = async (req, res) => {
       });
     }
 
+    /*
+     * Paying with the wallet alone is only possible when the wallet covers the
+     * whole bill (money the customer added pays up to 100% of an order). Then
+     * the order is paid in full here; otherwise it must go through a gateway
+     * or cash, never into the kitchen unpaid.
+     */
+    const paidByWallet = paymentMethod === 'wallet';
+    if (paidByWallet && !(useWallet && Number(bill.total) === 0)) {
+      return res.status(400).json({
+        status: 'error',
+        code: 'wallet_not_enough',
+        message: 'Your Reditoe Money does not cover this order. Choose another way to pay the rest.',
+      });
+    }
+
     const finalPaymentMethod = paymentMethod;
     const isOnlinePayment = ['cashfree', 'razorpay'].includes(finalPaymentMethod);
     const initialOrderStatus = isOnlinePayment ? 'Payment Pending' : 'Waiting for Confirmation';
@@ -916,7 +933,8 @@ export const createOrder = async (req, res) => {
       status: initialOrderStatus,
       deliveryAddress: deliveryAddress || user.savedAddresses[0] || {},
       paymentMethod: finalPaymentMethod,
-      paymentStatus: 'pending',
+      paymentStatus: paidByWallet ? 'paid' : 'pending',
+      ...(paidByWallet ? { paidAt: new Date() } : {}),
       notes: notes || '',
       timeline: [
         {
@@ -977,30 +995,25 @@ export const createOrder = async (req, res) => {
       vendorId: restaurant.owner ? String(restaurant.owner) : null,
     });
 
-    // Deduct wallet balance if used
+    // Deduct wallet balance if used: admin credits first, each by its own
+    // share, then the customer's own money - the same plan the bill used.
     if (walletUsed > 0) {
-      // Update User.walletBalance
-      user.walletBalance = Math.max(0, user.walletBalance - walletUsed);
-      await user.save();
-
-      // Also update Wallet collection (used by payment screen)
       try {
-        await Wallet.findOneAndUpdate(
-          { userId: user._id },
-          {
-            $inc: {
-              balance: -walletUsed,
-              totalSpent: walletUsed
-            },
-            $set: {
-              lastUpdated: new Date(),
-              lastTransactionAt: new Date()
-            }
-          }
-        );
+        const walletDoc =
+          (await Wallet.findOne({ userId: user._id })) ||
+          new Wallet({ userId: user._id, balance: Number(user.walletBalance || 0) });
+        const plan = planWalletUse(walletDoc, bill.payableBeforeWallet);
+        if (plan.total !== walletUsed) {
+          console.warn('[OrderCreate] wallet changed while pricing', { planned: walletUsed, now: plan.total });
+        }
+        applyWalletUse(walletDoc, plan);
+        await walletDoc.save();
+        user.walletBalance = walletDoc.balance;
+        await user.save();
+        order.walletBreakdown = { fromUser: plan.fromUser, fromAdmin: plan.fromAdmin, lots: plan.lots };
+        await order.save();
       } catch (walletErr) {
-        console.log('Wallet collection update error:',
-          walletErr.message);
+        console.log('Wallet collection update error:', walletErr.message);
       }
 
       console.log('💰 Wallet deducted:', walletUsed,
@@ -1322,8 +1335,43 @@ export const cancelOrder = async (req, res) => {
       console.error('[CustomerCancelBroadcastError]', err?.message || err);
     }
 
+    /*
+     * Reditoe Money the order used goes straight back: each Reditoe credit to
+     * the credit it came from, the rest as the customer's own money. It never
+     * left the platform, so there is nothing for anyone to approve, and an
+     * order paid wholly from the wallet would otherwise refund nothing.
+     */
+    let walletReturned = 0;
+    if (Number(order.walletUsed) > 0 && !order.walletBreakdown?.returnedAt) {
+      try {
+        const walletDoc =
+          (await Wallet.findOne({ userId: order.userId })) ||
+          new Wallet({ userId: order.userId, balance: 0 });
+        const before = Number(walletDoc.balance || 0);
+        walletReturned = returnWalletUse(walletDoc, order.walletBreakdown, order.walletUsed);
+        await walletDoc.save();
+        await User.updateOne({ _id: order.userId }, { $set: { walletBalance: walletDoc.balance } });
+        await Order.updateOne({ _id: order._id }, { $set: { 'walletBreakdown.returnedAt': new Date() } });
+        await WalletTransaction.create({
+          userId: order.userId,
+          type: 'credit',
+          amount: walletReturned,
+          description: `Returned from cancelled order ${order.orderNumber || ''}`.trim(),
+          status: 'completed',
+          category: 'refund',
+          balanceBefore: before,
+          balanceAfter: walletDoc.balance,
+          orderId: order._id,
+          metadata: { source: 'order_cancelled' },
+        });
+      } catch (walletErr) {
+        console.error('[cancelOrder] wallet return failed:', walletErr?.message || walletErr);
+      }
+    }
+
     let refundRaised = null;
-    if (wasPaid) {
+    // The part paid by gateway or cash is what a person has to refund.
+    if (wasPaid && Number(order.total) > 0) {
       // Raised, not granted: it joins the admin panel's Refund Requests like
       // any other, and a person decides. Nothing is paid out here.
       const existing = await Refund.findOne({ orderId: order._id });

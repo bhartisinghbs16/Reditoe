@@ -19,7 +19,7 @@ import { HeaderIcon } from "@/components/screen-header";
 import { LinearGradient } from "@/components/photo";
 import { accents } from "@/lib/theme";
 import { currency, number } from "@/lib/format";
-import { addressTypeStyle, membership } from "@/lib/data";
+import { addressTypeStyle } from "@/lib/data";
 import { useStore } from "@/lib/store";
 
 import Constants from "expo-constants";
@@ -28,7 +28,7 @@ import { api } from "@/lib/api";
 /**
  * "My Account". The reference has two versions of this page; this is their
  * union in the order they share — profile and stats, the wallet banner, the
- * order shortcuts, membership, saved addresses, settings, refer & earn, the
+ * order shortcuts, saved addresses, settings, refer & earn, the
  * remaining options, and logout.
  */
 
@@ -49,7 +49,7 @@ export default function AccountScreen() {
   ];
 
   const settings = [
-    { icon: "person-outline" as const, accent: "red" as const, label: signedIn ? "Personal Information" : "Sign in / Create account", detail: signedIn ? "Name, Email & Phone" : "Access your orders, wallet and Plus", href: signedIn ? "/profile" : "/signin" },
+    { icon: "person-outline" as const, accent: "red" as const, label: signedIn ? "Personal Information" : "Sign in / Create account", detail: signedIn ? "Name, Email & Phone" : "Access your orders, wallet and addresses", href: signedIn ? "/profile" : "/signin" },
     { icon: "location-outline" as const, accent: "green" as const, label: "Addresses", detail: "Manage saved delivery addresses", href: "/addresses" },
     { icon: "card-outline" as const, accent: "blue" as const, label: "Payment Methods", detail: "UPI, Cards, Wallets & more", href: "/payments" },
     { icon: "wallet-outline" as const, accent: "purple" as const, label: "Reditoe Wallet", detail: "View balance, transactions & history", href: "/wallet" },
@@ -101,7 +101,7 @@ export default function AccountScreen() {
                 Sign in or create account
               </Txt>
               <Txt size="tiny" tone="muted" numberOfLines={2} className="mt-0.5">
-                To see your orders, wallet, addresses and Reditoe Plus benefits
+                To see your orders, wallet and saved addresses
               </Txt>
             </View>
             <View className="rounded-tile bg-brand-600 px-4 py-2.5">
@@ -127,7 +127,6 @@ export default function AccountScreen() {
                 <Txt size="lg" weight="bold" numberOfLines={1} className="min-w-0 flex-shrink">
                   {authUser?.name || customer.name}
                 </Txt>
-                <OutlineBadge label={customer.rating.toFixed(1)} icon="star" tone="brand" />
               </View>
 
               <View className="mt-1 flex-row items-center gap-1.5">
@@ -234,44 +233,6 @@ export default function AccountScreen() {
               </Pressable>
             ))}
           </View>
-        </Card>
-
-        {/* Membership */}
-        <Card className="mx-4 mt-4 p-4">
-          <SectionHead
-            title="Your Membership"
-            onAction={() => router.push("/plus")}
-          />
-          <Divider className="my-3" />
-          <View className="flex-row items-center gap-3">
-            <IconTile icon="ribbon" tint={accents.amber} size={48} />
-            <View className="min-w-0 flex-1">
-              <View className="flex-row items-center gap-2">
-                <Txt size="lg" weight="bold" numberOfLines={1} className="min-w-0 flex-shrink">
-                  {membership.name}
-                </Txt>
-                <OutlineBadge label={membership.active ? "Active" : "Inactive"} tone="brand" />
-              </View>
-              <Txt size="tiny" tone="muted" numberOfLines={1}>
-                {membership.tagline}
-              </Txt>
-              <Txt size="tiny" weight="semibold" tone="ok">
-                Valid till {membership.validTill}
-              </Txt>
-            </View>
-          </View>
-
-          {/* Beside the block the button would squeeze the plan name off the
-              line on a phone, so it takes its own row. */}
-          <Pressable
-            onPress={() => router.push("/plus")}
-            className="mt-3 flex-row items-center justify-center gap-1 rounded-tile bg-brand-50 py-3 active:opacity-70"
-          >
-            <Txt size="sm" weight="bold" tone="brand">
-              Explore Benefits
-            </Txt>
-            <Ionicons name="chevron-forward" size={13} color={colors.brand[600]} />
-          </Pressable>
         </Card>
 
         {/* Addresses */}

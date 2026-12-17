@@ -618,7 +618,7 @@ export type WalletAction = "add" | "remove" | "hold" | "unhold";
 
 export function useAdjustCustomerWallet(id: string | undefined) {
   return useInvalidating<
-    { action: WalletAction; amount: number; comment: string },
+    { action: WalletAction; amount: number; comment: string; usagePercent?: number },
     unknown
   >((body) => api.post(`/admin/users/${id}/wallet/adjust`, body), ["customers"]);
 }
@@ -1263,6 +1263,11 @@ export interface CouponDraft {
   validTill?: string;
   applicableFor?: string;
   isActive?: boolean;
+  /**
+   * Customers the coupon is issued to (phone numbers, emails or ids). Only
+   * they see it in the app and only they can redeem it.
+   */
+  assignedTo?: string[];
 }
 
 export function useCreateCoupon() {

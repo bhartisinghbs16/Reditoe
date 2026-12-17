@@ -15,6 +15,81 @@ import { Badge, Button, Card, Divider, EmptyState, Txt, colors } from "@/compone
 import { ScreenHeader } from "@/components/screen-header";
 import { api, ApiError, type SupportTicket } from "@/lib/api";
 import { KeyboardScroll } from "@/components/keyboard";
+import { helpSections } from "@/lib/help";
+
+/**
+ * Answers to the common questions, one section open at a time, so the screen
+ * is useful before anyone has to write in (client request, 17 Dec 2026).
+ */
+function HelpTopics() {
+  const [open, setOpen] = React.useState<string | null>(null);
+  const [question, setQuestion] = React.useState<string | null>(null);
+  return (
+    <View className="mt-5">
+      <Txt weight="bold" size="lg" className="mb-2">
+        Common questions
+      </Txt>
+      <Card className="overflow-hidden">
+        {helpSections.map((section, index) => {
+          const expanded = open === section.id;
+          return (
+            <View key={section.id} className={index > 0 ? "border-t border-line" : ""}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ expanded }}
+                onPress={() => {
+                  setOpen(expanded ? null : section.id);
+                  setQuestion(null);
+                }}
+                className="flex-row items-center gap-3 px-4 py-3.5 active:opacity-70"
+              >
+                <Ionicons name={section.icon} size={20} color={colors.brand[600]} />
+                <Txt weight="semibold" className="flex-1">
+                  {section.title}
+                </Txt>
+                <Ionicons
+                  name={expanded ? "chevron-up" : "chevron-down"}
+                  size={16}
+                  color={colors.ink.muted}
+                />
+              </Pressable>
+              {expanded
+                ? section.questions.map((item) => {
+                    const shown = question === item.q;
+                    return (
+                      <Pressable
+                        key={item.q}
+                        accessibilityRole="button"
+                        accessibilityState={{ expanded: shown }}
+                        onPress={() => setQuestion(shown ? null : item.q)}
+                        className="border-t border-line bg-surface px-4 py-3"
+                      >
+                        <View className="flex-row items-start gap-2">
+                          <Txt size="sm" weight="semibold" className="flex-1">
+                            {item.q}
+                          </Txt>
+                          <Ionicons
+                            name={shown ? "remove" : "add"}
+                            size={16}
+                            color={colors.ink.muted}
+                          />
+                        </View>
+                        {shown ? (
+                          <Txt size="sm" tone="soft" className="mt-1.5">
+                            {item.a}
+                          </Txt>
+                        ) : null}
+                      </Pressable>
+                    );
+                  })
+                : null}
+            </View>
+          );
+        })}
+      </Card>
+    </View>
+  );
+}
 
 /**
  * Help & Support.
@@ -102,12 +177,15 @@ export default function SupportScreen() {
     return (
       <SafeAreaView edges={["top"]} className="flex-1 bg-surface">
         <ScreenHeader title="Help & Support" onBack={() => router.back()} />
-        <EmptyState
-          icon="headset-outline"
-          title="Sign in to contact support"
-          action="Sign in"
-          onAction={() => router.push("/signin")}
-        />
+        <KeyboardScroll contentContainerClassName="px-4 pb-10 pt-2">
+          <EmptyState
+            icon="headset-outline"
+            title="Sign in to contact support"
+            action="Sign in"
+            onAction={() => router.push("/signin")}
+          />
+          <HelpTopics />
+        </KeyboardScroll>
       </SafeAreaView>
     );
   }
@@ -208,6 +286,8 @@ export default function SupportScreen() {
               onPress={() => setComposing(true)}
             />
           )}
+
+          {composing ? null : <HelpTopics />}
 
           {error && error !== "signed-out" && (
             <View className="mt-3 flex-row items-start gap-2 rounded-tile bg-bad-soft px-3 py-2.5">

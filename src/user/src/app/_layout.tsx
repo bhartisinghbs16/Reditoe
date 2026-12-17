@@ -54,14 +54,6 @@ export default function RootLayout() {
             <Stack.Screen name="profile" />
             <Stack.Screen name="notifications" />
             <Stack.Screen name="about" />
-            {/* Reditoe Plus is six screens in the reference, so it is a
-                nested group rather than a single route. */}
-            <Stack.Screen name="plus/index" />
-            <Stack.Screen name="plus/offers" />
-            <Stack.Screen name="plus/more-benefits" />
-            <Stack.Screen name="plus/combos" />
-            <Stack.Screen name="plus/membership" />
-            <Stack.Screen name="plus/features" />
             <Stack.Screen name="verify" />
             <Stack.Screen name="signin" options={{ animation: "slide_from_bottom" }} />
             <Stack.Screen name="signup" />

@@ -52,7 +52,10 @@ const CUSTOMER_COLUMNS: ExportColumn<Customer>[] = [
   { header: "Orders", value: (c) => c.totalOrders },
   { header: "Lifetime value", value: (c) => c.totalSpent },
   { header: "Wallet balance", value: (c) => c.walletBalance },
-  { header: "Status", value: (c) => (c.isBlocked ? "Blocked" : "Active") },
+  {
+    header: "Status",
+    value: (c) => (c.isDeleted ? "Deleted" : c.isBlocked ? "Blocked" : "Active"),
+  },
   { header: "Joined", value: (c) => c.createdAt?.slice(0, 10) },
 ];
 import {
@@ -66,6 +69,7 @@ import type { Customer } from "@/lib/types";
 const STATUS_OPTIONS = [
   { value: "active", label: "Active" },
   { value: "blocked", label: "Blocked" },
+  { value: "deleted", label: "Deleted" },
 ];
 
 export default function CustomersPage() {
@@ -93,7 +97,7 @@ export default function CustomersPage() {
       header: "Customer",
       cell: (customer) => (
         <IdentityCell
-          name={customer.name ?? "Unnamed"}
+          name={`${customer.name ?? "Unnamed"}${customer.isDeleted ? " (Deleted)" : ""}`}
           secondary={customer.email}
           image={customer.avatar ?? customer.profilePhoto}
         />
@@ -136,7 +140,9 @@ export default function CustomersPage() {
       id: "status",
       header: "Status",
       cell: (customer) => (
-        <StatusBadge status={customer.isBlocked ? "blocked" : "active"} />
+        <StatusBadge
+          status={customer.isDeleted ? "deleted" : customer.isBlocked ? "blocked" : "active"}
+        />
       ),
     },
     {
@@ -173,7 +179,8 @@ export default function CustomersPage() {
                 View profile
               </Link>
             </DropdownMenuItem>
-            <DropdownMenuSeparator />
+            {customer.isDeleted ? null : <DropdownMenuSeparator />}
+            {customer.isDeleted ? null : (
             <DropdownMenuItem
               variant={customer.isBlocked ? "default" : "destructive"}
               onSelect={() => toggleBlock(customer)}
@@ -190,6 +197,7 @@ export default function CustomersPage() {
                 </>
               )}
             </DropdownMenuItem>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       ),

@@ -1,5 +1,6 @@
 import Coupon from '../../models/Coupon.js';
 import mongoose from 'mongoose';
+import { resolveCustomers } from '../../services/couponAssignment.js';
 
 const toNumberOrUndefined = (value) => {
   if (value === undefined || value === null || value === '') return undefined;
@@ -65,6 +66,23 @@ const buildCouponPayload = (body, userId, existing = {}) => {
   if (userId && existing.createdBy) payload.updatedBy = userId;
 
   return payload;
+};
+
+
+/**
+ * The customers a coupon is issued to, from the form's "Issue to" field
+ * (phone numbers, emails or ids). Untouched when the field was not sent;
+ * refused, naming the entry, when one matches no customer.
+ */
+const applyAssignment = async (body, payload) => {
+  const raw = body.assignedTo ?? body.assignedUsers;
+  if (raw === undefined) return null;
+  const { ids, missing } = await resolveCustomers(raw);
+  if (missing.length > 0) {
+    return `No customer found for: ${missing.join(', ')}`;
+  }
+  payload.assignedUsers = ids;
+  return null;
 };
 
 // GET /api/admin/coupons
@@ -180,7 +198,12 @@ export const createCoupon = async (req, res) => {
       });
     }
 
-    const coupon = await Coupon.create(buildCouponPayload(req.body, getUserId(req)));
+    const payload = buildCouponPayload(req.body, getUserId(req));
+    const assignError = await applyAssignment(req.body, payload);
+    if (assignError) {
+      return res.status(400).json({ status: 'error', message: assignError });
+    }
+    const coupon = await Coupon.create(payload);
 
     return res.status(201).json({
       status: 'success',
@@ -215,6 +238,10 @@ export const updateCoupon = async (req, res) => {
     }
 
     const payload = buildCouponPayload(req.body, getUserId(req), coupon);
+    const assignError = await applyAssignment(req.body, payload);
+    if (assignError) {
+      return res.status(400).json({ status: 'error', message: assignError });
+    }
     Object.assign(coupon, payload);
     await coupon.save();
 

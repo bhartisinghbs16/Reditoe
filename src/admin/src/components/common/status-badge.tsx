@@ -58,6 +58,7 @@ const statusTones: Record<string, Tone> = {
   suspended: "danger",
   blocked: "danger",
   banned: "danger",
+  deleted: "neutral",
   busy: "warning",
   under_review: "warning",
   in_review: "warning",

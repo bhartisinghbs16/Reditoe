@@ -6,16 +6,16 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Card, IconTile, SectionHead, Txt, colors } from "@/components/ui";
 import { HeaderAction } from "@/components/screen-header";
 import { LinearGradient } from "@/components/photo";
-import { megaOffer, offerGroups, offerSteps } from "@/lib/data";
+import { offerGroups, offerSteps } from "@/lib/data";
 import { accents } from "@/lib/theme";
 import { currency, date } from "@/lib/format";
 import { useStore } from "@/lib/store";
 import type { Offer } from "@/lib/data";
 
 /**
- * "Offers & Coupons", copied from the reference: the code field, the mega
- * savings banner, the circular category row, the perforated coupon tickets and
- * the four-step explainer at the foot.
+ * "Offers & Coupons": the code field, the circular category row, the perforated coupon tickets and
+ * the four-step explainer at the foot. It lists only the coupons the cart can
+ * use (see `offers` in the store), so it stays empty until a dish is added.
  */
 
 /** A coupon ticket — tinted stub, perforation, then the detail and Apply. */
@@ -69,6 +69,13 @@ function CouponTicket({
         className="min-w-0 flex-1 flex-row items-center gap-2 p-3"
       >
         <View className="min-w-0 flex-1">
+          {offer.issuedToYou ? (
+            <View className="mb-1 self-start rounded-md bg-leaf-50 px-1.5 py-0.5">
+              <Txt size="micro" weight="bold" className="text-leaf-700">
+                Issued to you
+              </Txt>
+            </View>
+          ) : null}
           <Txt size="sm" weight="bold" numberOfLines={2}>
             {offer.title}
           </Txt>
@@ -173,44 +180,6 @@ export default function OffersScreen() {
           </Pressable>
         </Card>
 
-        {/* Mega savings banner */}
-        <View className="mx-4 mt-4 overflow-hidden rounded-card">
-          <LinearGradient
-            colors={["#c20d24", "#e8112d", "#f0552b"]}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={{ padding: 18 }}
-          >
-            <Txt size="sm" weight="bold" className="text-sun-300">
-              {megaOffer.kicker}
-            </Txt>
-            <Txt size="2xl" weight="bold" tone="white" className="mt-1">
-              {megaOffer.headline}
-            </Txt>
-            <Txt tone="white" className="mt-0.5 opacity-90">
-              {megaOffer.sub}
-            </Txt>
-
-            <View className="mt-3 self-start rounded-lg border border-dashed border-white/70 px-3 py-2">
-              <Txt size="tiny" weight="bold" tone="white">
-                USE CODE:{" "}
-                <Txt size="tiny" weight="bold" className="text-sun-300">
-                  {megaOffer.code}
-                </Txt>
-              </Txt>
-            </View>
-
-            <View className="mt-3 flex-row gap-1.5">
-              {[0, 1, 2].map((i) => (
-                <View
-                  key={i}
-                  className={`h-1.5 rounded-full ${i === 0 ? "w-4 bg-white" : "w-1.5 bg-white/50"}`}
-                />
-              ))}
-            </View>
-          </LinearGradient>
-        </View>
-
         {/* Categories */}
         <Card className="mx-4 mt-4 px-1 py-3">
           <ScrollView
@@ -248,15 +217,16 @@ export default function OffersScreen() {
 
         {/* Coupons */}
         <SectionHead
-          title="Best Offers for You"
+          title="Offers for this order"
           onAction={() => setGroup("all")}
           className="mb-3 mt-6 px-4"
         />
 
         {shown.length === 0 && (
           <Txt size="sm" tone="muted" className="mx-4 mb-2">
-            No coupons right now{itemCount > 0 ? " for this restaurant" : ""}. New offers
-            show up here as soon as they go live.
+            {itemCount > 0
+              ? "No offers apply to this order yet. Offers for this restaurant, and coupons issued to you, appear here when the order qualifies."
+              : "Add a dish to your cart to see the offers you can use on that order."}
           </Txt>
         )}
 

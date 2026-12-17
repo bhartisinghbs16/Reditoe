@@ -5,6 +5,25 @@ import User from '../models/User.js';
 const JWT_SECRET = process.env.JWT_SECRET;
 const JWT_SECRET_FINAL = JWT_SECRET || 'DEV-ONLY-INSECURE-SECRET-DO-NOT-USE-IN-PRODUCTION';
 
+/**
+ * Signs the request in when it carries a good customer token, and otherwise
+ * carries on without anyone - never refuses. For lists that show more to a
+ * signed-in customer (coupons issued to them) but are open to everybody.
+ */
+export const optionalProtect = async (req, res, next) => {
+  try {
+    const header = req.headers.authorization || '';
+    if (!header.startsWith('Bearer ')) return next();
+    const decoded = jwt.verify(header.split(' ')[1], JWT_SECRET_FINAL);
+    if (decoded?.use === '2fa-challenge') return next();
+    const user = await User.findById(decoded.id).select('_id role deletedAt isBlocked');
+    if (user && !user.deletedAt && !user.isBlocked) req.user = user;
+  } catch {
+    // An expired or foreign token is treated as nobody signed in.
+  }
+  return next();
+};
+
 // Protect routes - verify JWT token
 export const protect = async (req, res, next) => {
   try {

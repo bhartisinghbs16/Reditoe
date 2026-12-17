@@ -302,9 +302,20 @@ const userSchema = new mongoose.Schema({
     type: Boolean,
     default: false,
   },
-  // Set when the person deleted their account; personal details are cleared.
+  // Set when the person deleted their account.
   deletedAt: {
     type: Date,
+  },
+  /**
+   * A deleted customer's own details, kept for authorised admins only (client
+   * request, 17 Dec 2026). The live email and phone fields are replaced with
+   * placeholders so the same number can sign up again as a new account, which
+   * starts empty and is never linked to this one.
+   */
+  deletedProfile: {
+    name: String,
+    email: String,
+    phone: String,
   },
   // Admin profile fields
   status: {

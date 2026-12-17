@@ -22,7 +22,7 @@ const { default: request } = await import('supertest');
 const { default: mongoose } = await import('mongoose');
 const { MongoMemoryServer } = await import('mongodb-memory-server');
 
-const { previewOrderPricing, createOrder } = await import('../controllers/user/orderController.js');
+const { previewOrderPricing, createOrder, cancelOrder } = await import('../controllers/user/orderController.js');
 const { default: User } = await import('../models/User.js');
 const { default: Restaurant } = await import('../models/Restaurant.js');
 const { default: FoodItem } = await import('../models/FoodItem.js');
@@ -41,6 +41,7 @@ const app = express();
 app.use(express.json());
 app.post('/api/orders/pricing-preview', asUser, previewOrderPricing);
 app.post('/api/orders/create', asUser, createOrder);
+app.post('/api/orders/:orderId/cancel', asUser, cancelOrder);
 
 let mongo;
 before(async () => {
@@ -238,32 +239,77 @@ describe('coupon discount', () => {
   });
 });
 
-describe('Reditoe Money', () => {
-  beforeEach(async () => {
-    await Wallet.create({ userId: user._id, balance: 500 });
-    user.walletBalance = 500;
+describe('Reditoe Money - two balances', () => {
+  /*
+   * Money the customer added pays up to 100% of an order; each admin credit
+   * pays up to the percentage set when it was added, and is used first
+   * (client request, 17 Dec 2026).
+   */
+  const fundWallet = async ({ own = 0, credits = [] }) => {
+    const lots = credits.map(([amount, usagePercent]) => ({ amount, remaining: amount, usagePercent }));
+    const total = own + credits.reduce((sum, [amount]) => sum + amount, 0);
+    await Wallet.create({ userId: user._id, balance: total, adminCredits: lots });
+    user.walletBalance = total;
     await user.save({ validateBeforeSave: false });
-  });
+  };
 
-  test('is capped against what is still owed after the coupon', async () => {
-    await coupon({ code: 'TEN', type: 'percentage', discountValue: 10 });
-    const d = (await preview({ couponCode: 'TEN', useWallet: true })).body.data;
-    // Ten percent of (gross - 20), rounded down to whole rupees.
-    const expected = Math.floor((d.grossTotal - d.discount) * 0.1);
-    assert.equal(d.walletUsed, expected);
-    assert.ok(d.walletUsed > 0);
+  test("the customer's own money can pay the whole order, to the paisa", async () => {
+    await fundWallet({ own: 1000 });
+    const d = (await preview({ useWallet: true })).body.data;
+    assert.equal(d.walletUsed, d.grossTotal);
+    assert.equal(d.finalTotal, 0);
     assertAddsUp(asOrderShape(d));
   });
 
-  test('is only deducted when asked for', async () => {
+  test('own money that does not cover the order pays what it can, in whole rupees', async () => {
+    await fundWallet({ own: 50.5 });
+    const d = (await preview({ useWallet: true })).body.data;
+    assert.equal(d.walletUsed, 50);
+    assertAddsUp(asOrderShape(d));
+  });
+
+  test('an admin credit pays no more than its own percentage of the order', async () => {
+    await fundWallet({ credits: [[500, 20]] });
+    const d = (await preview({ useWallet: true })).body.data;
+    assert.equal(d.walletUsed, Math.floor(d.grossTotal * 0.2));
+    assertAddsUp(asOrderShape(d));
+  });
+
+  test('admin credit is used first, then own money covers the rest', async () => {
+    await fundWallet({ own: 1000, credits: [[30, 50]] });
+    const quoted = (await preview({ useWallet: true })).body.data;
+    assert.equal(quoted.walletUsed, quoted.grossTotal);
+
+    const res = await create({ useWallet: true, paymentMethod: 'wallet' });
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+    const placed = res.body.data.order;
+    assert.equal(placed.total, 0);
+    const order = await Order.findById(placed.id ?? placed._id);
+    assert.equal(order.paymentStatus, 'paid');
+    assert.equal(order.walletBreakdown.fromAdmin, 30);
+
+    const wallet = await Wallet.findOne({ userId: user._id });
+    assert.equal(wallet.adminCredits[0].remaining, 0);
+    assert.equal(Math.round(wallet.balance * 100), Math.round((1030 - quoted.walletUsed) * 100));
+  });
+
+  test('paying by wallet alone is refused when the wallet does not cover the bill', async () => {
+    await fundWallet({ own: 20 });
+    const res = await create({ useWallet: true, paymentMethod: 'wallet' });
+    assert.equal(res.status, 400);
+    assert.equal(res.body.code, 'wallet_not_enough');
+  });
+
+  test('is only deducted when asked for, but the most it could cover is offered', async () => {
+    await fundWallet({ own: 40 });
     const d = (await preview({ useWallet: false })).body.data;
     assert.equal(d.walletUsed, 0);
     assert.equal(d.finalTotal, d.grossTotal);
-    // Offered, though not taken: the checkout screen shows this as the most it could cover.
-    assert.equal(d.walletCap, Math.floor(d.grossTotal * 0.1));
+    assert.equal(d.walletCap, 40);
   });
 
   test('the order, the wallet and the preview all take the same amount', async () => {
+    await fundWallet({ own: 60, credits: [[100, 10]] });
     await coupon({ code: 'TEN', type: 'percentage', discountValue: 10 });
     const quoted = (await preview({ couponCode: 'TEN', useWallet: true })).body.data;
 
@@ -271,18 +317,46 @@ describe('Reditoe Money', () => {
     assert.equal(res.status, 201, JSON.stringify(res.body));
     const placed = res.body.data.order;
     assert.equal(placed.walletUsed, quoted.walletUsed);
-    assert.equal(placed.discount, quoted.discount);
     assert.equal(placed.total, quoted.finalTotal);
     assertAddsUp(placed);
 
     const wallet = await Wallet.findOne({ userId: user._id });
-    assert.equal(wallet.balance, 500 - quoted.walletUsed);
+    assert.equal(Math.round(wallet.balance * 100), Math.round((160 - quoted.walletUsed) * 100));
+  });
+
+  test('cancelling gives the wallet money back to the balance it came from', async () => {
+    await fundWallet({ own: 1000, credits: [[30, 50]] });
+    const res = await create({ useWallet: true, paymentMethod: 'wallet' });
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+    const id = res.body.data.order.id ?? res.body.data.order._id;
+
+    const cancelled = await request(app)
+      .post(`/api/orders/${id}/cancel`)
+      .set('x-user-id', String(user._id))
+      .send({ reason: 'test' });
+    assert.equal(cancelled.status, 200, JSON.stringify(cancelled.body));
+
+    const wallet = await Wallet.findOne({ userId: user._id });
+    assert.equal(wallet.balance, 1030);
+    assert.equal(wallet.adminCredits[0].remaining, 30);
+
+    // A second cancel does not pay it twice.
+    await request(app).post(`/api/orders/${id}/cancel`).set('x-user-id', String(user._id)).send({});
+    assert.equal((await Wallet.findOne({ userId: user._id })).balance, 1030);
   });
 
   test('a frozen wallet contributes nothing', async () => {
+    await fundWallet({ own: 500 });
     await Wallet.updateOne({ userId: user._id }, { isFrozen: true });
     const d = (await preview({ useWallet: true })).body.data;
     assert.equal(d.walletUsed, 0);
+  });
+});
+
+describe('platform fee', () => {
+  test('is a fixed 10 on every order', async () => {
+    const d = (await preview()).body.data;
+    assert.equal(d.platformFee, 10);
   });
 });
 

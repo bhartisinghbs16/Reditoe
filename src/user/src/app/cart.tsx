@@ -31,7 +31,7 @@ import { KeyboardScroll } from "@/components/keyboard";
 export default function CartScreen() {
   const router = useRouter();
   const [notesOpen, setNotesOpen] = React.useState(false);
-  const { appliedOffer, cartRestaurantId, clearCart, destination, dishById, dishesForRestaurant, lines, setQuantity, totals, orderNotes, setOrderNotes } = useStore();
+  const { appliedOffer, offers, cartRestaurantId, clearCart, destination, dishById, dishesForRestaurant, lines, setQuantity, totals, orderNotes, setOrderNotes } = useStore();
 
   if (lines.length === 0) {
     return (
@@ -250,7 +250,9 @@ export default function CartScreen() {
                 ? totals.couponError
                   ? `Not applied: ${totals.couponError}`
                   : `You saved ${currencyExact(totals.discount)} on this order`
-                : "Apply coupon & save upto ₹250"}
+                : offers.length > 0
+                  ? `${offers.length} ${offers.length === 1 ? "offer" : "offers"} for this order`
+                  : "No offers for this order yet"}
             </Txt>
           </View>
           <View className="flex-row items-center gap-0.5 rounded-lg border border-line bg-white px-2.5 py-2">

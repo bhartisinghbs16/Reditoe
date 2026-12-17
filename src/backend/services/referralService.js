@@ -9,6 +9,31 @@ import WalletTransaction from '../models/WalletTransaction.js';
 import Settings from '../models/Settings.js';
 import ReferralInvite from '../models/ReferralInvite.js';
 
+/**
+ * A referral reward as admin added balance: it pays at most the share of an
+ * order set in Settings -> Wallet ("max usage percentage", 10 by default),
+ * which is how all wallet money was limited before the two balances.
+ */
+const referralLot = async (amount) => {
+  let percent = 10;
+  try {
+    const settings = await Settings.findOne({}).select('walletSettings').lean();
+    const set = Number(settings?.walletSettings?.maxUsagePercentage);
+    if (Number.isFinite(set) && set >= 1) percent = Math.min(100, Math.round(set));
+  } catch {
+    // The default stands.
+  }
+  const value = Math.round(Number(amount) * 100) / 100;
+  return {
+    amount: value,
+    remaining: value,
+    usagePercent: percent,
+    comment: 'Referral reward',
+    source: 'referral',
+    createdAt: new Date(),
+  };
+};
+
 export const normalizeCode = (code) => {
   const plain = (code || '').toString().trim().toUpperCase();
   const bare = plain.replace(/[^A-Z0-9]/g, '');
@@ -356,7 +381,10 @@ export const processReferralOnDeliveredOrder = async (order) => {
       { userId: profile.referrerUserId },
       {
         $inc: { balance: userReferralRewardAmount },
-        $set: { lastUpdated: new Date(), lastTransactionAt: new Date() }
+        $set: { lastUpdated: new Date(), lastTransactionAt: new Date() },
+        // Reditoe credit, not the customer's own money: it pays up to the
+        // wallet setting's share of an order (services/walletBuckets.js).
+        $push: { adminCredits: await referralLot(userReferralRewardAmount) },
       },
       { new: true, upsert: true, setDefaultsOnInsert: true }
     );
@@ -394,7 +422,8 @@ export const processReferralOnDeliveredOrder = async (order) => {
       { userId: userId },
       {
         $inc: { balance: config.refereeRewardAmount },
-        $set: { lastUpdated: new Date(), lastTransactionAt: new Date() }
+        $set: { lastUpdated: new Date(), lastTransactionAt: new Date() },
+        $push: { adminCredits: await referralLot(config.refereeRewardAmount) },
       },
       { new: true, upsert: true, setDefaultsOnInsert: true }
     );

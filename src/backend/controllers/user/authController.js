@@ -248,16 +248,15 @@ const registerCustomer = async (req, res) => {
       return res.status(400).json({ status: 'error', message: phoneId.reason });
     }
 
-    const born = parseDateOfBirth(dateOfBirth);
-    if (!born) {
+    // Date of birth and photo are optional (client request, 17 Dec 2026);
+    // a date that is given must still be a real one.
+    const hasBirthday = dateOfBirth !== undefined && String(dateOfBirth).trim() !== '';
+    const born = hasBirthday ? parseDateOfBirth(dateOfBirth) : null;
+    if (hasBirthday && !born) {
       return res.status(400).json({
         status: 'error',
         message: 'Enter your date of birth as DD/MM/YYYY.',
       });
-    }
-
-    if (!req.file) {
-      return res.status(400).json({ status: 'error', message: 'Add a profile photo.' });
     }
 
     if (!(await proofHolds('phone', phoneId.value, phoneProof))) {
@@ -280,16 +279,18 @@ const registerCustomer = async (req, res) => {
 
     // Before the account exists, so a photo that cannot be stored leaves no
     // half-made customer behind.
-    const upload = await cloudStorageService.uploadFile(req.file, 's3', {
-      category: 'profile-photos',
-      folder: 'profile-photos',
-    });
+    const upload = req.file
+      ? await cloudStorageService.uploadFile(req.file, 's3', {
+          category: 'profile-photos',
+          folder: 'profile-photos',
+        })
+      : null;
 
     const user = await User.create({
       name: String(name).trim(),
       email: emailId.value,
       phone: phoneId.value,
-      dateOfBirth: born,
+      ...(born ? { dateOfBirth: born } : {}),
       role: 'user',
       /*
        * The schema wants a password and there is nobody to choose one. An
@@ -297,8 +298,8 @@ const registerCustomer = async (req, res) => {
        * the only way in is the code sent to the number.
        */
       password: crypto.randomBytes(24).toString('base64url'),
-      profilePhoto: upload.publicUrl,
-      avatar: upload.publicUrl,
+      ...(upload ? { profilePhoto: upload.publicUrl } : {}),
+      ...(upload ? { avatar: upload.publicUrl } : {}),
       isProfileComplete: true,
       accountVerified: true,
       /*
