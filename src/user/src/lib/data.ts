@@ -1,5 +1,6 @@
 import type { PhotoKey } from "@/lib/images";
 import { accents, type AccentKey } from "@/lib/theme";
+import type { WorkingDay } from "@/lib/hours";
 
 /**
  * Sample catalogue, written to match the client's reference screens — the same
@@ -51,6 +52,10 @@ export interface Restaurant {
   photo: PhotoKey;
   promoted?: boolean;
   closesAt?: string;
+  /** False when the vendor has switched the kitchen off. */
+  isOpen?: boolean;
+  /** The weekly hours the vendor set; see lib/hours. */
+  workingHours?: WorkingDay[];
   packagingFee: number;
   freeDeliveryAbove: number;
 }

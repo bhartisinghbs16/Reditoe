@@ -181,9 +181,11 @@ export const firstError = (...errors: (string | null | undefined)[]) =>
   errors.find((error) => Boolean(error)) ?? null;
 
 /**
- * A referral code as it is typed. Codes look like REF-USR-AB12CD34, so the
- * dashes stay and there is room for all 16 characters; letters may be typed in
- * either case (they are sent in capitals). Spaces and other marks are dropped.
+ * A referral code as it is typed. Our own codes look like REF-USR-AB12CD34,
+ * but the client asked for any code to be typeable: upper and lower case,
+ * numbers and special characters (# @ _ ! and so on) are all kept. Only
+ * spaces and invisible control characters are dropped, since a code never
+ * holds them and a pasted code often carries a stray one.
  */
 export const cleanReferralCode = (raw: string) =>
-  raw.replace(/[^A-Za-z0-9-]/g, "").slice(0, 20);
+  raw.replace(/[\s\p{C}]/gu, "").slice(0, 30);

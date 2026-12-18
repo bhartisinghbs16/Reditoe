@@ -14,7 +14,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Card, SectionHead, Txt, colors } from "@/components/ui";
 import { LinearGradient, Photo } from "@/components/photo";
 import { DishCard, RestaurantCard } from "@/components/cards";
-import { categories, offers, trustPoints } from "@/lib/data";
+import { categories, trustPoints } from "@/lib/data";
 import { currency } from "@/lib/format";
 import { hero, img } from "@/lib/images";
 import { useStore } from "@/lib/store";
@@ -288,7 +288,7 @@ function PromoCarousel() {
    * now replaces them, and the drawn cards remain as the fallback rather
    * than leaving a gap at the top of the home screen.
    */
-  const { banners: adminBanners } = useStore();
+  const { banners: adminBanners, publicOffers } = useStore();
   /*
    * Posters whose picture would not load. A poster is only a link to a file on
    * the server, and the file can be gone - which left a pale empty box at the
@@ -301,7 +301,12 @@ function PromoCarousel() {
     .map((banner) => ({ ...banner, imageUri: mediaUrl(banner.imageUrl) }))
     .filter((banner): banner is typeof banner & { imageUri: string } => Boolean(banner.imageUri))
     .filter((banner) => !failedImages.includes(banner.imageUri));
-  const fallbackOffers = offers.slice(0, 4);
+  /*
+   * Without posters, the strip draws the live coupons anyone can use. It used
+   * to draw the bundled samples, whose codes (REDITOE100 and the rest) do not
+   * exist on the server, so a customer who typed one was refused.
+   */
+  const fallbackOffers = publicOffers.slice(0, 4);
   const count = remoteBanners.length > 0 ? remoteBanners.length : fallbackOffers.length;
   const looping = count > 1;
 
@@ -358,6 +363,9 @@ function PromoCarousel() {
     jumpToStart();
     setPage(0);
   }, [count, jumpToStart]);
+
+  // No posters and no live coupons: no strip, rather than an empty box.
+  if (count === 0) return null;
 
   return (
     <View className="mt-1">

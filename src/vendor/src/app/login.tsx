@@ -123,6 +123,8 @@ export default function Login() {
     <SafeAreaView edges={["top", "bottom"]} className="flex-1 bg-surface-sunken">
       <View className="flex-1">
         <KeyboardScroll
+          // Room for "Send code again" and the button under the code field.
+          bottomOffset={170}
           contentContainerClassName="flex-grow justify-center px-5 py-6"
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"

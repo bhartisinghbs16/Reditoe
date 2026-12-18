@@ -266,6 +266,8 @@ export default function CustomerProfilePage() {
                   <WalletMinimal className="size-4" />
                   Deduct Wallet Amount
                 </DropdownMenuItem>
+                {/* Not for a deleted account: it stays closed (the server refuses too). */}
+                {data.isDeleted ? null : (<>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                   variant={blocked ? undefined : "destructive"}
@@ -285,6 +287,7 @@ export default function CustomerProfilePage() {
                   <Ban className="size-4" />
                   {blocked ? "Unblock Customer" : "Block Customer"}
                 </DropdownMenuItem>
+                </>)}
               </DropdownMenuContent>
             </DropdownMenu>
           </>

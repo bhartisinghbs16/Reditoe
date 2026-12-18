@@ -238,6 +238,8 @@ export const getRestaurants = async (req, res) => {
         etaBreakdown: eta.etaBreakdown,
         currentPrepTimeMinutes: restaurant.currentPrepTimeMinutes,
         deliveryBufferMinutes: restaurant.deliveryBufferMinutes,
+        // Same packing charge the bill adds, for the card and the restaurant page.
+        dailyPackagingFee: Number(restaurant.dailyPackagingFee) || 0,
         deliveryFee: restaurant.deliveryFee,
         categories: restaurant.categories,
         isFeatured: restaurant.isFeatured,
@@ -245,6 +247,9 @@ export const getRestaurants = async (req, res) => {
         phone: restaurant.phone,
         description: restaurant.description,
         isOpen: restaurant.isOpen === true,
+        // The hours the vendor set in the app, so the customer app can say
+        // "Closed now" after closing time instead of a fixed "Open now".
+        workingHours: restaurant.workingHours || [],
         /**
          * Orderable now means three things at once: the kitchen is open, the
          * vendor is approved and visible, and this customer is inside the
@@ -400,8 +405,13 @@ export const getRestaurantMenu = async (req, res) => {
           etaBreakdown: eta.etaBreakdown,
           currentPrepTimeMinutes: restaurantWithVisibility.currentPrepTimeMinutes,
           deliveryBufferMinutes: restaurantWithVisibility.deliveryBufferMinutes,
+          // The packing charge the bill adds (orderController uses this same
+          // field), so the restaurant page shows what the customer will pay.
+          dailyPackagingFee: Number(restaurantWithVisibility.dailyPackagingFee) || 0,
           deliveryFee: restaurantWithVisibility.deliveryFee,
           isOpen: restaurantWithVisibility.isOpen === true,
+          // The vendor's weekly hours, for "Open now" / "Closed now" on the page.
+          workingHours: restaurantWithVisibility.workingHours || [],
           isOrderable: restaurantWithVisibility.isOpen === true && restaurantWithVisibility.isVisible,
           isVisible: restaurantWithVisibility.isVisible,
           visibilityReason: restaurantWithVisibility.visibilityReason,

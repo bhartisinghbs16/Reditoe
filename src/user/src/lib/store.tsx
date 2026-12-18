@@ -250,6 +250,12 @@ interface StoreValue {
   offers: Offer[];
   /** Active coupons made for this restaurant alone, for its own page. */
   restaurantOffers: (restaurantId: string) => Offer[];
+  /**
+   * Live coupons anyone can use at any restaurant, for the home banners when
+   * the admin has set no posters. Never the bundled samples: those codes do
+   * not exist on the server, so a customer who typed one was refused.
+   */
+  publicOffers: Offer[];
 
   /* Auth. Everything below the catalogue and coupons needs a signed-in user. */
   signedIn: boolean;
@@ -632,7 +638,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, []);
   // Otherwise picking an address once would hold until the app was restarted.
   const useHereAsAddress = useCallback(() => setPickedAddress(false), []);
-  const [favourites, setFavourites] = useState<string[]>(["r1", "r6"]);
+  // Empty to begin with: the two sample ids it started with showed every new
+  // account "2 favourites" it had never picked.
+  const [favourites, setFavourites] = useState<string[]>([]);
   /*
    * Empty until the server says otherwise. This began as a hard-coded sample
    * history, so a customer who had never ordered was shown four orders that
@@ -651,7 +659,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [dataSource, setDataSource] = useState<CatalogueSource>("fixtures");
   const [apiError, setApiError] = useState<string | null>(null);
   const [reloadCount, setReloadCount] = useState(0);
-  const [couponList, setCouponList] = useState<Offer[]>(offers);
+  // Only what the server lists. The bundled samples cannot be redeemed, so
+  // showing them while the server was slow or unreachable only misled.
+  const [couponList, setCouponList] = useState<Offer[]>([]);
   const [token, setToken] = useState<string | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [authUser, setAuthUser] = useState<{
@@ -740,6 +750,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           setToken(stored);
           setAuthUser(toAuthUser(user));
           setCodEnabled(user?.codEnabled === true);
+          // Addresses, wallet, issued coupons, orders. A restored session
+          // never loaded these on this path: they arrived only if the
+          // catalogue happened to refresh at the right moment, so a reopened
+          // app often showed "No address yet" and lost issued coupons.
+          void loadAuthedData();
         })
         .catch(async () => {
           if (cancelled) return;
@@ -949,15 +964,20 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       loadAuthedData();
     }
 
+    // Asked before the stored session is read back, this gets only the public
+    // coupons; arriving after it, it would wipe the ones issued to this
+    // customer, which the signed-in load has already put in place.
+    const askedSignedIn = Boolean(getAuthToken());
     api
       .coupons()
       .then((live) => {
+        if (!askedSignedIn && getAuthToken()) return;
         // The live list, even when it is empty: the samples are only for when
         // the server cannot be reached, and cannot be redeemed anyway.
         if (!cancelled) setCouponList(live);
       })
       .catch(() => {
-        // Coupons are a nicety; the sample ones stay if the call fails.
+        // Coupons are a nicety; none are shown if the call fails.
       });
 
     return () => {
@@ -1084,6 +1104,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const restaurantOffers = useCallback(
     (restaurantId: string) =>
       couponList.filter((offer) => (offer.restaurantIds ?? []).includes(restaurantId)),
+    [couponList]
+  );
+
+  const publicOffers = useMemo(
+    () => couponList.filter((offer) => !offer.issuedToYou && (offer.restaurantIds ?? []).length === 0),
     [couponList]
   );
 
@@ -1531,12 +1556,28 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
              * "balance 0, nothing to apply" against a wallet that had money
              * in it.
              */
-            walletBalance: wallet?.balance ?? seedCustomer.walletBalance,
+            walletBalance: wallet?.balance ?? 0,
             // Only what is not on hold can be paid with.
-            reditoeMoney: wallet?.spendable ?? seedCustomer.reditoeMoney,
+            reditoeMoney: wallet?.spendable ?? 0,
+            /*
+             * The account's own figures. These were the sample's 128 orders,
+             * 12 favourites and 8 coupons, so a brand-new account opened its
+             * profile to a history it did not have.
+             */
+            orderCount: orders.length,
+            favouriteCount: favourites.length,
+            couponCount: couponList.length,
           }
-        : seedCustomer,
-    [authUser, wallet]
+        : {
+            ...seedCustomer,
+            // Signed out there is nothing to count, so nothing is claimed.
+            walletBalance: 0,
+            reditoeMoney: 0,
+            orderCount: 0,
+            favouriteCount: 0,
+            couponCount: 0,
+          },
+    [authUser, wallet, orders.length, favourites.length, couponList.length]
   );
 
   const placeOrder = useCallback<StoreValue["placeOrder"]>(
@@ -1879,6 +1920,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       appliedOffer,
       offers: usableOffers,
       restaurantOffers,
+      publicOffers,
       totals,
       addLine,
       setQuantity,
@@ -1973,6 +2015,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       appliedOffer,
       usableOffers,
       restaurantOffers,
+      publicOffers,
       totals,
       useWallet,
       billStatus,

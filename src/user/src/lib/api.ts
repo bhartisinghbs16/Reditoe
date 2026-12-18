@@ -3,6 +3,7 @@ import type { CartLine } from "@/lib/store";
 import type { Dish, Extra, Offer, Portion, Restaurant } from "@/lib/data";
 import type { AccentKey } from "@/lib/theme";
 import type { PhotoKey } from "@/lib/images";
+import type { WorkingDay } from "@/lib/hours";
 import { getSecureItem, setSecureItem, removeSecureItem } from "./secure-storage";
 
 /**
@@ -560,6 +561,8 @@ interface ApiRestaurant {
   categories?: string[];
   description?: string;
   isOpen?: boolean;
+  /** The weekly hours the vendor set in the vendor app. */
+  workingHours?: WorkingDay[];
   phone?: string;
   /** Packing charge per order, set for the restaurant in the admin panel. */
   dailyPackagingFee?: number;
@@ -673,7 +676,9 @@ export function toRestaurant(api: ApiRestaurant, index: number): Restaurant {
     gallery: (api.gallery ?? []).map((url) => mediaUrl(url)).filter(Boolean) as string[],
     photo: photoFor(`${api.name} ${cuisines.join(" ")}`, "curryBread"),
     promoted: index === 0,
-    closesAt: api.isOpen === false ? undefined : "11:00 PM",
+    // No more fixed "11:00 PM": the page works out open or closed from these.
+    isOpen: api.isOpen,
+    workingHours: api.workingHours ?? [],
     packagingFee: Math.max(0, Number(api.dailyPackagingFee) || 0),
     freeDeliveryAbove: 0,
   };
@@ -964,7 +969,7 @@ function orderLine(line: CartLine) {
 }
 
 export const api = {
-  /** Permanently deletes this account (personal details are erased). */
+  /** Closes this account; admins keep the name, contact details and orders. */
   deleteAccount: () =>
     request("/auth/delete-account", { method: "POST", auth: true, body: { confirm: "DELETE" } }),
 
@@ -1448,7 +1453,15 @@ export const api = {
         }[];
       };
     }>("/addresses", { auth: true });
-    return res.data?.addresses ?? [];
+    // The server nests the point under `coordinates`; the app reads it flat
+    // (latitude / longitude on the address). Without this a chosen saved
+    // address never set the delivery location, so restaurants loaded only
+    // from the phone's GPS - and not at all with GPS off.
+    return (res.data?.addresses ?? []).map(({ coordinates, ...address }) => ({
+      ...address,
+      latitude: Number.isFinite(coordinates?.latitude) ? coordinates!.latitude : undefined,
+      longitude: Number.isFinite(coordinates?.longitude) ? coordinates!.longitude : undefined,
+    }));
   },
 
   async myRefunds() {

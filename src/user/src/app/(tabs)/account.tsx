@@ -369,7 +369,11 @@ export default function AccountScreen() {
           onPress={() =>
             Alert.alert(
               "Delete your account?",
-              "This permanently erases your profile, saved addresses and wallet balance. Order records the law requires us to keep stay, without your personal details. This cannot be undone.",
+              // Says what the server does (accountDeletionController): the
+              // account is closed, addresses and photo go, and the name, phone,
+              // email and orders stay on record. It used to promise every
+              // personal detail would be erased, which admins can still see.
+              "Your account will be closed and you will be signed out. Your saved addresses and photo are removed, and any wallet balance can no longer be used. Your past orders, name, phone number and email stay on record with Reditoe for orders, refunds and legal requirements. You can sign up again with the same number, as a new account. This cannot be undone.",
               [
                 { text: "Cancel", style: "cancel" },
                 {

@@ -347,18 +347,22 @@ export default function CustomerDetailPage() {
         ]}
         actions={
           <>
-            <Button
-              variant="outline"
-              disabled={setBlocked.isPending || data.isDeleted}
-              onClick={toggleBlock}
-            >
-              {data.isBlocked ? (
-                <UserRoundCheck className="size-4" />
-              ) : (
-                <Ban className="size-4" />
-              )}
-              {data.isBlocked ? "Unblock" : "Block"}
-            </Button>
+            {/* A deleted account has nothing to block or unblock; a greyed
+                "Unblock" read as if it could be reopened. */}
+            {data.isDeleted ? null : (
+              <Button
+                variant="outline"
+                disabled={setBlocked.isPending}
+                onClick={toggleBlock}
+              >
+                {data.isBlocked ? (
+                  <UserRoundCheck className="size-4" />
+                ) : (
+                  <Ban className="size-4" />
+                )}
+                {data.isBlocked ? "Unblock" : "Block"}
+              </Button>
+            )}
             <Dialog
               open={editOpen}
               onOpenChange={(next) => {
@@ -591,8 +595,9 @@ export default function CustomerDetailPage() {
               {/* Loyalty strip, as the reference places beneath the metrics. */}
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-success-muted px-3 py-2">
                 <p className="text-xs text-success-foreground">
-                  Loyal since {formatDate(data.createdAt)} · {formatNumber(560)} Reward
-                  Points
+                  {/* There are no reward points; this was a fixed "560" for
+                      every customer. */}
+                  Customer since {formatDate(data.createdAt)}
                 </p>
                 <Link
                   href="/marketing/referrals"

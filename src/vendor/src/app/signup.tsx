@@ -420,7 +420,7 @@ function RestaurantStep({
           placeholder="Enter referral code"
           icon="gift-outline"
           value={form.referralCode}
-          autoCapitalize="characters"
+          autoCapitalize="none"
           onChangeText={(next) =>
             setField("referralCode", cleanReferralCode(next))
           }

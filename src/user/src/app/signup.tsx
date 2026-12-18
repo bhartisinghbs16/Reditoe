@@ -212,6 +212,8 @@ export default function SignUpScreen() {
 
       <View className="flex-1">
         <KeyboardScroll
+          // Room for the terms box and Create account under the last field.
+          bottomOffset={170}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
           contentContainerClassName="pb-10"
@@ -299,7 +301,7 @@ export default function SignUpScreen() {
               value={referral}
               onChange={(next) => setReferral(cleanReferralCode(next))}
               placeholder="Have one? Enter it here"
-              autoCapitalize="characters"
+              autoCapitalize="none"
             />
 
             {/* Consent is required to create an account, and only then. */}

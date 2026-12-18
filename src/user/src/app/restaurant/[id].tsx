@@ -20,6 +20,7 @@ import { CartBar } from "@/components/cart-bar";
 import { ScreenHeader, HeaderIcon } from "@/components/screen-header";
 import { compactCount, currency } from "@/lib/format";
 import { useStore } from "@/lib/store";
+import { openStatus } from "@/lib/hours";
 
 /**
  * The restaurant screen, laid out as the reference draws it: identity block,
@@ -145,6 +146,7 @@ export default function RestaurantScreen() {
   const router = useRouter();
   const { addLine, combosForRestaurant, dishById, dishesForRestaurant, favourites, restaurantById, restaurantOffers, toggleFavourite } = useStore();
   const restaurant = restaurantById(id);
+  const status = openStatus(restaurant ?? {});
 
   const menu = restaurant ? dishesForRestaurant(restaurant.id) : [];
   const sections = React.useMemo(() => {
@@ -242,13 +244,17 @@ export default function RestaurantScreen() {
               </Txt>
             </View>
 
+            {/* From the vendor's working hours, read on Indian time. This was a
+                fixed "Open now · Closes at 11:00 PM" at every hour. */}
             <View className="mt-1 flex-row items-center gap-1">
-              <Txt size="sm" weight="semibold" tone="ok">
-                Open now
+              <Txt size="sm" weight="semibold" tone={status.open ? "ok" : "bad"}>
+                {status.label}
               </Txt>
-              <Txt size="sm" tone="muted">
-                · Closes at {restaurant.closesAt}
-              </Txt>
+              {status.detail ? (
+                <Txt size="sm" tone="muted">
+                  · {status.detail}
+                </Txt>
+              ) : null}
             </View>
           </View>
         </View>

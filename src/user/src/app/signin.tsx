@@ -261,6 +261,9 @@ export default function SignInScreen() {
       */}
       <View className="flex-1">
       <KeyboardScroll
+        // Room for the resend line, the "code sent" note and the button under
+        // the field, so all stay above the keyboard (client QA #1).
+        bottomOffset={230}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ flexGrow: 1 }}

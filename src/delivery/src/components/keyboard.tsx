@@ -17,6 +17,10 @@ import { cssInterop } from "nativewind";
  * sitting underneath it. This scrolls the focused input into view instead,
  * on both platforms. Needs the KeyboardProvider in the root layout.
  *
+ * The gap kept between the field and the keyboard is roomy enough (96) for
+ * the button that usually sits under a field - Verify code, Send code - to
+ * show as well: the client reported the field visible but its button hidden.
+ *
  * Taps are passed through while the keyboard is open: with the default, the
  * first tap on Continue only closed the keyboard and the button looked dead.
  */
@@ -33,7 +37,7 @@ export const KeyboardScroll = React.forwardRef<
   KeyboardAwareScrollViewRef,
   KeyboardAwareScrollViewProps & { className?: string; contentContainerClassName?: string }
 >(function KeyboardScroll(
-  { bottomOffset = 32, keyboardShouldPersistTaps = "handled", ...rest },
+  { bottomOffset = 96, keyboardShouldPersistTaps = "handled", ...rest },
   ref
 ) {
   return (

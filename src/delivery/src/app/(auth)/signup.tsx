@@ -194,7 +194,7 @@ export default function Signup() {
               icon="gift-outline"
               value={referral}
               onChangeText={(next) => setReferral(cleanReferralCode(next))}
-              autoCapitalize="characters"
+              autoCapitalize="none"
             />
           </View>
 

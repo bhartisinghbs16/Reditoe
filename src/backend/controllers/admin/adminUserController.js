@@ -487,6 +487,16 @@ export const updateUserStatus = async (req, res) => {
       });
     }
 
+    // A deleted account stays blocked: unblocking it would only reopen a
+    // record the customer asked to close. They sign up again instead.
+    const deleted = await User.exists({ _id: id, role: 'user', deletedAt: { $ne: null } });
+    if (deleted) {
+      return res.status(409).json({
+        status: 'error',
+        message: 'This account was deleted by the customer and cannot be blocked or unblocked.',
+      });
+    }
+
     const user = await User.findOneAndUpdate(
       { _id: id, role: 'user' },
       { isBlocked },
