@@ -2,6 +2,7 @@
  * Central API router â€“ all /api/* routes
  */
 import { getPublicBanners } from '../controllers/user/bannerController.js';
+import { getStoredImage } from '../controllers/user/mediaController.js';
 import express from 'express';
 import {
   sendSignupCode,
@@ -97,6 +98,8 @@ router.use('/restaurants', restaurantRoutes);
 
 // GET /api/banners - the posters the admin has scheduled, for the apps.
 router.get('/banners', getPublicBanners);
+// GET /api/media/:id - pictures kept in the database, so a deploy cannot wipe them.
+router.get('/media/:id', getStoredImage);
 router.use('/cuisines', cuisinesRoutes);
 router.use('/referrals', referralRoutes);
 router.use('/referral', referralRoutes); // Alias for mobile compatibility

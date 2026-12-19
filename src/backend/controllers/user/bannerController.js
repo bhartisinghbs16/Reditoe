@@ -8,6 +8,7 @@
 import fs from 'fs';
 import path from 'path';
 import Banner from '../../models/Banner.js';
+import StoredImage from '../../models/StoredImage.js';
 
 /**
  * Whether a poster's picture can still be fetched, where we are able to tell.
@@ -95,7 +96,22 @@ export const getPublicBanners = async (req, res) => {
 
     // A poster whose picture has gone is left out rather than sent: the app
     // then draws its own offers instead of an empty box.
-    const showable = banners.filter((banner) => posterImageExists(banner.mediaUrl, req));
+    const onDisk = banners.filter((banner) => posterImageExists(banner.mediaUrl, req));
+
+    // Pictures kept in the database: left out the same way if theirs is gone.
+    const storedId = (url) => String(url ?? '').match(/\/api\/media\/([a-f0-9]{24})(?:[?#]|$)/i)?.[1];
+    const wanted = onDisk.map((banner) => storedId(banner.mediaUrl)).filter(Boolean);
+    const present = wanted.length
+      ? new Set(
+          (await StoredImage.find({ _id: { $in: wanted } }).select('_id').lean()).map((doc) =>
+            String(doc._id)
+          )
+        )
+      : new Set();
+    const showable = onDisk.filter((banner) => {
+      const id = storedId(banner.mediaUrl);
+      return !id || present.has(id);
+    });
 
     return res.status(200).json({
       status: 'success',

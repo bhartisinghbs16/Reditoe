@@ -28,9 +28,22 @@ const { default: mongoose } = await import('mongoose');
 const { MongoMemoryServer } = await import('mongodb-memory-server');
 const { getPublicBanners, posterImageExists } = await import('../controllers/user/bannerController.js');
 const { default: Banner } = await import('../models/Banner.js');
+const { default: StoredImage } = await import('../models/StoredImage.js');
+const { getStoredImage } = await import('../controllers/user/mediaController.js');
+const { uploadBannerImageFile } = await import('../controllers/admin/adminMarketingController.js');
+const { uploadBannerImage, handleUploadError } = await import('../middleware/uploadMiddleware.js');
 
 const app = express();
 app.get('/api/banners', getPublicBanners);
+app.get('/api/media/:id', getStoredImage);
+// The admin upload route without its auth guard, which is not what is under test.
+app.post('/api/admin/marketing/banners/image', uploadBannerImage, handleUploadError, uploadBannerImageFile);
+
+// A real 1x1 PNG.
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64'
+);
 
 let mongo;
 before(async () => {
@@ -108,5 +121,45 @@ describe('GET /api/banners', () => {
     const res = await request(app).get('/api/banners?position=homepage');
     assert.equal(res.status, 200);
     assert.deepEqual(res.body.data.banners, []);
+  });
+});
+
+describe('a poster uploaded from the admin console', () => {
+  test('keeps its picture in the database, so a deploy that wipes the disk cannot lose it', async () => {
+    await Banner.deleteMany({});
+
+    const upload = await request(app)
+      .post('/api/admin/marketing/banners/image')
+      .attach('image', PNG, { filename: 'sample.png', contentType: 'image/png' });
+    assert.equal(upload.status, 201, JSON.stringify(upload.body));
+    const url = upload.body.data.url;
+    assert.match(url, /\/api\/media\/[a-f0-9]{24}$/);
+
+    // Nothing left on disk to be wiped.
+    assert.deepEqual(fs.readdirSync(path.join(scratch, 'uploads', 'banners')).sort(), ['present.png']);
+    // Simulate the redeploy anyway.
+    fs.rmSync(path.join(scratch, 'uploads'), { recursive: true, force: true });
+
+    await poster('Sample banner', url, 1);
+    const list = await request(app).get('/api/banners?position=homepage');
+    assert.equal(list.status, 200);
+    assert.deepEqual(list.body.data.banners.map((b) => b.title), ['Sample banner']);
+    assert.equal(list.body.data.banners[0].imageUrl, url);
+
+    const image = await request(app).get(new URL(url).pathname);
+    assert.equal(image.status, 200);
+    assert.equal(image.headers['content-type'], 'image/png');
+    assert.deepEqual(Buffer.from(image.body), PNG);
+  });
+
+  test('a poster whose stored picture was deleted is left out', async () => {
+    await StoredImage.deleteMany({});
+    const list = await request(app).get('/api/banners?position=homepage');
+    assert.deepEqual(list.body.data.banners, []);
+
+    const missing = await request(app).get(`/api/media/${new mongoose.Types.ObjectId()}`);
+    assert.equal(missing.status, 404);
+    const junk = await request(app).get('/api/media/not-an-id');
+    assert.equal(junk.status, 404);
   });
 });

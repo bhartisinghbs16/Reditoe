@@ -4,7 +4,8 @@
  */
 import Coupon from '../../models/Coupon.js';
 import Referral from '../../models/Referral.js';
-import { getFilePath } from '../../middleware/uploadMiddleware.js';
+import fs from 'fs';
+import StoredImage from '../../models/StoredImage.js';
 import Banner from '../../models/Banner.js';
 import LocationOffer from '../../models/LocationOffer.js';
 import CampaignAnalytics from '../../models/CampaignAnalytics.js';
@@ -664,12 +665,29 @@ export const uploadBannerImageFile = async (req, res) => {
     if (!req.file) {
       return res.status(400).json({ status: 'error', message: 'No image uploaded' });
     }
-    const relative = getFilePath('banners', req.file.filename);
     // Absolute, because the apps and the console are on different hosts.
     const base = process.env.PUBLIC_API_URL || `${req.protocol}://${req.get('host')}`;
+
+    /*
+     * Into the database rather than left on the server's disk. That disk is
+     * wiped on every deploy, which is how the home banners kept vanishing:
+     * the poster record stayed, its picture did not, and the public list
+     * leaves out posters whose picture is gone.
+     */
+    const diskPath = req.file.path;
+    const data = await fs.promises.readFile(diskPath);
+    const image = await StoredImage.create({
+      data,
+      contentType: req.file.mimetype || 'image/jpeg',
+      size: data.length,
+      folder: 'banners',
+      originalName: req.file.originalname,
+    });
+    fs.promises.unlink(diskPath).catch(() => {});
+
     return res.status(201).json({
       status: 'success',
-      data: { url: `${base}/${relative}` },
+      data: { url: `${base}/api/media/${image._id}` },
     });
   } catch (error) {
     return res.status(500).json({ status: 'error', message: error.message });
