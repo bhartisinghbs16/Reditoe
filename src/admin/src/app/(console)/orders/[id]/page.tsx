@@ -83,6 +83,7 @@ import {
   number as formatNumber,
   phone as formatPhone,
 } from "@/lib/format";
+import { orderStages } from "@/lib/order-stages";
 import { refDoc } from "@/lib/types";
 import type { Customer, MenuItem, Order, Restaurant, Rider } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -103,16 +104,6 @@ const TINTS: Record<Tint, string> = {
   violet: "bg-violet-50 text-violet-600",
   rose: "bg-rose-50 text-rose-600",
 };
-
-/** The reference's stepper ladder, in the order an order moves through it. */
-const TRACKING_STAGES = [
-  { status: "Waiting for Confirmation", label: "Order Placed" },
-  { status: "Order Confirmed", label: "Confirmed" },
-  { status: "Processing", label: "Preparing" },
-  { status: "Ready", label: "Picked Up" },
-  { status: "OnWay", label: "On the Way" },
-  { status: "Delivered", label: "Delivered" },
-];
 
 const REFUND_REASONS: Record<string, string[]> = {
   "Customer Cancelled": ["Ordered by Mistake", "Changed Mind", "Duplicate Order"],
@@ -368,17 +359,6 @@ function OrderDetail({ order }: { order: Order }) {
         .filter(Boolean)
         .join(", ")
     : null;
-
-  /** Timestamp for a stage, taken from the timeline the backend records. */
-  const stageTime = React.useCallback(
-    (status: string) =>
-      order.timeline?.find((entry) => entry.status === status)?.timestamp,
-    [order.timeline]
-  );
-  const reachedIndex = TRACKING_STAGES.reduce(
-    (last, stage, index) => (stageTime(stage.status) ? index : last),
-    order.createdAt ? 0 : -1
-  );
 
   async function run(action: () => Promise<unknown>, success: string) {
     try {
@@ -801,6 +781,11 @@ function OrderDetail({ order }: { order: Order }) {
                 </div>
                 <div className="mt-2.5 space-y-1.5">
                   <PartyLine icon={Phone}>{formatPhone(rider.phone)}</PartyLine>
+                  {order.riderAcceptance === "pending" && (
+                    <p className="mt-2 text-[0.75rem] text-warning-foreground">
+                      Waiting for the partner to accept.
+                    </p>
+                  )}
                 </div>
                 <div className="mt-3 flex gap-2">
                   <Button asChild variant="outline" size="sm" className="flex-1">
@@ -845,14 +830,9 @@ function OrderDetail({ order }: { order: Order }) {
               aria-hidden
               className="absolute top-2 bottom-2 left-[0.6875rem] w-px bg-border"
             />
-            {TRACKING_STAGES.map((stage, index) => {
-              // On a finished order the last stage reached is complete, not
-              // in-flight — only a live order has a blue "current" step.
-              const done = index < reachedIndex || (index === reachedIndex && terminal);
-              const current = index === reachedIndex && !terminal;
-              const timestamp = stageTime(stage.status) ?? (index === 0 ? order.createdAt : null);
+            {orderStages(order).map(({ key, label, at, done, current }) => {
               return (
-                <li key={stage.status} className="relative">
+                <li key={key} className="relative">
                   <span
                     aria-hidden
                     className={cn(
@@ -877,10 +857,10 @@ function OrderDetail({ order }: { order: Order }) {
                       !done && !current && "text-muted-foreground"
                     )}
                   >
-                    {stage.label}
+                    {label}
                   </div>
                   <div className="text-[0.6875rem] text-muted-foreground">
-                    {timestamp ? dateTime(timestamp) : "—"}
+                    {at ? dateTime(at) : "—"}
                   </div>
                 </li>
               );

@@ -39,6 +39,7 @@ import {
   phone as formatPhone,
   time as formatTime,
 } from "@/lib/format";
+import { orderStages } from "@/lib/order-stages";
 import { refDoc } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import type { Customer, Order, Restaurant, Rider } from "@/lib/types";
@@ -54,16 +55,6 @@ import type { Customer, Order, Restaurant, Rider } from "@/lib/types";
  * places it runs between and says exactly what is missing, rather than
  * rendering a decorative map of nowhere.
  */
-
-/** The reference's horizontal stepper, in the order an order moves through. */
-const STAGES = [
-  { status: "Waiting for Confirmation", label: "Order Placed" },
-  { status: "Order Confirmed", label: "Confirmed" },
-  { status: "Processing", label: "Preparing" },
-  { status: "Ready", label: "Picked Up" },
-  { status: "OnWay", label: "On the Way" },
-  { status: "Delivered", label: "Delivered" },
-];
 
 function CopyButton({ value, label }: { value: string; label: string }) {
   return (
@@ -204,20 +195,9 @@ function OrderTrack({ order }: { order: Order }) {
   const rider = refDoc<Rider>(order.riderId);
 
   const reference = order.orderNumber;
-  const terminal = order.status === "Delivered" || order.status === "Cancelled";
   const itemCount = (order.items ?? []).reduce(
     (sum, item) => sum + (item.quantity ?? 1),
     0
-  );
-
-  const stageTime = React.useCallback(
-    (status: string) =>
-      order.timeline?.find((entry) => entry.status === status)?.timestamp,
-    [order.timeline]
-  );
-  const reached = STAGES.reduce(
-    (last, stage, index) => (stageTime(stage.status) ? index : last),
-    order.createdAt ? 0 : -1
   );
 
   const address = order.deliveryAddress;
@@ -509,14 +489,10 @@ function OrderTrack({ order }: { order: Order }) {
           </Panel>
 
           <Panel title="Order Status">
-            <ol className="grid gap-4 sm:grid-cols-3 lg:grid-cols-6">
-              {STAGES.map((stage, index) => {
-                const done = index < reached || (index === reached && terminal);
-                const current = index === reached && !terminal;
-                const timestamp =
-                  stageTime(stage.status) ?? (index === 0 ? order.createdAt : null);
+            <ol className="grid gap-4 sm:grid-cols-3 lg:grid-cols-8">
+              {orderStages(order).map(({ key, label, at, done, current }) => {
                 return (
-                  <li key={stage.status} className="min-w-0 text-center">
+                  <li key={key} className="min-w-0 text-center">
                     <span
                       className={cn(
                         "mx-auto flex size-8 items-center justify-center rounded-full",
@@ -539,10 +515,10 @@ function OrderTrack({ order }: { order: Order }) {
                         !done && !current && "text-muted-foreground"
                       )}
                     >
-                      {stage.label}
+                      {label}
                     </p>
                     <p className="text-[0.6875rem] text-muted-foreground">
-                      {timestamp ? formatTime(timestamp) : "—"}
+                      {at ? formatTime(at) : "—"}
                     </p>
                   </li>
                 );

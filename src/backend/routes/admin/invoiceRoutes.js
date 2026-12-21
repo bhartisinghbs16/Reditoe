@@ -11,6 +11,11 @@ import {
   downloadInvoicePDF,
   getInvoiceStatistics
 } from '../../controllers/admin/invoiceController.js';
+import {
+  runProcessPayment,
+  listPaymentStatements,
+  downloadPaymentDocument,
+} from '../../controllers/paymentStatementController.js';
 import { adminProtect } from '../../middleware/adminAuth.js';
 import { requireAnyPermission } from '../../middleware/rbac.js';
 
@@ -27,6 +32,13 @@ router.get('/statistics', requireAnyPermission('invoices:read', 'financial:read'
 
 // POST /admin/invoices/generate-from-order - Generate invoice from order
 router.post('/generate-from-order', requireAnyPermission('invoices:create', 'financial:create'), generateInvoiceFromOrder);
+
+// POST /admin/invoices/process-payment - Issue invoices and statements for a billing period
+router.post('/process-payment', requireAnyPermission('invoices:create', 'financial:create'), runProcessPayment);
+
+// GET /admin/invoices/payment-statements - What has been issued, and each document as a PDF
+router.get('/payment-statements', requireAnyPermission('invoices:read', 'financial:read'), listPaymentStatements);
+router.get('/payment-statements/:id/file', requireAnyPermission('invoices:read', 'financial:read'), downloadPaymentDocument);
 
 // GET /admin/invoices/:id - Get single invoice by ID
 router.get('/:id', requireAnyPermission('invoices:read', 'financial:read'), getInvoiceById);

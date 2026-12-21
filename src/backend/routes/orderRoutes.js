@@ -18,7 +18,6 @@ import {
   verifyWalletTopUp,
 } from '../controllers/user/razorpayController.js';
 import { protect, optionalProtect } from '../middleware/auth.js';
-import { getCustomerDeliveryCode } from '../controllers/handoverController.js';
 import { adminProtect } from '../middleware/adminAuth.js';
 import orderCommunicationRoutes from './orderCommunicationRoutes.js';
 import {
@@ -55,8 +54,6 @@ router.post('/razorpay/verify', protect, verifyRazorpayPayment);
 router.post('/razorpay/wallet-topup', protect, createWalletTopUp);
 router.post('/razorpay/wallet-topup/verify', protect, verifyWalletTopUp);
 router.get('/:orderId/tracking', protect, locationController.getOrderTracking);
-// The code the customer shows the rider at the door.
-router.get('/:orderId/delivery-code', protect, getCustomerDeliveryCode);
 router.patch('/:orderId/status', protect, cancelOrder);
 
 // Withdraw an order whose online payment never completed. Removes the row

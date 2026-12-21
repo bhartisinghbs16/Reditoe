@@ -539,3 +539,13 @@ export function renderCustomerInvoice(data, { pages = ['bill', 'restaurant', 'pl
   });
   return finish(doc);
 }
+
+/** The restaurant's own tax invoice for each of several orders, in one file. */
+export function renderRestaurantInvoices(list) {
+  const doc = createDocument();
+  list.forEach((data, index) => {
+    if (index > 0) doc.addPage([PAGE.w, PAGE.h]);
+    drawRestaurantInvoice(doc, data);
+  });
+  return finish(doc);
+}

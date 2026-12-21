@@ -298,41 +298,35 @@ describe('5. the delivery partner brings it', () => {
     assert.equal((await Order.findById(order._id)).status, 'Ready');
   });
 
-  test('a wrong pickup code is refused', async () => {
-    const res = await request(app)
-      .patch(`/api/rider/orders/${order._id}/pickup-verify`)
-      .set(bearer('rider'))
-      .send({ code: '0000' });
-    assert.equal(res.status, 400);
+  test('the old code routes are gone', async () => {
+    for (const [who, method, url] of [
+      ['rider', 'patch', `/api/rider/orders/${order._id}/pickup-verify`],
+      ['rider', 'patch', `/api/rider/orders/${order._id}/delivery-verify`],
+      ['vendor', 'get', `/api/vendor/orders/${order._id}/pickup-code`],
+      ['customer', 'get', `/api/orders/${order._id}/delivery-code`],
+    ]) {
+      const res = await request(app)[method](url).set(bearer(who));
+      assert.equal(res.status, 404, `${url} gave ${res.status}`);
+    }
+    assert.equal((await Order.findById(order._id)).status, 'Ready');
   });
 
-  test('the vendor shows the pickup code and the rider proves it: out for delivery', async () => {
-    const shown = await request(app).get(`/api/vendor/orders/${order._id}/pickup-code`).set(bearer('vendor'));
-    assert.equal(shown.status, 200, JSON.stringify(shown.body));
-    const res = await request(app)
-      .patch(`/api/rider/orders/${order._id}/pickup-verify`)
-      .set(bearer('rider'))
-      .send({ code: shown.body.data.code });
+  test('Pickup Done sends it out for delivery', async () => {
+    const res = await request(app).patch(`/api/rider/orders/${order._id}/pickup-done`).set(bearer('rider'));
     assert.equal(res.status, 200, JSON.stringify(res.body));
     assert.equal((await Order.findById(order._id)).status, 'OnWay');
   });
 
-  test('the customer can track it and now sees the delivery code', async () => {
+  test('the customer can track it', async () => {
     const tracking = await request(app).get(`/api/orders/${order._id}/tracking`).set(bearer('customer'));
     assert.equal(tracking.status, 200, JSON.stringify(tracking.body));
-    const code = await request(app).get(`/api/orders/${order._id}/delivery-code`).set(bearer('customer'));
-    assert.equal(code.status, 200);
-    assert.equal(code.body.data.available, true);
-    assert.match(code.body.data.code, /^\d{4}$/);
   });
 
-  test('delivery is proved with the customer’s code, and the cash is collected', async () => {
-    const code = await request(app).get(`/api/orders/${order._id}/delivery-code`).set(bearer('customer'));
-    const done = await request(app)
-      .patch(`/api/rider/orders/${order._id}/delivery-verify`)
-      .set(bearer('rider'))
-      .send({ code: code.body.data.code });
-    assert.equal(done.status, 200, JSON.stringify(done.body));
+  test('the rider confirms the delivery, and the cash is collected', async () => {
+    for (const step of ['on-the-way', 'deliver']) {
+      const done = await request(app).patch(`/api/rider/orders/${order._id}/${step}`).set(bearer('rider'));
+      assert.equal(done.status, 200, JSON.stringify(done.body));
+    }
 
     const cash = await request(app).patch(`/api/rider/orders/${order._id}/confirm-cod`).set(bearer('rider'));
     assert.equal(cash.status, 200, JSON.stringify(cash.body));
@@ -340,8 +334,6 @@ describe('5. the delivery partner brings it', () => {
     const final = await Order.findById(order._id);
     assert.equal(final.status, 'Delivered');
     assert.equal(final.paymentStatus, 'paid');
-    // The time is kept on the timeline. (handoverController also sets
-    // `deliveredAt`, but the Order schema has no such field, so Mongoose drops it.)
     assert.ok(final.timeline.some((entry) => entry.status === 'Delivered' && entry.timestamp));
   });
 });

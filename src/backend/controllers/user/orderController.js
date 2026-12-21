@@ -16,6 +16,8 @@ import mongoose from 'mongoose';
 import crypto from 'crypto';
 import axios from 'axios';
 import { computeDynamicEta } from '../../services/etaService.js';
+import { startRadiusDispatch } from '../../services/radiusDispatchService.js';
+import { announceCancelled } from '../../services/riderPushService.js';
 import notificationService from '../../services/notificationService.js';
 import websocketService from '../../services/websocketService.js';
 import { couponIsForUser } from '../../services/couponAssignment.js';
@@ -958,26 +960,7 @@ export const createOrder = async (req, res) => {
       await couponResult.coupon.save();
     }
 
-    if (!isOnlinePayment && restaurant.owner) {
-      try {
-        await notificationService.storeNotification(
-          restaurant.owner.toString(),
-          {
-            title: 'New Order Received',
-            body: `New order ${order.orderNumber || deriveOrderNumberFromId(order._id)} received. Please accept to start preparing.`,
-            type: 'order',
-            data: {
-              orderId: order._id.toString(),
-              orderNumber: order.orderNumber || deriveOrderNumberFromId(order._id),
-              type: 'new_order',
-            },
-          },
-          'vendor'
-        );
-      } catch (notifyError) {
-        console.error('[VendorOrderNotificationError]', notifyError?.message || notifyError);
-      }
-    }
+    if (!isOnlinePayment) void notificationService.announceOrderStatus(order._id, 'order_placed');
 
     console.log('[OrderCreate] restaurant.owner:', 
       restaurant.owner);
@@ -986,6 +969,9 @@ export const createOrder = async (req, res) => {
     console.log('[OrderCreate] Full restaurant object keys:', 
       Object.keys(restaurant.toObject ? 
         restaurant.toObject() : restaurant));
+
+    // Paid online: this starts when the payment is confirmed instead.
+    if (!isOnlinePayment) void startRadiusDispatch(order._id);
 
     websocketService.emitOrderLifecycle({
       order,
@@ -1318,6 +1304,12 @@ export const cancelOrder = async (req, res) => {
       },
       { new: true }
     );
+
+    await announceCancelled(updatedOrder);
+    // An order still waiting for its payment was never shown to the restaurant.
+    if (order.status !== 'Payment Pending') {
+      void notificationService.announceOrderStatus(order._id, 'order_cancelled', { by: 'customer' });
+    }
 
     // The restaurant, the admin console and the customer's own screens hear
     // about it at once instead of on their next poll.

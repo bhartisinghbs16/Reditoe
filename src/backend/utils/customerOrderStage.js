@@ -92,7 +92,11 @@ export function customerStageFor(order, context = {}) {
         hasPosition(restaurantLocation) &&
         metresBetween(riderLocation, restaurantLocation) > LEFT_RESTAURANT_METRES;
       const longEnough = !pickedAt || now.getTime() - pickedAt.getTime() >= SET_OFF_AFTER_MS;
-      stage = clearOfRestaurant || longEnough ? 'on_the_way' : 'picked_up';
+      // The partner pressing On the Way settles it; the rest is inference.
+      stage =
+        order.riderStages?.onTheWayAt || clearOfRestaurant || longEnough
+          ? 'on_the_way'
+          : 'picked_up';
       break;
     }
     // Waiting for Confirmation, Order Confirmed, Processing, Ready - and any
@@ -113,8 +117,8 @@ export function customerStageFor(order, context = {}) {
           order.createdAt
       ),
       picked_up: pastPickup ? iso(pickedAt) : null,
-      // Nothing records the moment a rider rides off, so none is claimed.
-      on_the_way: null,
+      // Only when the partner recorded it; an inferred start has no time.
+      on_the_way: pastPickup ? iso(order.riderStages?.onTheWayAt) : null,
       completed: stage === 'completed' ? iso(timelineTime(order, 'Delivered', { last: true })) : null,
     },
   };

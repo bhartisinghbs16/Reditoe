@@ -1,12 +1,21 @@
-import Order from '../models/Order.js';
+import Order, { deriveOrderNumberFromId } from '../models/Order.js';
 import User from '../models/User.js';
 import Restaurant from '../models/Restaurant.js';
 import FoodItem from '../models/FoodItem.js';
 import RiderEarning from '../models/RiderEarning.js';
 import mongoose from 'mongoose';
 import riderBatchService from '../services/riderBatchService.js';
-import { processReferralOnDeliveredOrder } from '../services/referralService.js';
-import { processRiderEarnings } from '../services/riderEarningsService.js';
+import { riderEarningFor } from '../services/riderEarningsService.js';
+import { pushRequestClosed } from '../services/riderPushService.js';
+import {
+  OFFERABLE_STATUSES,
+  markDelivered,
+  markOnTheWay,
+  markPickedUp,
+  pointOf,
+  riderStageOf,
+  riderStageTimes,
+} from '../services/riderStageService.js';
 import notificationService from '../services/notificationService.js';
 import {
   expireStaleDispatches,
@@ -16,7 +25,6 @@ import {
 import websocketService from '../services/websocketService.js';
 import { closeOrderCommunicationIfNeeded } from '../services/orderCommunicationLifecycleService.js';
 import orderBroadcastService from '../services/orderBroadcastService.js';
-import IncentiveService from '../services/incentiveService.js';
 import { getKycDisplayStatus } from '../utils/kycStatus.js';
 
 /**
@@ -419,10 +427,22 @@ export const triggerOrderBroadcast = async (req, res) => {
   }
 };
 
+/** Both ends of the trip and what it pays: what every rider screen needs. */
+const tripDetails = (order) => ({
+  restaurantLocation: pointOf(order.restaurantId?.address?.coordinates),
+  dropLocation: pointOf(order.deliveryAddress?.coordinates),
+  deliveryDistanceKm: order.distanceKmUsed || null,
+  riderEarning: riderEarningFor(order),
+  riderStage: riderStageOf(order),
+  riderStages: riderStageTimes(order),
+});
+
 const buildAvailableOrdersQuery = (riderId, now = new Date()) => ({
-  status: 'Ready',
+  // Before Ready only the one-minute rounds put a partner on the list.
+  status: { $in: OFFERABLE_STATUSES },
   dispatchState: 'pending',
   candidateRiderIds: new mongoose.Types.ObjectId(riderId),
+  declinedRiderIds: { $ne: new mongoose.Types.ObjectId(riderId) },
   dispatchExpiresAt: { $gt: now },
   $or: [
     { riderId: null },
@@ -537,6 +557,8 @@ export const getAvailableOrders = async (req, res) => {
         customerName: order.userId?.name || 'Customer',
         customerPhone: order.userId?.phone || '',
         deliveryAddress: order.deliveryAddress,
+        paymentMethod: order.paymentMethod || null,
+        ...tripDetails(order),
         createdAt: order.createdAt,
       };
     });
@@ -609,9 +631,22 @@ export const acceptOrder = async (req, res) => {
       });
     }
 
+    if (!mongoose.Types.ObjectId.isValid(orderId)) {
+      return res.status(400).json({ status: 'error', message: 'Invalid order ID' });
+    }
+
+    const current = await Order.findById(orderId).select(
+      'status riderId riderAcceptance candidateRiderIds'
+    );
+    // The admin chose this partner: only they can answer, and there is no clock.
+    const assignedToMe =
+      current?.riderId &&
+      String(current.riderId) === String(riderId) &&
+      current.riderAcceptance === 'pending';
+
     // Check if rider is online
     const rider = await User.findById(riderId);
-    if (!rider || !rider.isOnline) {
+    if (!rider || (!rider.isOnline && !assignedToMe)) {
       return res.status(403).json({
         status: 'error',
         message: 'You must be online to accept orders',
@@ -622,11 +657,16 @@ export const acceptOrder = async (req, res) => {
     const order = await Order.findOneAndUpdate(
       {
         _id: orderId,
-        status: 'Ready',
-        dispatchState: 'pending',
-        dispatchExpiresAt: { $gt: now },
-        candidateRiderIds: new mongoose.Types.ObjectId(riderId),
-        $or: [{ riderId: null }, { riderId: { $exists: false } }],
+        status: { $in: OFFERABLE_STATUSES },
+        ...(assignedToMe
+          ? { riderId: new mongoose.Types.ObjectId(riderId), riderAcceptance: 'pending' }
+          : {
+              dispatchState: 'pending',
+              dispatchExpiresAt: { $gt: now },
+              candidateRiderIds: new mongoose.Types.ObjectId(riderId),
+              declinedRiderIds: { $ne: new mongoose.Types.ObjectId(riderId) },
+              $or: [{ riderId: null }, { riderId: { $exists: false } }],
+            }),
       },
       {
         /**
@@ -641,6 +681,10 @@ export const acceptOrder = async (req, res) => {
         $set: {
           riderId: new mongoose.Types.ObjectId(riderId),
           dispatchState: 'assigned',
+          'radiusDispatch.state': 'done',
+          riderAcceptance: 'accepted',
+          'riderStages.acceptedAt': now,
+          ...(assignedToMe ? {} : { 'riderStages.assignedAt': now }),
           assignedAt: now,
           /**
            * Last stop of whatever the rider is already carrying.
@@ -653,17 +697,22 @@ export const acceptOrder = async (req, res) => {
         },
         $push: {
           timeline: {
-            status: 'Ready',
+            status: current?.status || 'Ready',
             timestamp: now,
             message: 'Order accepted by rider — heading to the restaurant',
           },
-          assignmentHistory: {
-            riderId: new mongoose.Types.ObjectId(riderId),
-            assignedAt: now,
-            assignedBy: new mongoose.Types.ObjectId(riderId),
-            assignmentType: 'auto',
-            notes: 'Auto dispatch accept (first accept wins)',
-          },
+          // A manual assignment was recorded when the admin made it.
+          ...(assignedToMe
+            ? {}
+            : {
+                assignmentHistory: {
+                  riderId: new mongoose.Types.ObjectId(riderId),
+                  assignedAt: now,
+                  assignedBy: new mongoose.Types.ObjectId(riderId),
+                  assignmentType: 'auto',
+                  notes: 'Auto dispatch accept (first accept wins)',
+                },
+              }),
         },
       },
       { new: true }
@@ -672,9 +721,14 @@ export const acceptOrder = async (req, res) => {
       return res.status(409).json({
         status: 'error',
         code: 'ORDER_ALREADY_ASSIGNED',
-        message: 'Order already assigned or request expired',
+        message: 'This request has been taken by another partner or has expired.',
       });
     }
+    // Off everybody else's phone at once.
+    void pushRequestClosed(
+      order._id,
+      (order.candidateRiderIds || []).filter((candidate) => String(candidate) !== String(riderId))
+    );
     websocketService.emitOrderLifecycle({
       order,
       eventName: 'order_assigned',
@@ -740,6 +794,10 @@ export const rejectOrder = async (req, res) => {
     const { orderId } = req.params;
     const riderId = req.riderId;
 
+    if (!mongoose.Types.ObjectId.isValid(orderId)) {
+      return res.status(400).json({ status: 'error', message: 'Invalid order ID' });
+    }
+
     let order = await Order.findById(orderId);
 
     if (!order) {
@@ -753,6 +811,17 @@ export const rejectOrder = async (req, res) => {
       return res.status(403).json({
         status: 'error',
         message: 'You are not assigned to this order',
+      });
+    }
+
+    // The food is with them: handing it back takes a call, not a button.
+    if (!OFFERABLE_STATUSES.includes(order.status)) {
+      return res.status(409).json({
+        status: 'error',
+        message:
+          order.status === 'OnWay'
+            ? 'You have already collected this order. Contact support if you cannot deliver it.'
+            : `This order is already ${order.status}.`,
       });
     }
 
@@ -786,8 +855,20 @@ export const rejectOrder = async (req, res) => {
         },
         // An order that had been claimed goes back to the pool rather than
         // staying attached to somebody who has said no.
+        // 'expired' is what puts it in line to be offered again; a cleared
+        // radius state sends it round from 1 km if it is still being cooked.
         ...(wasAssigned
-          ? { $set: { riderId: null, dispatchState: 'pending' } }
+          ? {
+              $set: {
+                riderId: null,
+                riderAcceptance: null,
+                riderStages: {},
+                assignedAt: null,
+                stopIndex: null,
+                dispatchState: 'expired',
+                'radiusDispatch.state': null,
+              },
+            }
           : {}),
       },
       { new: true }
@@ -977,6 +1058,7 @@ export const getRiderOrders = async (req, res) => {
       deliveryFee: order.deliveryFee,
       total: order.total,
       timeline: order.timeline,
+      ...tripDetails(order),
       createdAt: order.createdAt,
       updatedAt: order.updatedAt,
     }));
@@ -1086,7 +1168,10 @@ export const getRiderOrderById = async (req, res) => {
     // Allow viewing if:
     // 1. Order is available (status 'Ready' and not assigned to anyone)
     // 2. Order is assigned to this rider
-    const isAvailableOrder = order.status === 'Ready' && !order.riderId;
+    const isAvailableOrder =
+      !order.riderId &&
+      (order.status === 'Ready' ||
+        (order.candidateRiderIds || []).some((candidate) => String(candidate) === String(riderId)));
     const isAssignedToRider = order.riderId?.toString() === riderId.toString();
     
     if (!isAvailableOrder && !isAssignedToRider) {
@@ -1122,6 +1207,7 @@ export const getRiderOrderById = async (req, res) => {
           paymentMethod: order.paymentMethod,
           paymentStatus: order.paymentStatus,
           notes: order.notes,
+          ...tripDetails(order),
           createdAt: order.createdAt,
         },
       },
@@ -1134,129 +1220,90 @@ export const getRiderOrderById = async (req, res) => {
   }
 };
 
+/** What the customer is told when the partner finishes a step. */
+const CUSTOMER_EVENT = {
+  picked_up: 'order_picked',
+  on_the_way: 'order_on_the_way',
+  delivered: 'order_delivered',
+};
+
 /**
- * Mark order as delivered
- * PATCH /api/rider/orders/:orderId/deliver
+ * One of the partner's own steps, done and announced.
+ *
+ * `run` records it and refuses with a plain reason when it is out of turn;
+ * pressing twice answers the same as pressing once.
  */
-export const markAsDelivered = async (req, res) => {
+const riderStep = ({ run, eventName, message, notice }) => async (req, res) => {
   try {
-    const { orderId } = req.params;
-    const riderId = req.riderId;
+    const { order, already } = await run(req.params.orderId, req.riderId);
 
-    const order = await Order.findById(orderId);
-
-    if (!order) {
-      return res.status(404).json({
-        status: 'error',
-        message: 'Order not found',
+    if (!already) {
+      websocketService.emitOrderLifecycle({
+        order,
+        eventName,
+        source: 'rider',
+        userId: order.userId ? String(order.userId) : null,
+        riderId: String(req.riderId),
       });
-    }
-
-    // Verify rider has access
-    if (!order.riderId || order.riderId.toString() !== riderId.toString()) {
-      return res.status(403).json({
-        status: 'error',
-        message: 'Access denied. This order is not assigned to you.',
-      });
-    }
-
-    /**
-     * Delivery is proved, not asserted.
-     *
-     * This endpoint predates handover verification and would close an order on
-     * the rider's word alone. The customer's code is what confirms the food
-     * reached them, so the rider is sent to /delivery-verify instead.
-     */
-    if (!order.deliveryVerification?.verifiedAt) {
-      return res.status(403).json({
-        status: 'error',
-        message:
-          'Verify the delivery first — ask the customer for their 4-digit code or scan their QR.',
-        verifyWith: `/api/rider/orders/${order._id}/delivery-verify`,
-      });
-    }
-
-    // Check if order is in 'OnWay' status
-    if (order.status !== 'OnWay') {
-      return res.status(400).json({
-        status: 'error',
-        message: `Order cannot be marked as delivered. Current status: ${order.status}`,
-      });
-    }
-
-    // Update status to 'Delivered'
-    order.status = 'Delivered';
-    order.timeline.push({
-      status: 'Delivered',
-      timestamp: new Date(),
-      message: 'Order delivered successfully',
-    });
-
-    await order.save();
-    websocketService.emitOrderLifecycle({
-      order,
-      eventName: 'order_delivered',
-      source: 'rider',
-      userId: order.userId ? String(order.userId) : null,
-      riderId: riderId ? String(riderId) : null,
-    });
-
-    // Notify rider — order delivered
-    try {
-      await notificationService.storeNotification(
-        riderId,
-        {
-          title: 'Order Delivered ?',
-          body: `Great job! Order #${order.orderId || order._id.toString().slice(-6)} delivered successfully.`,
-          type: 'delivery',
-          data: { orderId: order._id.toString(), type: 'order_delivered' },
-        },
-        'DeliveryBoy'
-      );
-    } catch (e) {
-      console.error('Notification error:', e.message);
-    }
-
-    // Process rider earnings
-    try {
-      const earningsResult = await processRiderEarnings(order._id);
-      if (earningsResult.success) {
-      } else {
+      const event = CUSTOMER_EVENT[riderStageOf(order)];
+      if (event) void notificationService.announceOrderStatus(order._id, event);
+      if (notice) {
+        await notificationService.storeNotification(
+          req.riderId,
+          {
+            title: notice,
+            body: `Order ${order.orderNumber || deriveOrderNumberFromId(order._id)} delivered. Great job!`,
+            type: 'delivery',
+            data: { orderId: String(order._id), type: eventName },
+          },
+          'DeliveryBoy'
+        );
       }
-    } catch (earningsError) {
-    }
-
-    try {
-      await processReferralOnDeliveredOrder(order);
-    } catch (referralError) {
-    }
-
-    // Update incentive progress on order completion
-    try {
-      await IncentiveService.updateProgressOnOrder(riderId, order);
-    } catch (incentiveError) {
-      console.error('Error updating incentive progress:', incentiveError);
     }
 
     res.status(200).json({
       status: 'success',
-      message: 'Order marked as delivered',
+      message,
       data: {
         order: {
-          id: order._id.toString(),
-          orderId: `#${order._id.toString().slice(-6)}`,
+          id: String(order._id),
+          orderNumber: order.orderNumber || deriveOrderNumberFromId(order._id),
           status: order.status,
-          deliveryFee: order.deliveryFee,
+          riderStage: riderStageOf(order),
+          riderStages: riderStageTimes(order),
+          riderEarning: riderEarningFor(order),
         },
       },
     });
   } catch (error) {
-    res.status(500).json({
+    res.status(error.statusCode || 500).json({
       status: 'error',
-      message: error.message || 'Failed to mark order as delivered',
+      message: error.message || 'Could not update the order',
     });
   }
 };
+
+/** PATCH /api/rider/orders/:orderId/pickup-done */
+export const markOrderPickedUp = riderStep({
+  run: markPickedUp,
+  eventName: 'order_picked_up',
+  message: 'Pickup done',
+});
+
+/** PATCH /api/rider/orders/:orderId/on-the-way */
+export const markOrderOnTheWay = riderStep({
+  run: markOnTheWay,
+  eventName: 'order_on_the_way',
+  message: 'On the way',
+});
+
+/** PATCH /api/rider/orders/:orderId/deliver */
+export const markAsDelivered = riderStep({
+  run: markDelivered,
+  eventName: 'order_delivered',
+  message: 'Order delivered',
+  notice: 'Order Delivered',
+});
 
 /**
  * Get rider earnings/stats

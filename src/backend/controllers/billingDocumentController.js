@@ -16,12 +16,9 @@
 import mongoose from 'mongoose';
 import Order from '../models/Order.js';
 import Restaurant from '../models/Restaurant.js';
-import Refund from '../models/Refund.js';
-import PaymentLog from '../models/PaymentLog.js';
-import Settings from '../models/Settings.js';
-import VendorKYC from '../models/VendorKYC.js';
 import { buildInvoiceData, renderCustomerInvoice } from '../utils/billing/customerInvoice.js';
-import { buildVendorStatementData, renderVendorStatement } from '../utils/billing/vendorStatement.js';
+import { renderVendorStatement } from '../utils/billing/vendorStatement.js';
+import { vendorStatementData } from '../services/paymentStatementService.js';
 import {
   signInvoiceLinkToken, verifyInvoiceLinkToken, signStatementLinkToken, verifyStatementLinkToken,
 } from '../utils/jwt.js';
@@ -166,7 +163,6 @@ export const downloadVendorInvoice = async (req, res) => {
 /* ── Vendor earnings & payout statement ────────────────────────────────── */
 
 const MAX_RANGE_DAYS = 366;
-const MAX_ORDERS = 5000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const istDate = (d) => d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
@@ -190,60 +186,8 @@ function parsePeriod(query) {
 
 /** The statement for one restaurant over a period, as PDF bytes. */
 async function renderStatement(restaurantId, period) {
-  const restaurant = await Restaurant.findById(restaurantId).lean();
-  if (!restaurant) return { missing: true };
-
-  const orders = await Order.find({
-    restaurantId: restaurant._id,
-    status: { $in: ['Delivered', 'Cancelled'] },
-    createdAt: { $gte: period.start, $lte: period.end },
-  }).sort({ createdAt: 1 }).limit(MAX_ORDERS + 1).lean();
-  if (orders.length > MAX_ORDERS) return { tooMany: true };
-
-  const ids = orders.map((o) => o._id);
-  const [refunds, logs, settings, kyc] = await Promise.all([
-    ids.length
-      ? Refund.find({ orderId: { $in: ids }, refundStatus: 'approved' }).select('orderId refundAmount').lean()
-      : [],
-    ids.length
-      ? PaymentLog.find({ orderId: { $in: ids }, method: { $exists: true } }).select('orderId method').lean()
-      : [],
-    Settings.getSettings(),
-    VendorKYC.findOne({ $or: [{ restaurantId: restaurant._id }, { vendorId: restaurant.owner }] }).lean(),
-  ]);
-
-  const methods = {};
-  logs.forEach((l) => { methods[String(l.orderId)] = l.method; });
-
-  const gst = settings?.taxConfiguration?.gst;
-  const platform = {
-    gstEnabled: gst?.enabled !== false,
-    gstPercent: gst?.enabled === false ? 0 : gst?.percentage ?? 5,
-  };
-
-  // Whichever bank record the vendor actually filled in, nearest to the restaurant first.
-  const bank = restaurant.bankDetails?.accountNumber
-    ? restaurant.bankDetails
-    : restaurant.settlementInfo?.bankDetails?.accountNumber
-      ? restaurant.settlementInfo.bankDetails
-      : kyc?.bankInfo
-        ? { ...kyc.bankInfo, ifsc: kyc.bankInfo.ifscCode }
-        : {};
-  const records = restaurant.documentRecords || {};
-  const recordOf = (key) => (records instanceof Map ? records.get(key) : records[key]);
-
-  const data = buildVendorStatementData({
-    restaurant,
-    bank,
-    accountType: kyc?.bankInfo?.accountType || '',
-    identity: { gstin: restaurant.gstInfo?.gstNumber || recordOf('gst')?.number || '' },
-    period: { from: period.start, to: period.end },
-    orders,
-    refunds,
-    methods,
-    platform,
-  });
-  return { buffer: renderVendorStatement(data) };
+  const built = await vendorStatementData(restaurantId, period);
+  return built.data ? { buffer: renderVendorStatement(built.data) } : built;
 }
 
 async function respondStatement(res, restaurantId, period) {

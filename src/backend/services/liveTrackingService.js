@@ -1,6 +1,7 @@
 import Order from '../models/Order.js';
 import User from '../models/User.js';
 import websocketService from './websocketService.js';
+import locationTrackingService from './locationTrackingService.js';
 
 class LiveTrackingService {
   constructor() {
@@ -63,6 +64,9 @@ class LiveTrackingService {
     };
 
     this.riderLocations.set(riderId, locationData);
+
+    // The customer's and admin's maps read from here.
+    locationTrackingService.recordRiderPosition(orderId, riderId, locationData);
 
     // Emit real-time location update to tracking users
     const io = websocketService.getIO();

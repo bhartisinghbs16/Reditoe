@@ -361,6 +361,16 @@ export interface Order extends Timestamped {
   userId?: Ref<Customer>;
   restaurantId?: Ref<Restaurant>;
   riderId?: Ref<Rider>;
+  /** "pending" until the partner accepts an order assigned to them. */
+  riderAcceptance?: "pending" | "accepted" | null;
+  /** When the partner recorded each step in the Delivery app. */
+  riderStages?: {
+    assignedAt?: string;
+    acceptedAt?: string;
+    pickedUpAt?: string;
+    onTheWayAt?: string;
+    deliveredAt?: string;
+  };
   items?: OrderItem[];
   subtotal?: number;
   tax?: number;
@@ -443,6 +453,30 @@ export interface Invoice extends Timestamped {
   orderId?: Ref<Order>;
 }
 
+/** What Process Payment issued to one vendor or delivery partner. */
+export interface PaymentStatement {
+  id: string;
+  number: string;
+  payeeType: "vendor" | "rider";
+  payeeName?: string;
+  /** India dates, YYYY-MM-DD, both included. */
+  from: string;
+  to: string;
+  orders: number;
+  gross: number;
+  deductions: number;
+  net: number;
+  generatedAt: string;
+  documents: { type: string; part: number; title: string; detail: string }[];
+}
+
+export interface ProcessPaymentResult {
+  vendors: number;
+  riders: number;
+  orderInvoices: number;
+  skipped: { name: string; reason: string }[];
+}
+
 export interface Refund extends Timestamped {
   _id: string;
   refundId?: string;
@@ -477,8 +511,14 @@ export interface Coupon extends Timestamped {
   validTill?: string;
   isActive?: boolean;
   status?: string;
-  applicableFor?: string;
+  /** Who it is for; "others" means the vendors and users picked below. */
+  audience?: CouponAudience;
+  /** Ids in the list, with names on the single coupon. */
+  applicableRestaurants?: (string | { _id: string; name?: string; phone?: string })[];
+  assignedUsers?: (string | { _id: string; name?: string; phone?: string })[];
 }
+
+export type CouponAudience = "all" | "all_vendors" | "all_users" | "others";
 
 /**
  * As the API stores it. Budget, metrics and dates are nested rather than flat,

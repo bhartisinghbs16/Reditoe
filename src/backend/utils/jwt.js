@@ -91,6 +91,18 @@ export const verifyStatementLinkToken = (token) => {
   return decoded;
 };
 
+/** A ten-minute link to one document of one payment statement. Not a login token either. */
+export const signPaymentDocumentToken = ({ statementId, type, part }) =>
+  jwt.sign({ purpose: 'payment-document', statementId: String(statementId), type, part }, JWT_SECRET_FINAL, {
+    expiresIn: '10m',
+  });
+
+export const verifyPaymentDocumentToken = (token) => {
+  const decoded = jwt.verify(token, JWT_SECRET_FINAL);
+  if (decoded?.purpose !== 'payment-document') throw new Error('Not a payment document link');
+  return decoded;
+};
+
 export const verifyToken = (token) => {
   const tokenFingerprint = generateTokenFingerprint(token);
   

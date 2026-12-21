@@ -47,6 +47,7 @@ export const getRiderProfile = async (req, res) => {
           email: rider.email,
           phone: rider.phone,
           riderId: rider.riderId || `RID-${rider._id.toString().slice(-6)}`,
+          isOnline: Boolean(rider.isOnline),
           
           // Personal Details
           dateOfBirth: rider.dateOfBirth,

@@ -1,5 +1,4 @@
 import mongoose from 'mongoose';
-import crypto from 'crypto';
 import { getNextOrderNumber } from './Counter.js';
 
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // Exclude I,O to avoid confusion with 1,0
@@ -380,39 +379,44 @@ const orderSchema = new mongoose.Schema({
   },
 
   /**
-   * Handover verification, at both ends of the journey.
-   *
-   * `pickup` is shown by the vendor and entered or scanned by the rider, so
-   * the food cannot leave the counter with the wrong person. `delivery` is
-   * shown by the customer and entered by the rider, so it cannot be recorded
-   * as delivered to someone who never received it.
-   *
-   * Both are generated when the order is placed rather than at the moment of
-   * handover: the vendor's screen and the customer's screen need to be able to
-   * display the code before the rider arrives, and generating on demand means
-   * two devices can disagree about what the code is.
-   *
-   * The QR code is not a second secret — it encodes the same code, so a
-   * vendor can offer either without the API having to track which was used.
+   * The rounds sent out from the moment the order is placed: 1 km, then a
+   * kilometre more each minute up to 5. See services/radiusDispatchService.js.
    */
+  radiusDispatch: {
+    state: { type: String, enum: ['running', 'done', null], default: null },
+    round: { type: Number, default: 0 },
+    offeredTo: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
+  },
+
+  /**
+   * 'pending' while a partner the admin chose has not answered. Orders from
+   * before this existed have no value and count as accepted.
+   */
+  riderAcceptance: {
+    type: String,
+    enum: ['pending', 'accepted', null],
+    default: null,
+  },
+
+  /** When the partner recorded each step. See services/riderStageService.js. */
+  riderStages: {
+    assignedAt: Date,
+    acceptedAt: Date,
+    pickedUpAt: Date,
+    onTheWayAt: Date,
+    deliveredAt: Date,
+  },
+
+  /** When and by whom the food was recorded as collected. */
   pickupVerification: {
-    code: { type: String, select: false },
     verifiedAt: Date,
     verifiedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     /**
-     * How the handover was recorded: 'otp' when the rider typed the code, 'qr'
-     * when they scanned it, 'vendor' when the restaurant marked Pickup Done.
+     * 'rider' when the partner pressed Pickup Done, 'vendor' when the
+     * restaurant did. 'otp' and 'qr' are on orders from when codes were used.
      */
-    method: { type: String, enum: ['otp', 'qr', 'vendor'], default: undefined },
-    attempts: { type: Number, default: 0 },
+    method: { type: String, enum: ['otp', 'qr', 'vendor', 'rider'], default: undefined },
   },
-  deliveryVerification: {
-    code: { type: String, select: false },
-    verifiedAt: Date,
-    method: { type: String, enum: ['otp', 'qr'], default: undefined },
-    attempts: { type: Number, default: 0 },
-  },
-
   cancelledBy: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User',
@@ -445,6 +449,9 @@ const orderSchema = new mongoose.Schema({
   toObject: { virtuals: true },
 });
 
+// The dispatch timer asks for running rounds every few seconds.
+orderSchema.index({ 'radiusDispatch.state': 1, dispatchExpiresAt: 1 });
+
 // Ensure orderNumber in API responses (for legacy orders without it). Never overwrite stored.
 function ensureOrderNumber(doc) {
   if (!doc || !doc._id) return doc;
@@ -468,27 +475,6 @@ orderSchema.pre('save', async function() {
   if (this.isNew && !this.orderNumber) {
     this.orderNumber = await getNextOrderNumber();
   }
-});
-
-/**
- * Handover codes, minted with the order.
- *
- * Four digits: this is read aloud across a counter and typed on a phone, and
- * the window to use it is minutes long against one specific order, so length
- * buys far less here than legibility does. crypto.randomInt is used rather
- * than Math.random because these authorise a handover.
- */
-orderSchema.pre('save', function (next) {
-  if (this.isNew) {
-    const code = () => String(crypto.randomInt(0, 10000)).padStart(4, '0');
-    if (!this.pickupVerification?.code) {
-      this.pickupVerification = { ...(this.pickupVerification || {}), code: code(), attempts: 0 };
-    }
-    if (!this.deliveryVerification?.code) {
-      this.deliveryVerification = { ...(this.deliveryVerification || {}), code: code(), attempts: 0 };
-    }
-  }
-  next();
 });
 
 // Auto-create initial timeline entry when order is created

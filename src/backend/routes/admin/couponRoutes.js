@@ -7,11 +7,13 @@ import {
   deleteCoupon,
   toggleCoupon,
   getCouponStats,
+  searchCouponRecipients,
 } from '../../controllers/admin/adminCouponController.js';
 
 const router = express.Router();
 
 router.get('/stats', getCouponStats);
+router.get('/recipients', searchCouponRecipients);
 router.get('/', getCoupons);
 router.get('/:id', getCouponById);
 router.post('/', createCoupon);

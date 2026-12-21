@@ -635,6 +635,13 @@ const chunk = (list, size) => {
   return out;
 };
 
+/** Only the tax invoice for Reditoe's fees, as a file of its own. */
+export function renderVendorFeeInvoice(data) {
+  const doc = createDocument();
+  drawInvoicePage(doc, data);
+  return finish(doc);
+}
+
 export function renderVendorStatement(data) {
   const doc = createDocument();
   drawStatementPage(doc, data);

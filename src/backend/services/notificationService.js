@@ -1,297 +1,92 @@
-// @ts-ignore - Firebase Admin SDK will be installed when space is available
-import admin from 'firebase-admin';
-import User from '../models/User.js';
 import Restaurant from '../models/Restaurant.js';
-import DeliveryBoy from '../models/DeliveryBoy.js';
 import UserNotification from '../models/UserNotification.js';
 import Order from '../models/Order.js';
+import pushNotificationService from './pushNotificationService.js';
 
+/** The Android channel each app creates. An unknown one would arrive silently. */
+const CHANNELS = { user: 'order-updates', vendor: 'orders', rider: 'orders', DeliveryBoy: 'orders' };
+
+/**
+ * Saves a notification for the in-app list and sends it to the phone.
+ *
+ * The sending itself belongs to pushNotificationService. This class used to
+ * have its own Firebase client that was never created, so every push it tried
+ * failed.
+ */
 class NotificationService {
-  constructor() {
-    this.initializeFirebase();
-  }
-
-  initializeFirebase() {
-    try {
-      // Check if Firebase credentials are available
-      if (!process.env.FIREBASE_PROJECT_ID || !process.env.FIREBASE_PRIVATE_KEY) {
-        console.log('⚠️ Firebase credentials not configured. Push notifications will be disabled.');
-        this.firebaseInitialized = false;
-        return;
-      }
-
-      const serviceAccount = {
-        projectId: process.env.FIREBASE_PROJECT_ID,
-        clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
-        privateKey: process.env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, '\n'),
-      };
-
-      admin.initializeApp({
-        credential: admin.credential.cert(serviceAccount),
-      });
-
-      this.firebaseInitialized = true;
-      console.log('✅ Firebase Admin SDK initialized successfully');
-    } catch (error) {
-      console.error('Failed to initialize Firebase Admin SDK:', error);
-      this.firebaseInitialized = false;
-    }
+  /**
+   * The account whose phones to ring. A vendor may be named by restaurant, but
+   * the vendor app registers its phone on the owner's account.
+   */
+  async accountFor(userId, userType = 'user') {
+    if (userType !== 'vendor') return String(userId);
+    const restaurant = await Restaurant.findById(userId).select('owner').lean();
+    return String(restaurant?.owner || userId);
   }
 
   async registerDeviceToken(userId, token, userType = 'user') {
-    try {
-      let Model;
-      switch (userType) {
-        case 'vendor':
-          Model = Restaurant;
-          break;
-        case 'rider':
-        case 'DeliveryBoy':
-          Model = DeliveryBoy;
-          break;
-        default:
-          Model = User;
-      }
-
-      // Update user's device tokens
-      const updateData = {
-        $addToSet: { deviceTokens: token },
-        lastActiveAt: new Date(),
-      };
-
-      await Model.findByIdAndUpdate(userId, updateData, { new: true });
-      
-      console.log(`Device token registered for ${userType}:`, userId);
-      return { success: true };
-    } catch (error) {
-      console.error('Error registering device token:', error);
-      throw error;
-    }
+    await pushNotificationService.storeDeviceToken(await this.accountFor(userId, userType), token);
+    return { success: true };
   }
 
   async unregisterDeviceToken(userId, token, userType = 'user') {
-    try {
-      let Model;
-      switch (userType) {
-        case 'vendor':
-          Model = Restaurant;
-          break;
-        case 'rider':
-        case 'DeliveryBoy':
-          Model = DeliveryBoy;
-          break;
-        default:
-          Model = User;
-      }
-
-      await Model.findByIdAndUpdate(userId, {
-        $pull: { deviceTokens: token },
-      });
-
-      console.log(`Device token unregistered for ${userType}:`, userId);
-      return { success: true };
-    } catch (error) {
-      console.error('Error unregistering device token:', error);
-      throw error;
-    }
+    await pushNotificationService.removeDeviceToken(await this.accountFor(userId, userType), token);
+    return { success: true };
   }
 
+  /** Saved first, so it is in the list even when no phone can be reached. */
   async sendNotificationToUser(userId, notification, userType = 'user') {
-    try {
-      let Model;
-      switch (userType) {
-        case 'vendor':
-          Model = Restaurant;
-          break;
-        case 'rider':
-        case 'DeliveryBoy':
-          Model = DeliveryBoy;
-          break;
-        default:
-          Model = User;
-      }
-
-      /*
-       * Whose device, and which field.
-       *
-       * Riders are Users with role 'rider' on this deployment, but dispatch
-       * asks for them as 'DeliveryBoy' — so every order request looked the
-       * rider up in a collection they are not in, found nothing, and was
-       * "stored without push". And the apps register into `fcmTokens`, which
-       * is the field the User model declares and the token endpoint writes;
-       * only `deviceTokens` was read, so even the right record had no tokens.
-       * Both are read now, and a rider is looked for in either collection.
-       */
-      let holder = await Model.findById(userId).select('deviceTokens fcmTokens');
-      if (!holder && (userType === 'rider' || userType === 'DeliveryBoy')) {
-        holder = await User.findById(userId).select('deviceTokens fcmTokens');
-        if (holder) Model = User;
-      }
-
-      const tokens = [
-        ...(holder?.deviceTokens ?? []),
-        ...(holder?.fcmTokens ?? []).map((entry) =>
-          typeof entry === 'string' ? entry : entry?.token
-        ),
-      ].filter(Boolean);
-
-      if (tokens.length === 0) {
-        console.log(`No device tokens for ${userType}:`, userId, '— storing only');
-        await this.storeNotification(userId, notification, userType);
-        return { success: true, message: 'Stored without push' };
-      }
-
-      const user = { deviceTokens: tokens };
-
-      // Send to all device tokens
-      const results = await Promise.allSettled(
-        tokens.map(token => 
-          this.sendPushNotification(token, notification)
-        )
-      );
-
-      // Handle failed tokens
-      const failedTokens = [];
-      results.forEach((result, index) => {
-        if (result.status === 'rejected') {
-          const error = result.reason;
-          if (error.code === 'messaging/registration-token-not-registered' ||
-              error.code === 'messaging/invalid-registration-token') {
-            failedTokens.push(user.deviceTokens[index]);
-          }
-        }
-      });
-
-      // Remove failed tokens
-      if (failedTokens.length > 0) {
-        await Model.findByIdAndUpdate(userId, {
-          $pull: {
-            deviceTokens: { $in: failedTokens },
-            fcmTokens: { token: { $in: failedTokens } },
-          },
-        });
-        console.log(`Removed ${failedTokens.length} invalid tokens for ${userType}:`, userId);
-      }
-
-      // Store notification in database
-      await this.storeNotification(userId, notification, userType);
-
-      return { 
-        success: true, 
-        sentCount: results.filter(r => r.status === 'fulfilled').length,
-        failedCount: failedTokens.length 
-      };
-    } catch (error) {
-      console.error('Error sending notification to user:', error);
-      throw error;
-    }
+    const account = await this.accountFor(userId, userType);
+    await this.storeNotification(account, notification, userType);
+    const pushed = await pushNotificationService.sendToUser(
+      account,
+      { title: notification.title, body: notification.body, imageUrl: notification.imageUrl },
+      notification.data || {},
+      { channelId: CHANNELS[userType] || CHANNELS.user }
+    );
+    return { success: true, pushed };
   }
 
   async sendNotificationToMultipleUsers(userIds, notification, userType = 'user') {
-    try {
-      let Model;
-      switch (userType) {
-        case 'vendor':
-          Model = Restaurant;
-          break;
-        case 'rider':
-        case 'DeliveryBoy':
-          Model = DeliveryBoy;
-          break;
-        default:
-          Model = User;
-      }
-
-      const users = await Model.find({ 
-        _id: { $in: userIds } 
-      }).select('deviceTokens');
-
-      const allTokens = [];
-      users.forEach(user => {
-        if (user.deviceTokens && user.deviceTokens.length > 0) {
-          allTokens.push(...user.deviceTokens);
-        }
-      });
-
-      if (allTokens.length === 0) {
-        console.log(`No device tokens found for ${userType}s`);
-        return { success: false, message: 'No device tokens found' };
-      }
-
-      // Send notification to all tokens
-      const message = {
-        notification: {
-          title: notification.title,
-          body: notification.body,
-          imageUrl: notification.imageUrl,
-        },
-        data: notification.data || {},
-        tokens: allTokens,
-      };
-
-      const response = await this.messaging.sendMulticast(message);
-      
-      console.log(`Multicast notification sent: ${response.successCount} success, ${response.failureCount} failures`);
-
-      // Store notifications for each user
-      await Promise.all(
-        userIds.map(userId => 
-          this.storeNotification(userId, notification, userType)
-        )
-      );
-
-      return {
-        success: true,
-        successCount: response.successCount,
-        failureCount: response.failureCount,
-      };
-    } catch (error) {
-      console.error('Error sending notification to multiple users:', error);
-      throw error;
-    }
+    const results = await Promise.allSettled(
+      userIds.map((userId) => this.sendNotificationToUser(userId, notification, userType))
+    );
+    const successCount = results.filter((r) => r.status === 'fulfilled' && r.value.pushed).length;
+    return { success: true, successCount, failureCount: userIds.length - successCount };
   }
 
-  async sendPushNotification(token, notification) {
+  /**
+   * Tells the customer, and the restaurant where it concerns them, that an
+   * order has moved. One message per real event: the steps inside the kitchen
+   * are on the tracking screen and do not ring anybody.
+   *
+   * `by` is who did it; they are not told about their own action. The delivery
+   * partner's alerts are sent by riderPushService. Never throws, so callers
+   * can leave it running behind the response.
+   */
+  async announceOrderStatus(orderId, event, { by = null } = {}) {
     try {
-      // Check if Firebase is initialized
-      if (!this.firebaseInitialized) {
-        console.log('⚠️ Firebase not initialized, skipping push notification');
-        return { success: false, message: 'Firebase not configured' };
+      const order = await this.getOrderDetails(orderId);
+      if (!order) return;
+
+      const to = [];
+      if (event !== 'order_placed' && by !== 'customer') to.push(['customer', 'user', order.userId]);
+      if (['order_placed', 'order_cancelled'].includes(event) && by !== 'vendor') {
+        to.push(['vendor', 'vendor', order.vendorId]);
       }
-
-      const message = {
-        token,
-        notification: {
-          title: notification.title,
-          body: notification.body,
-          imageUrl: notification.imageUrl,
-        },
-        data: notification.data || {},
-        android: {
-          priority: 'high',
-          notification: {
-            channelId: this.getChannelId(notification.type),
-            priority: 'high',
-            defaultSound: true,
-            defaultVibrateTimings: true,
-          },
-        },
-        apns: {
-          payload: {
-            aps: {
-              sound: 'default',
-              badge: 1,
-              category: this.getAPNSCategory(notification.type),
-            },
-          },
-        },
-      };
-
-      const response = await this.messaging.send(message);
-      return response;
+      await Promise.allSettled(
+        to
+          .filter(([, , id]) => id)
+          .map(([recipient, userType, id]) =>
+            this.sendNotificationToUser(
+              id,
+              this.createOrderNotification(order, event, recipient, { by }),
+              userType
+            )
+          )
+      );
     } catch (error) {
-      console.error('Error sending push notification:', error);
-      throw error;
+      console.error('[OrderStatusNotification]', error?.message || error);
     }
   }
 
@@ -322,15 +117,6 @@ class NotificationService {
         });
       }
 
-      // Rider notification
-      if (order.assignedRider && ['order_accepted', 'order_picked', 'order_on_the_way'].includes(notificationType)) {
-        notifications.push({
-          userId: order.assignedRider,
-          userType: 'DeliveryBoy',
-          notification: this.createOrderNotification(order, notificationType, 'rider', additionalData),
-        });
-      }
-
       // Send all notifications
       const results = await Promise.allSettled(
         notifications.map(({ userId, userType, notification }) =>
@@ -338,7 +124,7 @@ class NotificationService {
         )
       );
 
-      return results.map(result => 
+      return results.map(result =>
         result.status === 'fulfilled' ? result.value : { success: false, error: result.reason }
       );
     } catch (error) {
@@ -380,7 +166,7 @@ class NotificationService {
       order_picked: {
         customer: {
           title: 'Order Picked Up!',
-          body: `Your order #${order.orderNumber} has been picked up and is on the way.`,
+          body: `Your order #${order.orderNumber} has been picked up from the restaurant.`,
           type: 'delivery',
           data: { orderId: order._id.toString(), orderNumber: order.orderNumber, type: 'order_picked' },
         },
@@ -388,7 +174,7 @@ class NotificationService {
       order_on_the_way: {
         customer: {
           title: 'Order On The Way!',
-          body: `Your order #${order.orderNumber} is on the way. Estimated arrival: ${additionalData.eta || 'Soon'}`,
+          body: `Your order #${order.orderNumber} is on the way.${additionalData.eta ? ` Estimated arrival: ${additionalData.eta}` : ''}`,
           type: 'delivery',
           data: { orderId: order._id.toString(), orderNumber: order.orderNumber, type: 'on_the_way' },
         },
@@ -410,7 +196,7 @@ class NotificationService {
         },
         vendor: {
           title: 'Order Cancelled',
-          body: `Order #${order.orderNumber} has been cancelled by the customer.`,
+          body: `Order #${order.orderNumber} has been cancelled by ${additionalData.by === 'admin' ? 'Reditoe' : 'the customer'}.`,
           type: 'order',
           data: { orderId: order._id.toString(), orderNumber: order.orderNumber, type: 'order_cancelled' },
         },
@@ -614,26 +400,6 @@ class NotificationService {
       console.error('Error clearing all notifications:', error);
       throw error;
     }
-  }
-
-  getChannelId(type) {
-    const channels = {
-      order: 'order_updates',
-      payment: 'payment_notifications',
-      delivery: 'delivery_updates',
-      default: 'general_notifications',
-    };
-    return channels[type] || channels.default;
-  }
-
-  getAPNSCategory(type) {
-    const categories = {
-      order: 'ORDER_UPDATES',
-      payment: 'PAYMENT_NOTIFICATIONS',
-      delivery: 'DELIVERY_UPDATES',
-      default: 'GENERAL_NOTIFICATIONS',
-    };
-    return categories[type] || categories.default;
   }
 
   async getOrderDetails(orderId) {

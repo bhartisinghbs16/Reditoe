@@ -16,6 +16,12 @@ import websocketService from '../../services/websocketService.js';
 import { closeOrderCommunicationIfNeeded } from '../../services/orderCommunicationLifecycleService.js';
 import notificationService from '../../services/notificationService.js';
 import orderBroadcastService from '../../services/orderBroadcastService.js';
+import {
+  announceCancelled,
+  pushOrderRequest,
+  pushOrderUpdate,
+  pushRequestClosed,
+} from '../../services/riderPushService.js';
 
 const VALID_STATUSES = [
   'Waiting for Confirmation',
@@ -244,24 +250,14 @@ export const updateOrderStatus = async (req, res) => {
     // Emit real-time update via WebSocket
     websocketService.emitOrderUpdate(order, 'status_change');
 
-    try {
-      const typeMapping = {
-        'Waiting for Confirmation': 'order_placed',
-        'Order Confirmed': 'order_accepted',
-        'In Progress': 'order_accepted',
-        'Processing': 'order_accepted',
-        'Ready': 'order_accepted',
-        'OnWay': 'order_on_the_way',
-        'Delivered': 'order_delivered',
-        'Cancelled': 'order_cancelled'
-      };
-      const notifType = typeMapping[status];
-      if (notifType) {
-        await notificationService.sendOrderNotification(order._id, notifType);
-      }
-    } catch (notifErr) {
-      console.error('[AdminOrderController] Non-fatal error sending notification:', notifErr.message);
-    }
+    const event = {
+      'Waiting for Confirmation': 'order_placed',
+      'Order Confirmed': 'order_accepted',
+      OnWay: 'order_on_the_way',
+      Delivered: 'order_delivered',
+      Cancelled: 'order_cancelled',
+    }[status];
+    if (event) void notificationService.announceOrderStatus(order._id, event, { by: 'admin' });
 
     await order.populate('userId', 'name email phone');
     await order.populate('restaurantId', 'name image');
@@ -500,6 +496,15 @@ export const assignRiderToOrder = async (req, res) => {
 
     // Track assignment history
     const previousRiderId = order.riderId;
+    const otherCandidates = (order.candidateRiderIds || []).filter(
+      (candidate) => String(candidate) !== String(riderId)
+    );
+    /*
+     * Choosing the partner who already has it changes nothing: they must not
+     * lose the steps they have done.
+     */
+    const samePartner =
+      previousRiderId && String(previousRiderId) === String(riderId) && order.status !== 'RiderRejected';
     order.riderId = new mongoose.Types.ObjectId(riderId);
     
     // Initialize assignment history if not exists
@@ -521,19 +526,38 @@ export const assignRiderToOrder = async (req, res) => {
       message: `Rider ${rider.name} assigned by admin${notes ? `: ${notes}` : ''}`,
     });
 
-    if (order.status === 'Ready' ||
-        order.status === 'RiderRejected') {
-      order.status = 'OnWay';
-      // Reset dispatch state to prevent race conditions with auto-dispatch
-      order.dispatchState = 'assigned';
-      order.candidateRiderIds = [];
-      order.dispatchFailureReason = null;
+    /*
+     * Assigning is not collecting. This used to set 'OnWay', which left the
+     * partner's app with only "Confirm Delivery" to press. The partner now
+     * accepts, then records Pickup Done, On the Way and Delivered themselves.
+     *
+     * An order taken off a partner who had already collected it goes back to
+     * Ready, because the new partner has to collect it too.
+     */
+    if (!samePartner) {
+      if (order.status === 'RiderRejected' || order.status === 'OnWay') {
+        order.status = 'Ready';
+        order.set('pickupVerification.verifiedAt', undefined);
+        order.set('pickupVerification.verifiedBy', undefined);
+        order.set('pickupVerification.method', undefined);
+        order.timeline.push({
+          status: 'Ready',
+          timestamp: new Date(),
+          message: 'Waiting for the new delivery partner to collect it',
+        });
+      }
+      order.riderAcceptance = 'pending';
+      order.set('riderStages', { assignedAt: new Date() });
+      order.stopIndex = null;
       order.assignedAt = new Date();
-      order.timeline.push({
-        status: 'OnWay',
-        timestamp: new Date(),
-        message: 'Status updated to OnWay (rider assigned)',
-      });
+      // Takes it out of every automatic round.
+      order.dispatchState = 'assigned';
+      order.set('radiusDispatch.state', 'done');
+      order.candidateRiderIds = [];
+      order.declinedRiderIds = (order.declinedRiderIds || []).filter(
+        (declined) => String(declined) !== String(riderId)
+      );
+      order.dispatchFailureReason = null;
     }
 
     console.log('[RIDER_ASSIGN][BACKEND] pre_save_assignment_state', {
@@ -620,6 +644,18 @@ export const assignRiderToOrder = async (req, res) => {
         },
         'DeliveryBoy'
       );
+      if (!samePartner) {
+        await pushRequestClosed(order._id, otherCandidates);
+        await pushOrderRequest(order, [riderUserId], { assigned: true });
+        if (previousRiderId) {
+          await pushOrderUpdate(
+            order._id,
+            previousRiderId,
+            'Order moved to another partner',
+            `Order ${order.orderNumber || ''} is no longer assigned to you.`
+          );
+        }
+      }
       console.log('[assignRider] Notification stored successfully');
     } catch (e) {
       console.error('[assignRider] Notification error:', e.message);
@@ -799,6 +835,9 @@ export const cancelOrder = async (req, res) => {
 
     await order.save();
     await closeOrderCommunicationIfNeeded(order._id);
+
+    await announceCancelled(order);
+    void notificationService.announceOrderStatus(order._id, 'order_cancelled', { by: 'admin' });
 
     // Emit real-time cancellation via WebSocket
     websocketService.emitOrderCancellation(order, reason.trim());

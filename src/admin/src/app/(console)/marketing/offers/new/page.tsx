@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { CalendarDays, Info, Loader2, Tag, Ticket, X } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/common/page-header";
@@ -21,14 +21,16 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { useCreateCoupon } from "@/lib/queries";
+import { useCoupon, useCreateCoupon, useUpdateCoupon } from "@/lib/queries";
+import { RecipientPicker, type Recipient } from "@/components/marketing/recipient-picker";
+import type { Coupon, CouponAudience } from "@/lib/types";
 import { currency, date as formatDate, number as formatNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 /**
  * Create Offer / Coupon, built to the client's reference screen: four numbered
  * sections down the page with a live ticket preview and a running summary in
- * the rail.
+ * the rail. Opened with ?id= it edits that offer in the same form.
  *
  * A coupon record holds the code, title, discount, thresholds, validity window
  * and audience. The reference's four behaviour toggles and the day picker have
@@ -38,19 +40,42 @@ import { cn } from "@/lib/utils";
 
 const DESCRIPTION_LIMIT = 100;
 
-const AUDIENCES = [
-  { value: "all_users", label: "All users" },
-  { value: "new", label: "New users" },
-  { value: "partners", label: "Delivery partners" },
-  { value: "specific", label: "Specific customers" },
+const AUDIENCES: { value: CouponAudience; label: string; hint: string }[] = [
+  { value: "all", label: "All", hint: "Every user, at every vendor." },
+  {
+    value: "all_vendors",
+    label: "All Vendors",
+    hint: "Works at every vendor, and every vendor sees it in their app.",
+  },
+  {
+    value: "all_users",
+    label: "All Users",
+    hint: "Every user can use it. It is not listed in the vendor app.",
+  },
+  {
+    value: "others",
+    label: "Others",
+    hint: "Only the vendors and users you select below.",
+  },
 ];
 
-/** The phone numbers or emails typed into "Issue to", one entry each. */
-const customerEntries = (raw: string) =>
-  raw
-    .split(/[\s,;]+/)
-    .map((entry) => entry.trim())
-    .filter(Boolean);
+/** A moment for a datetime-local box, in Indian time, which is what the form opens on. */
+function localInput(value?: string) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return new Date(date.getTime() + 330 * 60_000).toISOString().slice(0, 16);
+}
+
+/**
+ * The moment a datetime-local box means, in the zone chosen beside it. Sent
+ * bare, the server read it in its own zone and India's offers ran 5½ hours out.
+ */
+const instant = (value: string, timezone: string) =>
+  value ? new Date(`${value}:00${timezone === "UTC" ? "Z" : "+05:30"}`).toISOString() : undefined;
+
+const recipients = (list?: Coupon["assignedUsers"]): Recipient[] =>
+  (list ?? []).map((entry) => (typeof entry === "string" ? { _id: entry } : entry));
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri"];
@@ -90,9 +115,10 @@ interface FormState {
   applyMode: string;
   code: string;
   description: string;
-  audience: string;
-  /** Phone numbers or emails, when the audience is specific customers. */
-  issueTo: string;
+  audience: CouponAudience;
+  /** Who it is for, when the audience is "others". */
+  vendors: Recipient[];
+  users: Recipient[];
   discountType: string;
   discountValue: string;
   minOrderValue: string;
@@ -113,8 +139,9 @@ const EMPTY: FormState = {
   applyMode: "code",
   code: "",
   description: "",
-  audience: "all_users",
-  issueTo: "",
+  audience: "all",
+  vendors: [],
+  users: [],
   discountType: "flat",
   discountValue: "",
   minOrderValue: "",
@@ -189,10 +216,68 @@ function SummaryRow({ label, value }: { label: string; value?: React.ReactNode }
   );
 }
 
+function formFrom(coupon: Coupon): FormState {
+  const text = (value?: number) => (value ? String(value) : "");
+  return {
+    ...EMPTY,
+    name: coupon.title ?? "",
+    code: coupon.code ?? "",
+    description: coupon.description ?? "",
+    audience: coupon.audience ?? "all",
+    vendors: recipients(coupon.applicableRestaurants),
+    users: recipients(coupon.assignedUsers),
+    discountType: coupon.discountType === "percentage" ? "percentage" : "flat",
+    discountValue: text(coupon.discountValue),
+    minOrderValue: text(coupon.minOrderValue),
+    maxDiscount: text(coupon.maxDiscount),
+    usageLimit: text(coupon.usageLimit),
+    startDate: localInput(coupon.validFrom),
+    endDate: localInput(coupon.validTill),
+  };
+}
+
+/** useSearchParams needs a boundary above it for the production build. */
 export default function CreateOfferPage() {
+  return (
+    <React.Suspense fallback={null}>
+      <OfferLoader />
+    </React.Suspense>
+  );
+}
+
+function OfferLoader() {
+  const id = useSearchParams().get("id") ?? undefined;
+  const existing = useCoupon(id);
+  if (!id) return <OfferForm />;
+  if (existing.data) {
+    return <OfferForm key={existing.data._id} editing={existing.data} />;
+  }
+  return (
+    <Panel title="Edit Offer / Coupon">
+      {existing.error ? (
+        <div className="space-y-3">
+          <p className="text-[0.8125rem]">This offer could not be loaded. {existing.error.message}</p>
+          <Button variant="outline" size="sm" onClick={() => existing.refetch()}>
+            Try again
+          </Button>
+        </div>
+      ) : (
+        <p className="flex items-center gap-2 text-[0.8125rem] text-muted-foreground">
+          <Loader2 className="size-4 animate-spin" />
+          Loading the offer…
+        </p>
+      )}
+    </Panel>
+  );
+}
+
+function OfferForm({ editing }: { editing?: Coupon }) {
   const router = useRouter();
   const create = useCreateCoupon();
-  const [form, setForm] = React.useState<FormState>(EMPTY);
+  const update = useUpdateCoupon();
+  const saving = create.isPending || update.isPending;
+  // Read once: a background refetch must not overwrite what is being typed.
+  const [form, setForm] = React.useState<FormState>(() => (editing ? formFrom(editing) : EMPTY));
   const [errors, setErrors] = React.useState<Partial<Record<keyof FormState, string>>>(
     {}
   );
@@ -234,8 +319,8 @@ export default function CreateOfferPage() {
     if (isFlat && minOrder > 0 && discountValue >= minOrder)
       next.discountValue =
         "The flat discount is at or above the minimum order value.";
-    if (form.audience === "specific" && customerEntries(form.issueTo).length === 0)
-      next.issueTo = "Enter at least one customer's phone number or email.";
+    if (form.audience === "others" && form.vendors.length + form.users.length === 0)
+      next.audience = "Select at least one vendor or user.";
     if (!form.startDate) next.startDate = "A start date is required.";
     if (!form.endDate) next.endDate = "An end date is required.";
     if (
@@ -253,41 +338,52 @@ export default function CreateOfferPage() {
       toast.error("Fix the highlighted fields.");
       return;
     }
+    const others = form.audience === "others";
+    const draft = {
+      title: form.name.trim(),
+      description: form.description.trim(),
+      discountType: isFlat ? "flat" : "percentage",
+      discountValue,
+      maxDiscount: isFlat ? null : maxDiscount || null,
+      minOrderValue: minOrder || null,
+      usageLimit: Number(form.usageLimit) || null,
+      validFrom: instant(form.startDate, form.timezone),
+      validTill: instant(form.endDate, form.timezone),
+      audience: form.audience,
+      vendorIds: others ? form.vendors.map((entry) => entry._id) : undefined,
+      userIds: others ? form.users.map((entry) => entry._id) : undefined,
+    };
     try {
-      await create.mutateAsync({
-        code:
-          form.applyMode === "code"
-            ? form.code.trim().toUpperCase()
-            : `AUTO-${form.name.trim().slice(0, 12).toUpperCase().replace(/\s+/g, "")}`,
-        title: form.name.trim(),
-        description: form.description.trim() || undefined,
-        discountType: isFlat ? "flat" : "percentage",
-        discountValue,
-        maxDiscount: maxDiscount || undefined,
-        minOrderValue: minOrder || undefined,
-        usageLimit: Number(form.usageLimit) || undefined,
-        validFrom: form.startDate || undefined,
-        validTill: form.endDate || undefined,
-        applicableFor:
-          form.audience === "all_users" || form.audience === "specific" ? "all" : form.audience,
-        assignedTo: form.audience === "specific" ? customerEntries(form.issueTo) : undefined,
-        isActive: true,
-      });
-      toast.success(`${form.name} created — the behaviour toggles aren't stored yet.`);
+      if (editing) {
+        await update.mutateAsync({ id: editing._id, ...draft });
+        toast.success(`${draft.title} updated.`);
+      } else {
+        await create.mutateAsync({
+          ...draft,
+          code:
+            form.applyMode === "code"
+              ? form.code.trim().toUpperCase()
+              : `AUTO-${form.name.trim().slice(0, 12).toUpperCase().replace(/\s+/g, "")}`,
+          isActive: true,
+        });
+        toast.success(`${draft.title} created. The days and the additional settings are not stored yet.`);
+      }
       router.push("/marketing/offers");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not create the offer");
+      toast.error(
+        error instanceof Error ? error.message : `Could not ${editing ? "save" : "create"} the offer`
+      );
     }
   }
 
   return (
     <>
       <PageHeader
-        title="Create Offer / Coupon"
+        title={editing ? "Edit Offer / Coupon" : "Create Offer / Coupon"}
         breadcrumbs={[
           { label: "Dashboard", href: "/dashboard" },
           { label: "Offers & Coupons", href: "/marketing/offers" },
-          { label: "Create Offer" },
+          { label: editing ? "Edit Offer" : "Create Offer" },
         ]}
       />
 
@@ -362,13 +458,16 @@ export default function CreateOfferPage() {
                 required={form.applyMode === "code"}
                 error={errors.code}
                 hint={
-                  form.applyMode === "code"
-                    ? "Customers type this to claim the offer."
-                    : "Auto-applied offers still get a code for reporting."
+                  editing
+                    ? "The code cannot be changed, because orders already use it."
+                    : form.applyMode === "code"
+                      ? "Customers type this to claim the offer."
+                      : "Auto-applied offers still get a code for reporting."
                 }
               >
                 <Input
                   id="code"
+                  disabled={Boolean(editing)}
                   value={form.code}
                   placeholder="FIRST250"
                   onChange={(event) => set("code", event.target.value.toUpperCase())}
@@ -395,10 +494,16 @@ export default function CreateOfferPage() {
 
           <Panel title="2. Offer Settings">
             <div className="grid gap-4 lg:grid-cols-3">
-              <Field label="Applicable For" htmlFor="audience" required>
+              <Field
+                label="Applicable For"
+                htmlFor="audience"
+                required
+                error={errors.audience}
+                hint={AUDIENCES.find((entry) => entry.value === form.audience)?.hint}
+              >
                 <Select
                   value={form.audience}
-                  onValueChange={(value) => set("audience", value)}
+                  onValueChange={(value) => set("audience", value as CouponAudience)}
                 >
                   <SelectTrigger id="audience" className="w-full">
                     <SelectValue />
@@ -413,22 +518,37 @@ export default function CreateOfferPage() {
                 </Select>
               </Field>
 
-              {form.audience === "specific" ? (
-                <Field
-                  label="Issue to"
-                  htmlFor="issueTo"
-                  required
-                  error={errors.issueTo}
-                  hint="Customer phone numbers or emails, one per line. Only these customers see this coupon in the app and only they can use it - for example a coupon given in place of a refund."
-                >
-                  <Textarea
-                    id="issueTo"
-                    rows={3}
-                    value={form.issueTo}
-                    placeholder={"9876543210\nname@example.com"}
-                    onChange={(event) => set("issueTo", event.target.value)}
+              {form.audience === "others" ? (
+                <div className="grid gap-4 rounded-xl border border-border p-3.5 lg:order-last lg:col-span-3 lg:grid-cols-2">
+                  <RecipientPicker
+                    type="vendor"
+                    label="Vendors"
+                    hint={
+                      form.vendors.length > 0
+                        ? "The offer works only at these vendors."
+                        : "None selected: the offer works at every vendor."
+                    }
+                    selected={form.vendors}
+                    onChange={(next) => {
+                      set("vendors", next);
+                      set("audience", "others");
+                    }}
                   />
-                </Field>
+                  <RecipientPicker
+                    type="user"
+                    label="Users"
+                    hint={
+                      form.users.length > 0
+                        ? "Only these users see the offer and can use it."
+                        : "None selected: any user can use the offer at the selected vendors."
+                    }
+                    selected={form.users}
+                    onChange={(next) => {
+                      set("users", next);
+                      set("audience", "others");
+                    }}
+                  />
+                </div>
               ) : null}
 
               <Field label="Discount Type" htmlFor="discountType" required>
@@ -629,13 +749,13 @@ export default function CreateOfferPage() {
               <X className="size-4" />
               Cancel
             </Button>
-            <Button disabled={create.isPending} onClick={submit}>
-              {create.isPending ? (
+            <Button disabled={saving} onClick={submit}>
+              {saving ? (
                 <Loader2 className="size-4 animate-spin" />
               ) : (
                 <Ticket className="size-4" />
               )}
-              Create Offer / Coupon
+              {editing ? "Save Changes" : "Create Offer / Coupon"}
             </Button>
           </div>
         </div>
@@ -681,7 +801,11 @@ export default function CreateOfferPage() {
             />
             <SummaryRow
               label="Applicable For"
-              value={AUDIENCES.find((entry) => entry.value === form.audience)?.label}
+              value={
+                form.audience === "others"
+                  ? `${formatNumber(form.vendors.length)} vendors, ${formatNumber(form.users.length)} users`
+                  : AUDIENCES.find((entry) => entry.value === form.audience)?.label
+              }
             />
             <SummaryRow
               label="Validity"
@@ -695,7 +819,7 @@ export default function CreateOfferPage() {
               label="Usage Limit"
               value={
                 form.usageLimit
-                  ? `${formatNumber(Number(form.usageLimit))} per user`
+                  ? `${formatNumber(Number(form.usageLimit))} in total`
                   : "Unlimited"
               }
             />

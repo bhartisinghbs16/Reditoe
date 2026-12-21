@@ -14,6 +14,8 @@ import { signToken } from '../utils/jwt.js';
 import VendorVisibilityMiddleware from '../middleware/vendorVisibilityMiddleware.js';
 import mongoose from 'mongoose';
 import { triggerAutoDispatchForReadyOrder } from '../services/riderDispatchService.js';
+import { announceCancelled, pushOrderUpdate } from '../services/riderPushService.js';
+import notificationService from '../services/notificationService.js';
 import websocketService from '../services/websocketService.js';
 import { closeOrderCommunicationIfNeeded } from '../services/orderCommunicationLifecycleService.js';
 
@@ -1035,9 +1037,9 @@ export const updateOrderStatus = async (req, res) => {
      * when it is in fact the rule.
      */
     const RIDER_OWNED = {
-      OnWay: 'Only the delivery partner can take an order out for delivery, by verifying the pickup.',
+      OnWay: 'Use Pickup Done once the delivery partner has collected the order.',
       Delivered:
-        'Only the delivery partner can mark an order delivered, after the customer verifies it.',
+        'Only the delivery partner can mark an order delivered.',
     };
 
     // If status is provided, validate state transition
@@ -1072,11 +1074,7 @@ export const updateOrderStatus = async (req, res) => {
         order.cancelledBy = req.user?._id;
       }
       
-      // When status is set to 'Ready', ensure riderId is null (order available for riders)
-      if (status === 'Ready' && order.riderId) {
-        order.riderId = null;
-      }
-      
+
       // Add timeline entry
       const statusMessages = {
         'Order Confirmed': 'Order confirmed by vendor',
@@ -1130,11 +1128,28 @@ export const updateOrderStatus = async (req, res) => {
     }
     
     const savedOrder = await Order.findById(order._id);
-    if (status === 'Ready' && savedOrder?.riderId) {
-      savedOrder.riderId = null;
-      await savedOrder.save();
-    }
-      if (status === 'Ready' && savedOrder) {
+      if (status === 'Cancelled' && savedOrder) await announceCancelled(savedOrder);
+      if (status === 'Order Confirmed') {
+        void notificationService.announceOrderStatus(order._id, 'order_accepted', { by: 'vendor' });
+      } else if (status === 'Cancelled') {
+        void notificationService.announceOrderStatus(order._id, 'order_cancelled', { by: 'vendor' });
+      }
+      /*
+       * A partner may already have it: accepted while it was cooking, or
+       * assigned by the admin. It stays theirs. While the one-minute rounds
+       * are still going out, those carry on before the usual dispatch.
+       */
+      const partnerFound =
+        savedOrder?.riderId || savedOrder?.radiusDispatch?.state === 'running';
+      if (status === 'Ready' && savedOrder?.riderId) {
+        void pushOrderUpdate(
+          savedOrder._id,
+          savedOrder.riderId,
+          'Order ready for pickup',
+          `Order ${savedOrder.orderNumber || ''} is ready at the restaurant.`
+        );
+      }
+      if (status === 'Ready' && savedOrder && !partnerFound) {
         const restaurant = await Restaurant.findById(savedOrder.restaurantId).select('address name');
         const dispatchResult = await triggerAutoDispatchForReadyOrder(savedOrder, restaurant);
         const refreshedOrder = await Order.findById(savedOrder._id).select('candidateRiderIds');
@@ -1156,7 +1171,12 @@ export const updateOrderStatus = async (req, res) => {
       } else if (savedOrder) {
         websocketService.emitOrderLifecycle({
           order: savedOrder,
-          eventName: status === 'Cancelled' ? 'order_cancelled' : 'order_updated',
+          eventName:
+            status === 'Cancelled'
+              ? 'order_cancelled'
+              : status === 'Ready'
+                ? 'order_ready'
+                : 'order_updated',
           source: 'vendor',
           userId: savedOrder.userId ? String(savedOrder.userId) : null,
           vendorId: req.user?._id ? String(req.user._id) : null,

@@ -3,6 +3,10 @@ import Order from '../models/Order.js';
 import Settings from '../models/Settings.js';
 import User from '../models/User.js';
 import notificationService from './notificationService.js';
+import { pushOrderRequest } from './riderPushService.js';
+
+/** A forgotten order stops ringing phones after this; it stays in the list. */
+const ALERT_WINDOW_MS = 3 * 60 * 60 * 1000;
 
 const toRad = (deg) => (deg * Math.PI) / 180;
 const haversineKm = (a, b) => {
@@ -36,6 +40,14 @@ const hasUsableLocation = (coords) =>
   Number.isFinite(coords.latitude) &&
   Number.isFinite(coords.longitude) &&
   !(Math.abs(coords.latitude) < 0.0001 && Math.abs(coords.longitude) < 0.0001);
+
+export const distanceKmBetween = haversineKm;
+
+/** Where a rider last reported being, or null if they never have. */
+export const riderPoint = (rider) => {
+  const coords = getRiderCoordinates(rider);
+  return hasUsableLocation(coords) ? coords : null;
+};
 
 export const triggerAutoDispatchForReadyOrder = async (order, restaurant) => {
   const settings = await Settings.getSettings();
@@ -154,6 +166,10 @@ export const triggerAutoDispatchForReadyOrder = async (order, restaurant) => {
     }
   }
 
+  if (Date.now() - new Date(order.createdAt || Date.now()).getTime() < ALERT_WINDOW_MS) {
+    await pushOrderRequest(order, riderIds, { restaurant, expiresAt });
+  }
+
   return {
     candidates: nearby.length,
     reason: nearby.length > 0 ? reachedBy : failureReason,
@@ -174,6 +190,8 @@ export const redispatchStrandedOrders = async () => {
   const stranded = await Order.find({
     status: 'Ready',
     dispatchState: { $in: ['expired', null] },
+    // The one-minute rounds finish first; this picks up after them.
+    'radiusDispatch.state': { $ne: 'running' },
     $or: [{ riderId: null }, { riderId: { $exists: false } }],
   })
     .populate('restaurantId', 'name address')
@@ -197,6 +215,7 @@ export const expireStaleDispatches = async () => {
     {
       status: 'Ready',
       dispatchState: 'pending',
+      'radiusDispatch.state': { $ne: 'running' },
       dispatchExpiresAt: { $lte: new Date() },
       $or: [{ riderId: null }, { riderId: { $exists: false } }],
     },

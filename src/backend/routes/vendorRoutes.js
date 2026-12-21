@@ -1,4 +1,7 @@
 import express from 'express';
+import {
+  linkVendorDocument, listVendorStatements, openPaymentDocument,
+} from '../controllers/paymentStatementController.js';
 import multer from 'multer';
 import Restaurant from '../models/Restaurant.js';
 import {
@@ -66,7 +69,7 @@ import {
   getMyApplication,
   resubmitApplication,
 } from '../controllers/vendor/applicationController.js';
-import { getVendorPickupCode, markPickupDone } from '../controllers/handoverController.js';
+import { markPickupDone } from '../controllers/handoverController.js';
 import deliveryBoysRoutes from './vendor/deliveryBoysRoutes.js';
 import vendorCouponRoutes from './vendor/vendorCouponRoutes.js';
 import { getVendorWithdrawalSummary, createVendorWithdrawalRequest, getVendorWithdrawals, processVendorPayout } from '../controllers/vendorWithdrawalController.js';
@@ -158,6 +161,7 @@ router.post(
 );
 // GET /api/vendor/statement-file/:token - the signed link the app opens; no login header, the token is the proof
 router.get('/statement-file/:token', downloadStatementByLink);
+router.get('/payment-file/:token', openPaymentDocument);
 router.get('/kyc/status', protect, vendorAuth, getKycStatus);
 router.delete('/kyc/:documentType', protect, vendorAuth, deleteKycDocument);
 
@@ -177,11 +181,12 @@ router.get('/statement', protect, vendorAuth, downloadVendorStatement);
 // GET /api/vendor/statement-link?from=&to= - a short-lived link to that PDF for the system viewer
 router.get('/statement-link', protect, vendorAuth, createVendorStatementLink);
 
+// GET /api/vendor/payment-statements - what Process Payment issued to this restaurant, and a link to each PDF
+router.get('/payment-statements', protect, vendorAuth, listVendorStatements);
+router.get('/payment-statements/:id/link', protect, vendorAuth, linkVendorDocument);
+
 // GET /api/vendor/orders/:orderId/invoice - Download order invoice PDF
 router.get('/orders/:orderId/invoice', protect, vendorAuth, downloadOrderInvoice);
-
-// GET /api/vendor/orders/:orderId/pickup-code - the code/QR the rider verifies
-router.get('/orders/:orderId/pickup-code', protect, vendorAuth, getVendorPickupCode);
 
 // POST /api/vendor/orders/:orderId/pickup-done - the restaurant records the rider took it
 router.post('/orders/:orderId/pickup-done', protect, vendorAuth, markPickupDone);

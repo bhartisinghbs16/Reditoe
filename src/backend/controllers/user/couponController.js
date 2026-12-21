@@ -1,5 +1,6 @@
 import Coupon from '../../models/Coupon.js';
 import { couponIsForUser, visibleToClause } from '../../services/couponAssignment.js';
+import { couponIsSpent } from '../../services/couponRules.js';
 
 export const validateCoupon = async (req, res) => {
   try {
@@ -155,18 +156,16 @@ export const getAvailableCoupons = async (req, res) => {
       });
     }
 
-    const coupons = await Coupon.find(query)
-      .select('-redemptionHistory -assignedUsers')
-      .sort({ createdAt: -1 })
-      .lean();
-    // Marked so the app can say "issued to you" without seeing anyone's id.
-    const issuedToYou = userId
-      ? new Set(
-          (await Coupon.find({ _id: { $in: coupons.map((c) => c._id) }, assignedUsers: userId }).select('_id'))
-            .map((c) => String(c._id))
-        )
-      : new Set();
-    for (const coupon of coupons) coupon.issuedToYou = issuedToYou.has(String(coupon._id));
+    const found = await Coupon.find(query).sort({ createdAt: -1 }).lean();
+    // One whose uses have run out would only be refused at checkout. Whose
+    // coupon it is, and who has used it, stays on the server: the app is told
+    // "issued to you" without seeing anyone's id.
+    const coupons = found
+      .filter((coupon) => !couponIsSpent(coupon, userId))
+      .map(({ redemptionHistory: _history, assignedUsers = [], createdBy: _by, ...coupon }) => ({
+        ...coupon,
+        issuedToYou: Boolean(userId) && assignedUsers.some((id) => String(id) === String(userId)),
+      }));
 
     return res.json({
       success: true,

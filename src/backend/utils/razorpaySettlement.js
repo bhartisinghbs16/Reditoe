@@ -80,24 +80,7 @@ export const settleOrderPayment = async ({ razorpayOrderId, razorpayPaymentId, s
     const vendorId = restaurant?.owner ? String(restaurant.owner) : null;
 
     if (vendorId) {
-      try {
-        await notificationService.storeNotification(
-          vendorId,
-          {
-            title: 'New Order Received',
-            body: `New order ${claimed.orderNumber || claimed._id} received. Please accept to start preparing.`,
-            type: 'order',
-            data: {
-              orderId: claimed._id.toString(),
-              orderNumber: claimed.orderNumber || claimed._id.toString(),
-              type: 'new_order',
-            },
-          },
-          'vendor'
-        );
-      } catch (notifyError) {
-        console.error('[VendorOrderNotificationError]', notifyError?.message || notifyError);
-      }
+      void notificationService.announceOrderStatus(claimed._id, 'order_placed');
 
       websocketService.emitOrderLifecycle({
         order: claimed,

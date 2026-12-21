@@ -9,6 +9,15 @@ import { releaseBonusForOrder } from './riderBonusService.js';
 import RiderEarning from '../models/RiderEarning.js';
 import mongoose from 'mongoose';
 
+const COMMISSION_RATE = 0.1;
+const twoPlaces = (amount) => Math.round(amount * 100) / 100;
+
+/** What the partner is paid for an order: the delivery fee less commission. */
+export const riderEarningFor = (order) => {
+  const fee = Number(order?.deliveryFee) || 0;
+  return twoPlaces(fee - twoPlaces(fee * COMMISSION_RATE));
+};
+
 /**
  * Process rider earnings for a completed order
  * This should be called when an order status changes to 'Delivered'
@@ -52,12 +61,16 @@ export const processRiderEarnings = async (orderId) => {
 
     // Calculate earnings
     const deliveryFee = order.deliveryFee || 0;
-    const commission = Math.round(deliveryFee * 0.1 * 100) / 100; // 10% commission
-    const netEarning = deliveryFee - commission;
+    const commission = twoPlaces(deliveryFee * COMMISSION_RATE);
+    const netEarning = riderEarningFor(order);
 
-    // Calculate distance (mock for now - would use actual location in production)
-    const distance = Math.max(0.5, Math.random() * 10 + 1); // 1-10 km
-    const deliveryTime = Math.max(10, Math.random() * 60 + 15); // 15-75 minutes
+    // What the order recorded. These used to be random numbers.
+    const distance = Math.max(0, Number(order.distanceKmUsed) || 0);
+    const startedAt = order.riderStages?.acceptedAt || order.assignedAt;
+    const endedAt = order.riderStages?.deliveredAt || new Date();
+    const deliveryTime = startedAt
+      ? Math.max(0, Math.round((new Date(endedAt) - new Date(startedAt)) / 60000))
+      : 0;
 
     // Create earning record
     const earning = new RiderEarning({

@@ -308,7 +308,7 @@ describe('reviewer logins', () => {
 });
 
 describe('one customer cannot read another customer\'s order', () => {
-  test("Bob is refused Alice's order, tracking, delivery code, chat and invoice", async () => {
+  test("Bob is refused Alice's order, tracking, chat and invoice", async () => {
     await signIn('alice', 'user');
     await signIn('bob', 'user');
     const alice = await User.findOne({ phone: PHONES.alice });
@@ -317,7 +317,6 @@ describe('one customer cannot read another customer\'s order', () => {
 
     for (const url of [
       `/api/orders/${id}/tracking`,
-      `/api/orders/${id}/delivery-code`,
       `/api/orders/${id}/chat`,
       `/api/orders/${id}/invoice`,
       `/api/orders/${id}/invoice-link`,

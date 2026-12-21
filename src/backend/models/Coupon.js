@@ -108,6 +108,15 @@ const couponSchema = new mongoose.Schema({
     default: [],
     index: true,
   },
+  /**
+   * Who the admin chose this for: everyone, all vendors, all customers, or the
+   * particular restaurants and customers picked ('others'). Not set on a
+   * vendor's own coupon. The rules are in services/couponRules.js.
+   */
+  audience: {
+    type: String,
+    enum: ['all', 'all_vendors', 'all_users', 'others'],
+  },
   userType: {
     type: String,
     enum: ['all', 'new_user', 'regular'],

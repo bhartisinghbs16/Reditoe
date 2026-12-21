@@ -6,6 +6,7 @@ import User from '../models/User.js';
 import Wallet from '../models/Wallet.js';
 import WalletTransaction from '../models/WalletTransaction.js';
 import notificationService from './notificationService.js';
+import { startRadiusDispatch } from './radiusDispatchService.js';
 import websocketService from './websocketService.js';
 
 class PaymentService {
@@ -658,28 +659,12 @@ class PaymentService {
         );
 
         if (order) {
+          void startRadiusDispatch(order._id);
           const restaurant = await Restaurant.findById(order.restaurantId).select('owner');
           const vendorId = restaurant?.owner ? String(restaurant.owner) : null;
 
           if (vendorId) {
-            try {
-              await notificationService.storeNotification(
-                vendorId,
-                {
-                  title: 'New Order Received',
-                  body: `New order ${order.orderNumber || order._id} received. Please accept to start preparing.`,
-                  type: 'order',
-                  data: {
-                    orderId: order._id.toString(),
-                    orderNumber: order.orderNumber || order._id.toString(),
-                    type: 'new_order',
-                  },
-                },
-                'vendor'
-              );
-            } catch (notifyError) {
-              console.error('[VendorOrderNotificationError]', notifyError?.message || notifyError);
-            }
+            void notificationService.announceOrderStatus(order._id, 'order_placed');
 
             websocketService.emitOrderLifecycle({
               order,

@@ -277,21 +277,17 @@ describe('Pickup Done', () => {
     assert.equal(fresh.pickupVerification.method, 'vendor');
   });
 
-  test('the customer now sees the delivery code, and tapping twice is harmless', async () => {
-    const code = await request(app).get(`/api/orders/${ready._id}/delivery-code`).set(bearer('customer'));
-    assert.equal(code.body.data.available, true);
+  test('tapping twice is harmless', async () => {
     const again = await pickupDone(ready._id);
     assert.equal(again.status, 200);
     assert.equal((await Order.findById(ready._id)).status, 'OnWay');
   });
 
   test('the rider can carry on and finish the delivery', async () => {
-    const code = await request(app).get(`/api/orders/${ready._id}/delivery-code`).set(bearer('customer'));
-    const done = await request(app)
-      .patch(`/api/rider/orders/${ready._id}/delivery-verify`)
-      .set(bearer('rider'))
-      .send({ code: code.body.data.code });
-    assert.equal(done.status, 200, JSON.stringify(done.body));
+    for (const step of ['on-the-way', 'deliver']) {
+      const done = await request(app).patch(`/api/rider/orders/${ready._id}/${step}`).set(bearer('rider'));
+      assert.equal(done.status, 200, JSON.stringify(done.body));
+    }
     assert.equal((await Order.findById(ready._id)).status, 'Delivered');
   });
 

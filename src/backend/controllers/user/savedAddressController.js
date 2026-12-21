@@ -137,8 +137,9 @@ export const updateAddress = async (req, res) => {
      * the delivery is priced from the wrong place.
      */
     if (movedLines && req.body.coordinates?.latitude == null) {
-      const located = await geocodeAddress(address);
-      if (located) address.coordinates = located;
+      // Not found: no point at all, rather than the old street's. The rider
+      // then goes by the written address instead of to the wrong door.
+      address.coordinates = (await geocodeAddress(address)) || undefined;
     }
     if (req.body.isDefault) user.defaultAddressId = address._id;
 

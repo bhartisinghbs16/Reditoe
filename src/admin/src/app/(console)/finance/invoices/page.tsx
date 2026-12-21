@@ -7,10 +7,15 @@ import { ResourceListPage } from "@/components/common/resource-page";
 import { StatCard, StatGrid } from "@/components/common/stat-card";
 import { StackedCell } from "@/components/common/cells";
 import { StatusBadge } from "@/components/common/status-badge";
-import { FilterSelect, SearchField } from "@/components/common/filter-bar";
+import { FilterSelect, SearchField, SegmentedTabs } from "@/components/common/filter-bar";
+import { PageHeader } from "@/components/common/page-header";
+import { PaymentStatements } from "@/components/finance/payment-statements";
+import { ProcessPaymentButton } from "@/components/finance/process-payment";
 import type { Column } from "@/components/common/data-table";
 import { Button } from "@/components/ui/button";
+import { toast } from "sonner";
 import { ExportButton } from "@/components/common/export-button";
+import { api } from "@/lib/api";
 import { useInvoices } from "@/lib/queries";
 import { useListState } from "@/lib/use-list-state";
 import { currency, date as formatDate, number as formatNumber } from "@/lib/format";
@@ -38,7 +43,75 @@ function invoiceStatus(invoice: Invoice) {
   return status || "unpaid";
 }
 
+const BREADCRUMBS = [
+  { label: "Dashboard", href: "/dashboard" },
+  { label: "Finance", href: "/finance" },
+  { label: "Invoices" },
+];
+
+const VIEWS = [
+  { value: "statements", label: "Payment statements" },
+  { value: "orders", label: "Order invoices" },
+];
+
+/** The order's invoice as a PDF, the same file the customer receives. */
+function DownloadInvoice({ invoice }: { invoice: Invoice }) {
+  const [busy, setBusy] = React.useState(false);
+  const orderId = refId<Order>(invoice.orderId);
+  if (!orderId) return null;
+  const name = invoice.invoiceNumber ?? orderId;
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      disabled={busy}
+      aria-label={`Download invoice ${name}`}
+      onClick={async () => {
+        setBusy(true);
+        try {
+          await api.download(`/admin/orders/${orderId}/invoice`, `${name}.pdf`);
+        } catch (error) {
+          toast.error(error instanceof Error ? error.message : "Could not download the invoice");
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <Download className="size-4" />
+      {busy ? "Preparing…" : "Download"}
+    </Button>
+  );
+}
+
+/**
+ * Two lists under one heading: the statements issued to vendors and delivery
+ * partners, and the invoice of each order. Process Payment fills both.
+ */
 export default function InvoicesPage() {
+  const [view, setView] = React.useState("statements");
+  const tabs = (
+    <div className="mb-3">
+      <SegmentedTabs value={view} onChange={setView} options={VIEWS} />
+    </div>
+  );
+  const process = <ProcessPaymentButton onIssued={() => setView("statements")} />;
+
+  if (view === "orders") return <OrderInvoices tabs={tabs} process={process} />;
+  return (
+    <>
+      <PageHeader
+        title="Invoices"
+        description="Invoices and payment statements issued to vendors and delivery partners."
+        breadcrumbs={BREADCRUMBS}
+        actions={process}
+      />
+      {tabs}
+      <PaymentStatements />
+    </>
+  );
+}
+
+function OrderInvoices({ tabs, process }: { tabs: React.ReactNode; process: React.ReactNode }) {
   const list = useListState({ status: "" });
   const invoices = useInvoices(list.params);
 
@@ -98,6 +171,12 @@ export default function InvoicesPage() {
       header: "Status",
       cell: (invoice) => <StatusBadge status={invoiceStatus(invoice)} />,
     },
+    {
+      id: "download",
+      header: "Invoice PDF",
+      align: "right",
+      cell: (invoice) => <DownloadInvoice invoice={invoice} />,
+    },
   ];
 
   const rows = invoices.data?.items ?? [];
@@ -112,12 +191,9 @@ export default function InvoicesPage() {
     <ResourceListPage
       title="Invoices"
       description="Issued invoices, what's been settled and what's overdue."
-      breadcrumbs={[
-        { label: "Dashboard", href: "/dashboard" },
-        { label: "Finance", href: "/finance" },
-        { label: "Invoices" },
-      ]}
+      breadcrumbs={BREADCRUMBS}
       actions={
+        <>
         <ExportButton<Invoice>
           path="/admin/invoices"
           listKey="invoices"
@@ -133,8 +209,12 @@ export default function InvoicesPage() {
               { header: "Status", value: (r) => invoiceStatus(r) },
             ]}
         />
+        {process}
+        </>
       }
       stats={
+        <>
+        {tabs}
         <StatGrid columns={4}>
           <StatCard
             label="Invoices"
@@ -165,6 +245,7 @@ export default function InvoicesPage() {
             loading={invoices.isPending}
           />
         </StatGrid>
+        </>
       }
       filters={
         <>

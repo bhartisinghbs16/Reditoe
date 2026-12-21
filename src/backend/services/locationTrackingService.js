@@ -4,11 +4,91 @@ import DeliveryBoy from '../models/DeliveryBoy.js';
 import UserNotification from '../models/UserNotification.js';
 import notificationService from './notificationService.js';
 import { customerStageFor } from '../utils/customerOrderStage.js';
+import { hasPoint, restaurantPoint } from './serviceabilityService.js';
+
+/** Orders whose rider is no longer anybody's business to follow. */
+const FINISHED = ['Delivered', 'Cancelled', 'RiderRejected'];
+
+/** A saved position older than this says nothing about where the rider is now. */
+const SAVED_POSITION_MAX_AGE_MS = 60 * 60 * 1000;
+
+/** How many orders keep their travelled path in memory; oldest go first. */
+const MAX_TRACKED_ORDERS = 1000;
 
 class LocationTrackingService {
   constructor() {
     this.activeTracking = new Map(); // orderId -> tracking data
     this.locationHistory = new Map(); // orderId -> array of locations
+  }
+
+  /**
+   * Records a position the rider app sent for an order it is carrying.
+   *
+   * The rider app posts to /tracking/location/:orderId, which kept positions
+   * in liveTrackingService while the customer's feed read them from here - so
+   * the customer's map never had a rider on it. Both now meet in this call.
+   */
+  recordRiderPosition(orderId, riderId, location) {
+    const key = String(orderId);
+    const now = new Date();
+
+    // Re-inserted so the maps stay ordered by last use.
+    const history = [
+      ...(this.locationHistory.get(key) || []),
+      {
+        location: { type: 'Point', coordinates: [location.longitude, location.latitude] },
+        timestamp: now,
+        accuracy: location.accuracy,
+        heading: location.heading,
+        speed: location.speed,
+      },
+    ].slice(-100);
+    this.locationHistory.delete(key);
+    this.locationHistory.set(key, history);
+
+    this.activeTracking.delete(key);
+    this.activeTracking.set(key, {
+      orderId: key,
+      riderId: String(riderId),
+      currentLocation: { latitude: location.latitude, longitude: location.longitude },
+      lastUpdate: now,
+    });
+
+    for (const store of [this.locationHistory, this.activeTracking]) {
+      while (store.size > MAX_TRACKED_ORDERS) store.delete(store.keys().next().value);
+    }
+  }
+
+  /**
+   * Where the rider carrying `order` is, from the newest thing known: what
+   * they sent for this order, or the on-duty position saved on their account.
+   * The saved one survives a server restart and covers a rider with several
+   * orders, whose app reports against only one of them.
+   *
+   * Null once the order is finished, and before a rider has it.
+   */
+  riderPositionFor(order) {
+    const rider = order.riderId;
+    if (!rider || FINISHED.includes(order.status)) return null;
+
+    const live = this.activeTracking.get(String(order._id));
+    // After a reassignment the previous rider's position is not this one's.
+    const sent =
+      live && String(live.riderId) === String(rider._id) && hasPoint(live.currentLocation)
+        ? { point: live.currentLocation, at: new Date(live.lastUpdate) }
+        : null;
+
+    const [longitude, latitude] = rider.currentLocation?.coordinates ?? [];
+    const savedAt = rider.lastLocationAt ? new Date(rider.lastLocationAt) : null;
+    const saved =
+      savedAt &&
+      Date.now() - savedAt.getTime() < SAVED_POSITION_MAX_AGE_MS &&
+      hasPoint({ latitude, longitude })
+        ? { point: { latitude, longitude }, at: savedAt }
+        : null;
+
+    if (sent && saved) return saved.at > sent.at ? saved : sent;
+    return sent ?? saved;
   }
 
   async updateRiderLocation(locationData) {
@@ -203,7 +283,7 @@ class LocationTrackingService {
   async getOrderTrackingData(orderId, userId) {
     try {
       const order = await Order.findById(orderId)
-        .populate('riderId', 'name phone photo vehicleNumber')
+        .populate('riderId', 'name phone photo vehicleNumber currentLocation lastLocationAt')
         .populate('userId', 'name')
         .populate('restaurantId', 'name address');
 
@@ -217,7 +297,7 @@ class LocationTrackingService {
       }
 
       // Get current tracking data
-      const trackingData = this.activeTracking.get(orderId);
+      const riderPosition = this.riderPositionFor(order);
       const locationHistory = this.locationHistory.get(orderId) || [];
 
       // Build route coordinates from history
@@ -247,9 +327,9 @@ class LocationTrackingService {
        */
       const batch = await riderBatchService.batchViewFor(order);
 
-      const restaurantLocation = {
-        latitude: order.restaurantId?.address?.coordinates?.latitude || 0,
-        longitude: order.restaurantId?.address?.coordinates?.longitude || 0,
+      const restaurantLocation = restaurantPoint(order.restaurantId) ?? {
+        latitude: 0,
+        longitude: 0,
       };
 
       /**
@@ -258,7 +338,7 @@ class LocationTrackingService {
        * reading one fact. See utils/customerOrderStage.js.
        */
       const { stage, times: stageTimes } = customerStageFor(order, {
-        riderLocation: trackingData?.currentLocation,
+        riderLocation: riderPosition?.point,
         restaurantLocation,
       });
 
@@ -269,7 +349,7 @@ class LocationTrackingService {
         stage,
         stageTimes,
         batch,
-        riderLocation: trackingData?.currentLocation,
+        riderLocation: riderPosition?.point ?? null,
         restaurantLocation,
         deliveryLocation: {
           latitude: order.deliveryAddress?.coordinates?.latitude || 0,
@@ -279,7 +359,7 @@ class LocationTrackingService {
         estimatedTime: order.eta,
         riderInfo,
         timeline,
-        lastUpdate: trackingData?.lastUpdate,
+        lastUpdate: riderPosition?.at ?? null,
       };
     } catch (error) {
       console.error('Error getting order tracking data:', error);

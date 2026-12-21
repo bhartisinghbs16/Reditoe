@@ -13,7 +13,15 @@ import Order from '../models/Order.js';
  */
 
 /** Statuses where the rider still has the food. */
-export const CARRYING = ['Ready', 'OnWay'];
+export const CARRYING = [
+  // A partner can accept while the kitchen is still cooking.
+  'Waiting for Confirmation',
+  'Order Confirmed',
+  'In Progress',
+  'Processing',
+  'Ready',
+  'OnWay',
+];
 
 /**
  * Every order the rider is currently carrying, first stop first.
@@ -28,6 +36,8 @@ export const runFor = async (riderId) => {
   const orders = await Order.find({
     riderId,
     status: { $in: CARRYING },
+    // Given to them by the admin, but they have not said yes.
+    riderAcceptance: { $ne: 'pending' },
   })
     .select('_id orderNumber status stopIndex deliveryAddress eta assignedAt userId')
     .lean();

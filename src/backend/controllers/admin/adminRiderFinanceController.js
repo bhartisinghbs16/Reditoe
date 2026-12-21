@@ -19,7 +19,8 @@ import RiderWithdrawal from '../../models/RiderWithdrawal.js';
 import RiderEarning from '../../models/RiderEarning.js';
 import RiderBankAccount from '../../models/RiderBankAccount.js';
 import Order from '../../models/Order.js';
-import { buildStatementData, renderRiderStatement } from '../../utils/billing/riderStatement.js';
+import { renderRiderStatement } from '../../utils/billing/riderStatement.js';
+import { riderStatementData } from '../../services/paymentStatementService.js';
 import {
   RIDER_DOCUMENT_TYPES,
   resolveRiderDocumentType,
@@ -460,11 +461,6 @@ export const getRiderPayoutStatement = async (req, res) => {
     if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({ status: 'error', message: 'Invalid partner ID' });
     }
-    const found = await findRider(id, { lean: true });
-    if (!found) {
-      return res.status(404).json({ status: 'error', message: 'Delivery partner not found' });
-    }
-
     const day = /^\d{4}-\d{2}-\d{2}$/;
     const toKey = day.test(String(req.query.to || '')) ? req.query.to
       : new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
@@ -483,48 +479,10 @@ export const getRiderPayoutStatement = async (req, res) => {
       });
     }
 
-    const riderId = new mongoose.Types.ObjectId(id);
-    const range = { $gte: from, $lte: to };
-    const [earnings, wallet, withdrawals, bank, assigned, cancelled, rejected, escalated] =
-      await Promise.all([
-        RiderEarning.find({ riderId, createdAt: range })
-          .sort({ createdAt: 1 })
-          .populate('orderId', 'orderNumber tip')
-          .lean(),
-        RiderWallet.findOne({ riderId }).lean(),
-        RiderWithdrawal.find({ riderId, status: 'completed', processedAt: range })
-          .sort({ processedAt: 1 })
-          .lean(),
-        RiderBankAccount.findOne({ riderId }).sort({ createdAt: -1 }).lean(),
-        Order.countDocuments({ riderId, createdAt: range }),
-        Order.countDocuments({ riderId, createdAt: range, status: 'Cancelled' }),
-        Order.countDocuments({ declinedRiderIds: riderId, createdAt: range }),
-        Order.countDocuments({ riderId, createdAt: range, disputeStatus: { $in: ['open', 'resolved'] } }),
-      ]);
-
-    const bonus = (wallet?.bonusLedger || [])
-      .filter((e) => e.type === 'converted' && e.at >= from && e.at <= to)
-      .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
-
-    const data = buildStatementData({
-      rider: found.doc,
-      period: { from, to, generatedAt: new Date() },
-      earnings: earnings.map((e) => ({
-        ...e,
-        orderNumber: e.orderId?.orderNumber || '',
-        tip: e.orderId?.tip || 0,
-      })),
-      bonus,
-      withdrawals,
-      bank: bank || found.doc.bankDetails || {},
-      stats: {
-        total: assigned + rejected,
-        accepted: assigned,
-        rejected,
-        cancelled,
-        escalations: escalated,
-      },
-    });
+    const { data } = await riderStatementData(id, { start: from, end: to });
+    if (!data) {
+      return res.status(404).json({ status: 'error', message: 'Delivery partner not found' });
+    }
 
     const pdf = renderRiderStatement(data);
     res.setHeader('Content-Type', 'application/pdf');

@@ -13,6 +13,7 @@ import type {
   Banner,
   Campaign,
   Coupon,
+  CouponAudience,
   Customer,
   CustomerGroup,
   DashboardAnalytics,
@@ -21,6 +22,8 @@ import type {
   MenuItem,
   NotificationRecord,
   Order,
+  PaymentStatement,
+  ProcessPaymentResult,
   Payout,
   Refund,
   ReferralRecord,
@@ -342,6 +345,11 @@ export const useTransactions = listHook<Transaction>(
   "transactions"
 );
 export const useInvoices = listHook<Invoice>("/admin/invoices", "invoices", "invoices");
+export const usePaymentStatements = listHook<PaymentStatement>(
+  "/admin/invoices/payment-statements",
+  "statements",
+  "payment-statements"
+);
 export const useRefunds = listHook<Refund>("/admin/refunds", "refunds", "refunds");
 
 /**
@@ -1256,18 +1264,34 @@ export interface CouponDraft {
   description?: string;
   discountType?: string;
   discountValue?: number;
-  maxDiscount?: number;
-  minOrderValue?: number;
-  usageLimit?: number;
+  /** null takes a limit off again; leaving it out keeps what is there. */
+  maxDiscount?: number | null;
+  minOrderValue?: number | null;
+  usageLimit?: number | null;
   validFrom?: string;
   validTill?: string;
-  applicableFor?: string;
   isActive?: boolean;
-  /**
-   * Customers the coupon is issued to (phone numbers, emails or ids). Only
-   * they see it in the app and only they can redeem it.
-   */
-  assignedTo?: string[];
+  audience?: CouponAudience;
+  /** With audience "others": who may see and use it. */
+  vendorIds?: string[];
+  userIds?: string[];
+}
+
+/** One coupon with the names of whoever it was issued to. */
+export const useCoupon = detailHook<Coupon>((id) => `/admin/coupons/${id}`, "coupon", "coupons");
+
+/** Vendors or customers matching an ID, name or mobile number. */
+export function useCouponRecipients(type: "vendor" | "user", search: string) {
+  return useQuery({
+    queryKey: ["coupon-recipients", type, search],
+    queryFn: async () => {
+      const data = await api.get<{
+        recipients?: { _id: string; name?: string; phone?: string; detail?: string; code?: string }[];
+      }>("/admin/coupons/recipients", { query: { type, search } });
+      return data.recipients ?? [];
+    },
+    enabled: search.length >= 2,
+  });
 }
 
 export function useCreateCoupon() {
@@ -1279,7 +1303,7 @@ export function useCreateCoupon() {
 
 /** Changes an existing coupon. The pencil beside each row had no handler. */
 export function useUpdateCoupon() {
-  return useInvalidating<{ id: string } & Record<string, unknown>, unknown>(
+  return useInvalidating<{ id: string } & Partial<CouponDraft>, unknown>(
     ({ id, ...body }) => api.put(`/admin/coupons/${id}`, body),
     ["coupons"]
   );
@@ -1585,5 +1609,13 @@ export function useVerifyRestaurantDocument(restaurantId: string | undefined) {
         expiryDate,
       }),
     ["restaurants", "restaurant"]
+  );
+}
+
+/** Issues invoices and payment statements for a billing period. Sends no money. */
+export function useProcessPayment() {
+  return useInvalidating<{ from: string; to: string; payees: string }, ProcessPaymentResult>(
+    (body) => api.post<ProcessPaymentResult>("/admin/invoices/process-payment", body),
+    ["payment-statements", "invoices"]
   );
 }

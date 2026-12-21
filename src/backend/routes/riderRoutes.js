@@ -1,9 +1,11 @@
 import express from 'express';
 import verification from '../controllers/verificationController.js';
 import { protect } from '../middleware/auth.js';
+import {
+  linkRiderDocument, listRiderStatements, openPaymentDocument,
+} from '../controllers/paymentStatementController.js';
 import { riderAuth } from '../middleware/riderAuth.js';
 import { getMyApplication } from '../controllers/rider/applicationController.js';
-import { verifyPickup, verifyDelivery } from '../controllers/handoverController.js';
 import { uploadToS3 } from '../config/s3Upload.js';
 import {
   getAvailableOrders,
@@ -15,6 +17,8 @@ import {
   getAllRiderStats,
   getRiderOrderById,
   markAsDelivered,
+  markOrderPickedUp,
+  markOrderOnTheWay,
   getRiderStats,
   toggleRiderStatus,
   updateRiderProfile,
@@ -63,6 +67,9 @@ router.post('/register', registerRider);
 router.post('/register/upload-document', upload.single('document'), uploadRiderRegistrationDocument);
 router.post('/register/finalize', finalizeRiderRegistration);
 
+// The signed link the app opens in the phone's PDF viewer; the token is the proof.
+router.get('/payment-file/:token', openPaymentDocument);
+
 // All other rider routes require authentication and rider role
 router.use(protect);
 router.use(riderAuth);
@@ -97,11 +104,6 @@ router.get('/orders/available/count', getAvailableOrdersCount);
 router.get('/available-orders', getAvailableOrders);
 router.get('/available-orders/count', getAvailableOrdersCount);
 
-// Handover verification. The rider proves the pickup at the counter and the
-// delivery at the door; these are the only ways to reach OnWay and Delivered.
-router.patch('/orders/:orderId/pickup-verify', verifyPickup);
-router.patch('/orders/:orderId/delivery-verify', verifyDelivery);
-
 // Trigger order broadcasting (for testing/admin use)
 router.post('/orders/broadcast', triggerOrderBroadcast);
 
@@ -122,6 +124,10 @@ router.patch('/orders/:orderId/accept', acceptOrder);
 
 // Reject an order
 router.patch('/orders/:orderId/reject', rejectOrder);
+
+// The partner's own steps after accepting, in order
+router.patch('/orders/:orderId/pickup-done', markOrderPickedUp);
+router.patch('/orders/:orderId/on-the-way', markOrderOnTheWay);
 
 // Mark order as delivered
 router.patch('/orders/:orderId/deliver', markAsDelivered);
@@ -152,6 +158,10 @@ router.post('/withdraw', createWithdrawalRequest);
 
 // GET /api/rider/withdrawals - Get withdrawal history
 router.get('/withdrawals', getWithdrawalHistory);
+
+// What Process Payment issued to this partner, and a link to each PDF
+router.get('/payment-statements', listRiderStatements);
+router.get('/payment-statements/:id/link', linkRiderDocument);
 
 // Document Upload Routes
 // POST /api/rider/documents/upload - Upload rider document

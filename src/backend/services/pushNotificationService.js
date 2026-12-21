@@ -152,8 +152,72 @@ class PushNotificationService {
     }
   }
 
+  /**
+   * One message for a group of devices.
+   *
+   * FCM takes only strings in `data` and refuses fields it does not know.
+   * `interactive` sends a data-only message to Android, which the app's
+   * notification library draws itself, with its buttons; iOS always gets an
+   * ordinary alert. A null notification is silent: the app acts on the data.
+   */
+  buildMessage(tokens, notification, data, options = {}, ios = false) {
+    const { channelId, categoryId, tag, ttlMs, interactive = false } = options;
+    const strings = Object.fromEntries(
+      Object.entries(data)
+        .filter(([, value]) => value !== undefined && value !== null)
+        .map(([key, value]) => [key, typeof value === 'string' ? value : JSON.stringify(value)])
+    );
+    const android = { priority: 'high', ...(ttlMs ? { ttl: ttlMs } : {}) };
+
+    if (!notification || (interactive && !ios)) {
+      return {
+        tokens,
+        android,
+        data: {
+          ...strings,
+          // `body` is where the app's library reads its data payload from.
+          body: JSON.stringify(data),
+          ...(notification
+            ? {
+                title: notification.title,
+                message: notification.body,
+                ...(channelId ? { channelId } : {}),
+                ...(categoryId ? { categoryId } : {}),
+                ...(tag ? { tag } : {}),
+              }
+            : {}),
+        },
+        ...(ios ? { apns: { payload: { aps: { 'content-available': 1 } } } } : {}),
+      };
+    }
+
+    return {
+      tokens,
+      notification: {
+        title: notification.title,
+        body: notification.body,
+        ...(notification.imageUrl ? { imageUrl: notification.imageUrl } : {}),
+      },
+      // `body` is where the app's library reads its data payload from.
+      data: { ...strings, body: JSON.stringify(data) },
+      android: {
+        ...android,
+        notification: { sound: 'default', ...(channelId ? { channelId } : {}), ...(tag ? { tag } : {}) },
+      },
+      apns: {
+        payload: {
+          aps: {
+            sound: 'default',
+            badge: Number(data.badge) || 1,
+            ...(categoryId ? { category: categoryId } : {}),
+          },
+        },
+      },
+    };
+  }
+
   // Send push notification to specific user
-  async sendToUser(userId, notification, data = {}) {
+  async sendToUser(userId, notification, data = {}, options = {}) {
     try {
       if (!this.isInitialized) {
         console.warn('Push notifications not initialized');
@@ -166,50 +230,33 @@ class PushNotificationService {
         return false;
       }
 
-      // Get active tokens
-      const tokens = user.fcmTokens.map(t => t.token);
-
-      // Prepare message
-      const message = {
-        notification: {
-          title: notification.title,
-          body: notification.body,
-          imageUrl: notification.imageUrl || null,
-          sound: notification.sound || 'default'
-        },
-        data: {
-          type: data.type || 'general',
-          orderId: data.orderId || '',
-          userId: userId.toString(),
-          ...data
-        },
-        tokens: tokens,
-        android: {
-          priority: 'high',
-          notification: {
-            sound: 'default'
-          }
-        },
-        apns: {
-          payload: {
-            aps: {
-              sound: 'default',
-              badge: data.badge || 1
-            }
-          }
-        }
+      const payload = {
+        type: data.type || 'general',
+        orderId: data.orderId || '',
+        userId: userId.toString(),
+        ...data
       };
 
-      // Send notification
-      const response = await this.admin.messaging().sendMulticast(message);
-      
-      // Handle failed tokens
-      if (response.failureCount > 0) {
-        await this.cleanupFailedTokens(user, response.responses);
+      const isIos = (entry) => entry.deviceInfo?.platform === 'ios';
+      let sent = 0;
+      let failed = 0;
+      for (const ios of [false, true]) {
+        const tokens = user.fcmTokens.filter((entry) => isIos(entry) === ios).map((entry) => entry.token);
+        if (tokens.length === 0) continue;
+
+        // sendMulticast was removed in firebase-admin 13, so every send failed.
+        const response = await this.admin
+          .messaging()
+          .sendEachForMulticast(this.buildMessage(tokens, notification, payload, options, ios));
+        sent += response.successCount;
+        failed += response.failureCount;
+        if (response.failureCount > 0) {
+          await this.cleanupFailedTokens(userId, tokens, response.responses);
+        }
       }
 
-      console.log(`📱 Push notification sent to user ${userId}: ${response.successCount} success, ${response.failureCount} failed`);
-      return response.successCount > 0;
+      console.log(`📱 Push notification sent to user ${userId}: ${sent} success, ${failed} failed`);
+      return sent > 0;
     } catch (error) {
       console.error('Failed to send push notification:', error);
       return false;
@@ -360,19 +407,22 @@ class PushNotificationService {
   }
 
   // Clean up failed tokens
-  async cleanupFailedTokens(user, responses) {
+  async cleanupFailedTokens(userId, tokens, responses) {
     try {
-      const failedTokens = [];
-      
-      responses.forEach((response, index) => {
-        if (!response.success && user.fcmTokens[index]) {
-          failedTokens.push(user.fcmTokens[index].token);
-        }
-      });
+      // Only devices that are gone. A timeout or a bad message says nothing
+      // about the phone, and dropping it would silence that partner for good.
+      const failedTokens = tokens.filter((token, index) =>
+        [
+          'messaging/registration-token-not-registered',
+          'messaging/invalid-registration-token',
+        ].includes(responses[index]?.error?.code)
+      );
 
       if (failedTokens.length > 0) {
-        user.fcmTokens = user.fcmTokens.filter(t => !failedTokens.includes(t.token));
-        await user.save();
+        await User.updateOne(
+          { _id: userId },
+          { $pull: { fcmTokens: { token: { $in: failedTokens } } } }
+        );
         console.log(`🧹 Cleaned up ${failedTokens.length} failed FCM tokens`);
       }
     } catch (error) {

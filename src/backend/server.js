@@ -14,6 +14,7 @@ import axios from 'axios';
 import apiRoutes from './routes/index.js';
 import websocketService from './services/websocketService.js';
 import liveTrackingService from './services/liveTrackingService.js';
+import { startRadiusDispatchTimer } from './services/radiusDispatchService.js';
 import pushNotificationService from './services/pushNotificationService.js';
 import fileUploadService from './services/fileUploadService.js';
 import { guardPrivateUploads, signPrivateUrlsInResponses, stripSignaturesFromRequests } from './utils/privateFiles.js';
@@ -442,6 +443,9 @@ async function startServer() {
   // Initialize Live Tracking service
   liveTrackingService.initialize();
   console.log(' Live tracking service initialized');
+
+  // Order requests that widen by a kilometre a minute
+  startRadiusDispatchTimer();
 
   // Initialize Push Notification service
   pushNotificationService.initialize().then(() => {

@@ -1,6 +1,17 @@
 import Coupon from '../../models/Coupon.js';
+import Restaurant from '../../models/Restaurant.js';
+import User from '../../models/User.js';
 import mongoose from 'mongoose';
 import { resolveCustomers } from '../../services/couponAssignment.js';
+import {
+  COUPON_AUDIENCES,
+  couponCodeTaken,
+  couponDate,
+  couponSaveError,
+  couponTermsProblem,
+  mapCouponResponse,
+  normaliseCouponType,
+} from '../../services/couponRules.js';
 
 const toNumberOrUndefined = (value) => {
   if (value === undefined || value === null || value === '') return undefined;
@@ -10,20 +21,11 @@ const toNumberOrUndefined = (value) => {
 
 const getUserId = (req) => req.user?._id || req.user?.id;
 
-const mapCouponResponse = (coupon) => {
-  if (!coupon) return coupon;
-  const data = typeof coupon.toObject === 'function' ? coupon.toObject() : { ...coupon };
-  return {
-    ...data,
-    discountType: data.type,
-    minOrderAmount: data.minOrderValue,
-    maxDiscountAmount: data.maxDiscount,
-    expiryDate: data.endDate,
-  };
-};
-
 const buildCouponPayload = (body, userId, existing = {}) => {
-  const discountType = body.discountType || body.type;
+  const discountType =
+    body.discountType || body.type
+      ? normaliseCouponType(body.discountType || body.type)
+      : undefined;
   const minOrderAmount = toNumberOrUndefined(body.minOrderAmount ?? body.minOrderValue);
   const maxDiscountAmount = toNumberOrUndefined(body.maxDiscountAmount ?? body.maxDiscount);
   const usageLimit = toNumberOrUndefined(body.usageLimit);
@@ -34,10 +36,9 @@ const buildCouponPayload = (body, userId, existing = {}) => {
   const expiryDate = body.expiryDate ?? body.endDate ?? body.validTill;
   const startDate = body.startDate ?? body.validFrom;
   const applicableRestaurants = body.applicableRestaurants;
-  const userType = body.userType || 'all';
 
   const payload = {};
-  payload.userType = userType;
+  payload.userType = body.userType || existing.userType || 'all';
 
   if (body.code !== undefined) payload.code = String(body.code).toUpperCase().trim();
   if (
@@ -54,9 +55,13 @@ const buildCouponPayload = (body, userId, existing = {}) => {
   if (discountValue !== undefined) payload.discountValue = discountValue;
   if (minOrderAmount !== undefined) payload.minOrderValue = minOrderAmount;
   if (maxDiscountAmount !== undefined) payload.maxDiscount = maxDiscountAmount;
-  if (expiryDate !== undefined) payload.endDate = expiryDate ? new Date(expiryDate) : existing.endDate;
-  if (startDate !== undefined) payload.startDate = startDate ? new Date(startDate) : existing.startDate;
+  if (expiryDate !== undefined) payload.endDate = couponDate(expiryDate) ?? existing.endDate;
+  if (startDate !== undefined) payload.startDate = couponDate(startDate, 'start') ?? existing.startDate;
   if (usageLimit !== undefined) payload.usageLimit = usageLimit;
+  // Sent as null when the admin empties the box: the limit is taken off.
+  if (body.minOrderValue === null) payload.minOrderValue = 0;
+  if (body.maxDiscount === null) payload.maxDiscount = undefined;
+  if (body.usageLimit === null) payload.usageLimit = undefined;
   if (body.isActive !== undefined) payload.isActive = body.isActive;
   if (applicableRestaurants !== undefined) {
     payload.applicableRestaurants = applicableRestaurants || [];
@@ -85,6 +90,115 @@ const applyAssignment = async (body, payload) => {
   return null;
 };
 
+/**
+ * Who the coupon is for: All, All Vendors, All Users, or Others - the
+ * restaurants and customers picked by name. Untouched when no audience was
+ * sent, so callers that only change a date do not reset it.
+ *
+ * With both restaurants and customers picked, those customers can use it at
+ * those restaurants. With only one kind picked, the other side is open.
+ */
+const applyAudience = async (body, payload) => {
+  if (body.audience === undefined) return null;
+  if (!COUPON_AUDIENCES.includes(body.audience)) return 'Choose who the coupon is for.';
+
+  payload.audience = body.audience;
+  if (body.audience !== 'others') {
+    payload.applicableRestaurants = [];
+    payload.assignedUsers = [];
+    payload.isGlobal = true;
+    return null;
+  }
+
+  const wanted = [...new Set((body.vendorIds ?? []).map(String))];
+  if (wanted.some((id) => !mongoose.Types.ObjectId.isValid(id))) return 'One of the vendors is not valid.';
+  const restaurants = await Restaurant.find({ _id: { $in: wanted } }).select('_id').lean();
+  if (restaurants.length !== wanted.length) return 'One of the selected vendors no longer exists.';
+
+  const { ids, missing } = await resolveCustomers(body.userIds ?? []);
+  if (missing.length > 0) return `No customer found for: ${missing.join(', ')}`;
+  if (restaurants.length === 0 && ids.length === 0) return 'Select at least one vendor or user.';
+
+  payload.applicableRestaurants = restaurants.map((restaurant) => restaurant._id);
+  payload.assignedUsers = ids;
+  payload.isGlobal = restaurants.length === 0;
+  return null;
+};
+
+/** Text a person typed, safe to use inside a regular expression. */
+const literal = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * GET /api/admin/coupons/recipients?type=vendor|user&search=
+ *
+ * Finds vendors or customers for the "Others" picker by ID, name or mobile
+ * number. An ID can be whole, or the short form the console prints
+ * ("REST1A2B3C4D"), which is the end of the real one.
+ */
+export const searchCouponRecipients = async (req, res) => {
+  try {
+    const search = String(req.query.search ?? '').trim().slice(0, 80);
+    const type = req.query.type === 'vendor' ? 'vendor' : 'user';
+    if (search.length < 2) return res.json({ status: 'success', data: { recipients: [] } });
+
+    const byText = { $regex: literal(search), $options: 'i' };
+    const digits = search.replace(/\D/g, '');
+    const byPhone =
+      digits.length >= 4 && /^[\d\s+()-]+$/.test(search) ? { $regex: digits.slice(-10) } : null;
+    const hex = search.replace(/^#?(REST|CUST|USR|USER)?-?/i, '').toLowerCase();
+    const byId = /^[a-f0-9]{4,24}$/.test(hex)
+      ? { $expr: { $regexMatch: { input: { $toString: '$_id' }, regex: `${hex}$` } } }
+      : null;
+    const clauses = (extra = []) => [
+      { name: byText },
+      ...(byPhone ? [{ phone: byPhone }] : []),
+      ...(byId ? [byId] : []),
+      ...extra,
+    ];
+
+    if (type === 'vendor') {
+      const owners = await User.find({ role: 'vendor', $or: clauses() }).select('_id').limit(50).lean();
+      const restaurants = await Restaurant.find({
+        $or: clauses([{ outletId: byText }, { owner: { $in: owners.map((o) => o._id) } }]),
+      })
+        .select('name phone address outletId owner')
+        .populate('owner', 'name phone')
+        .limit(20)
+        .lean();
+      return res.json({
+        status: 'success',
+        data: {
+          recipients: restaurants.map((entry) => ({
+            _id: entry._id,
+            name: entry.name,
+            phone: entry.phone || entry.owner?.phone || '',
+            detail: [entry.owner?.name, entry.address?.city].filter(Boolean).join(' · '),
+            code: entry.outletId || '',
+          })),
+        },
+      });
+    }
+
+    const users = await User.find({ role: 'user', deletedAt: null, $or: clauses([{ email: byText }]) })
+      .select('name phone email')
+      .limit(20)
+      .lean();
+    return res.json({
+      status: 'success',
+      data: {
+        recipients: users.map((entry) => ({
+          _id: entry._id,
+          name: entry.name,
+          phone: entry.phone || '',
+          detail: entry.email || '',
+        })),
+      },
+    });
+  } catch (error) {
+    return res.status(500).json({ status: 'error', message: error.message || 'Search failed' });
+  }
+};
+
 // GET /api/admin/coupons
 export const getCoupons = async (req, res) => {
   try {
@@ -98,7 +212,8 @@ export const getCoupons = async (req, res) => {
     const query = {};
 
     if (search) {
-      query.code = { $regex: search, $options: 'i' };
+      const text = { $regex: literal(String(search)), $options: 'i' };
+      query.$or = [{ code: text }, { name: text }];
     }
 
     if (status === 'active') {
@@ -114,6 +229,7 @@ export const getCoupons = async (req, res) => {
     const limitNumber = Number(limit);
     const total = await Coupon.countDocuments(query);
     const coupons = await Coupon.find(query)
+      .select('-redemptionHistory')
       .sort({ createdAt: -1 })
       .skip((pageNumber - 1) * limitNumber)
       .limit(limitNumber)
@@ -144,7 +260,12 @@ export const getCouponById = async (req, res) => {
         message: 'Invalid coupon ID',
       });
     }
-    const coupon = await Coupon.findById(id).lean();
+    // With names, so the edit form can show who was picked.
+    const coupon = await Coupon.findById(id)
+      .select('-redemptionHistory')
+      .populate('applicableRestaurants', 'name phone')
+      .populate('assignedUsers', 'name phone')
+      .lean();
     if (!coupon) {
       return res.status(404).json({
         status: 'error',
@@ -188,10 +309,7 @@ export const createCoupon = async (req, res) => {
       });
     }
 
-    const existing = await Coupon.findOne({
-      code: code.toUpperCase().trim(),
-    });
-    if (existing) {
+    if (await couponCodeTaken(code)) {
       return res.status(400).json({
         status: 'error',
         message: 'Coupon code already exists',
@@ -199,7 +317,10 @@ export const createCoupon = async (req, res) => {
     }
 
     const payload = buildCouponPayload(req.body, getUserId(req));
-    const assignError = await applyAssignment(req.body, payload);
+    const problem = couponTermsProblem(payload);
+    if (problem) return res.status(400).json({ status: 'error', message: problem });
+    const assignError =
+      (await applyAssignment(req.body, payload)) || (await applyAudience(req.body, payload));
     if (assignError) {
       return res.status(400).json({ status: 'error', message: assignError });
     }
@@ -211,10 +332,8 @@ export const createCoupon = async (req, res) => {
       data: { coupon: mapCouponResponse(coupon) },
     });
   } catch (error) {
-    return res.status(500).json({
-      status: 'error',
-      message: error.message || 'Failed to create coupon',
-    });
+    const { status, message } = couponSaveError(error, 'Failed to create coupon');
+    return res.status(status).json({ status: 'error', message });
   }
 };
 
@@ -238,11 +357,17 @@ export const updateCoupon = async (req, res) => {
     }
 
     const payload = buildCouponPayload(req.body, getUserId(req), coupon);
-    const assignError = await applyAssignment(req.body, payload);
+    const assignError =
+      (await applyAssignment(req.body, payload)) || (await applyAudience(req.body, payload));
     if (assignError) {
       return res.status(400).json({ status: 'error', message: assignError });
     }
+    if (payload.code && payload.code !== coupon.code && (await couponCodeTaken(payload.code))) {
+      return res.status(400).json({ status: 'error', message: 'Coupon code already exists' });
+    }
     Object.assign(coupon, payload);
+    const problem = couponTermsProblem(coupon);
+    if (problem) return res.status(400).json({ status: 'error', message: problem });
     await coupon.save();
 
     return res.status(200).json({
@@ -251,10 +376,8 @@ export const updateCoupon = async (req, res) => {
       data: { coupon: mapCouponResponse(coupon) },
     });
   } catch (error) {
-    return res.status(500).json({
-      status: 'error',
-      message: error.message || 'Failed to update coupon',
-    });
+    const { status, message } = couponSaveError(error, 'Failed to update coupon');
+    return res.status(status).json({ status: 'error', message });
   }
 };
 

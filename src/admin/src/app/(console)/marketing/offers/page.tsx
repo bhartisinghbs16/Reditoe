@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   BadgePercent,
   BarChart3,
@@ -37,9 +38,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { useCreateCoupon, useCoupons, useDeleteCoupon, useUpdateCoupon } from "@/lib/queries";
+import { useCoupons, useDeleteCoupon } from "@/lib/queries";
 import { useListState } from "@/lib/use-list-state";
-import { CreateDialog } from "@/components/common/create-dialog";
 import {
   currency,
   currencyCompact,
@@ -75,22 +75,30 @@ const TYPE_OPTIONS = [
  * trigger ("All AudiencesAll users").
  */
 const AUDIENCE_OPTIONS = [
-  { value: "all_users", label: "All users" },
-  { value: "new", label: "New users" },
-  { value: "partners", label: "Delivery partners" },
+  { value: "everyone", label: "All" },
+  { value: "all_vendors", label: "All Vendors" },
+  { value: "all_users", label: "All Users" },
+  { value: "others", label: "Others (selected)" },
 ];
 
 /** An offer with no audience set applies to everyone. */
 function audienceKey(coupon: Coupon) {
-  const value = coupon.applicableFor;
-  return !value || value === "all" ? "all_users" : value;
+  return !coupon.audience || coupon.audience === "all" ? "everyone" : coupon.audience;
 }
 
 function audienceLabel(coupon: Coupon) {
-  return (
-    AUDIENCE_OPTIONS.find((option) => option.value === audienceKey(coupon))?.label ??
-    "All users"
-  );
+  if (coupon.audience === "others") {
+    const count = (n: number, one: string) => (n > 0 ? `${n} ${one}${n === 1 ? "" : "s"}` : null);
+    return (
+      [
+        count(coupon.applicableRestaurants?.length ?? 0, "vendor"),
+        count(coupon.assignedUsers?.length ?? 0, "user"),
+      ]
+        .filter(Boolean)
+        .join(", ") || "Others"
+    );
+  }
+  return AUDIENCE_OPTIONS.find((option) => option.value === audienceKey(coupon))?.label ?? "All";
 }
 
 /** Rotates the code tile through the reference's offer colours. */
@@ -156,14 +164,10 @@ function DetailRow({ label, value }: { label: string; value?: React.ReactNode })
 
 export default function OffersPage() {
   const list = useListState({ status: "", discountType: "", applicableFor: "" });
+  const router = useRouter();
   const coupons = useCoupons(list.params);
-  const createCoupon = useCreateCoupon();
-  const [creating, setCreating] = React.useState(false);
   const deleteCoupon = useDeleteCoupon();
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
-  /** The offer being corrected, or null when the edit dialog is shut. */
-  const [editing, setEditing] = React.useState<Coupon | null>(null);
-  const updateCoupon = useUpdateCoupon();
 
   const rows = React.useMemo(() => coupons.data?.items ?? [], [coupons.data]);
 
@@ -345,7 +349,7 @@ export default function OffersPage() {
             aria-label="Edit offer"
             onClick={(event) => {
               event.stopPropagation();
-              setEditing(coupon);
+              router.push(`/marketing/offers/new?id=${coupon._id}`);
             }}
           >
             <Pencil className="size-3.5" />
@@ -424,9 +428,13 @@ export default function OffersPage() {
                 { header: "Active", value: (r) => (r.isActive ? "Yes" : "No") },
               ]}
             />
-            <Button size="lg" onClick={() => setCreating(true)}>
-              <Plus className="size-4" />
-              Create Offer / Coupon
+            {/* The full form: the short dialog this used to open had no way
+                to say who the offer is for. */}
+            <Button asChild size="lg">
+              <Link href="/marketing/offers/new">
+                <Plus className="size-4" />
+                Create Offer / Coupon
+              </Link>
             </Button>
           </>
         }
@@ -652,7 +660,7 @@ export default function OffersPage() {
           <Panel title="Quick Actions" bodyClassName="p-0">
             <ul>
               {[
-                { icon: Plus, label: "Create New Offer", href: "/marketing/offers" },
+                { icon: Plus, label: "Create New Offer", href: "/marketing/offers/new" },
                 {
                   icon: Megaphone,
                   label: "Manage Campaigns",
@@ -674,104 +682,6 @@ export default function OffersPage() {
           </Panel>
         </div>
       </div>
-
-      <CreateDialog
-        open={creating}
-        onOpenChange={setCreating}
-        title="Create offer / coupon"
-        description="Customers redeem this by entering the code at checkout."
-        initial={{ discountType: "percentage" }}
-        fields={[
-          { name: "code", label: "Code", required: true, placeholder: "WELCOME50", hint: "Stored in capitals; it must be unique." },
-          { name: "title", label: "Title", required: true, placeholder: "₹50 off your first order" },
-          { name: "description", label: "Description", type: "textarea", placeholder: "Valid on orders above ₹199." },
-          {
-            name: "discountType",
-            label: "Discount type",
-            type: "select",
-            required: true,
-            options: [
-              { value: "percentage", label: "Percentage off" },
-              { value: "fixed", label: "Flat amount off" },
-            ],
-          },
-          { name: "discountValue", label: "Discount value", type: "number", required: true, placeholder: "50" },
-          { name: "minOrderValue", label: "Minimum order", type: "number", placeholder: "199" },
-          { name: "maxDiscount", label: "Maximum discount", type: "number", placeholder: "100", hint: "Caps a percentage discount." },
-          { name: "usageLimit", label: "Total uses allowed", type: "number", placeholder: "500" },
-          { name: "validTill", label: "Valid until", type: "date", required: true },
-        ]}
-        onSubmit={(values) =>
-          createCoupon.mutateAsync({
-            code: values.code.trim().toUpperCase(),
-            title: values.title,
-            description: values.description || undefined,
-            discountType: values.discountType,
-            // Sent as numbers: the API compares these, and "50" would sort and
-            // cap as text rather than as an amount.
-            discountValue: Number(values.discountValue),
-            minOrderValue: values.minOrderValue ? Number(values.minOrderValue) : undefined,
-            maxDiscount: values.maxDiscount ? Number(values.maxDiscount) : undefined,
-            usageLimit: values.usageLimit ? Number(values.usageLimit) : undefined,
-            validTill: values.validTill,
-            isActive: true,
-          })
-        }
-      />
-
-      {/* Correcting an existing offer — the same fields, filled in. */}
-      <CreateDialog
-        key={editing?._id ?? "no-edit"}
-        open={editing !== null}
-        onOpenChange={(open) => setEditing(open ? editing : null)}
-        title="Edit offer / coupon"
-        description="Changes apply to every future redemption of this code."
-        submitLabel="Save"
-        initial={{
-          title: editing?.title ?? "",
-          description: editing?.description ?? "",
-          discountType: editing?.discountType ?? "percentage",
-          discountValue: String(editing?.discountValue ?? ""),
-          minOrderValue: editing?.minOrderValue ? String(editing.minOrderValue) : "",
-          maxDiscount: editing?.maxDiscount ? String(editing.maxDiscount) : "",
-          usageLimit: editing?.usageLimit ? String(editing.usageLimit) : "",
-          validTill: (editing?.validTill ?? "").slice(0, 10),
-        }}
-        fields={[
-          { name: "title", label: "Title", required: true, placeholder: "₹50 off your first order" },
-          { name: "description", label: "Description", type: "textarea" },
-          {
-            name: "discountType",
-            label: "Discount type",
-            type: "select",
-            required: true,
-            options: [
-              { value: "percentage", label: "Percentage off" },
-              { value: "fixed", label: "Flat amount off" },
-            ],
-          },
-          { name: "discountValue", label: "Discount value", type: "number", required: true },
-          { name: "minOrderValue", label: "Minimum order", type: "number" },
-          { name: "maxDiscount", label: "Maximum discount", type: "number" },
-          { name: "usageLimit", label: "Total uses allowed", type: "number" },
-          { name: "validTill", label: "Valid until", type: "date", required: true },
-        ]}
-        onSubmit={async (values) => {
-          if (!editing) return;
-          await updateCoupon.mutateAsync({
-            id: editing._id,
-            title: values.title,
-            description: values.description || undefined,
-            discountType: values.discountType,
-            discountValue: Number(values.discountValue),
-            minOrderValue: values.minOrderValue ? Number(values.minOrderValue) : undefined,
-            maxDiscount: values.maxDiscount ? Number(values.maxDiscount) : undefined,
-            usageLimit: values.usageLimit ? Number(values.usageLimit) : undefined,
-            validTill: values.validTill,
-          });
-          setEditing(null);
-        }}
-      />
     </>
   );
 }
