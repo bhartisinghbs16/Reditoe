@@ -28,7 +28,7 @@ import {
   stageIndex as indexOfStage,
   type TrackedStage,
 } from "@/lib/order-stage";
-import { useStore } from "@/lib/store";
+import { useStore, type PlacedOrder } from "@/lib/store";
 
 /**
  * "Live Order Tracking", copied from the reference: the ETA card with its
@@ -44,7 +44,7 @@ import { useStore } from "@/lib/store";
 export default function TrackOrderScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
-  const { orders, restaurantById, restaurants, syncOrderStatus } = useStore();
+  const { orders } = useStore();
 
   const order = orders.find((o) => o.id === id);
 
@@ -62,6 +62,14 @@ export default function TrackOrderScreen() {
       </SafeAreaView>
     );
   }
+
+  return <TrackOrder key={order.id} order={order} />;
+}
+
+/** The page itself, apart from the lookup so its hooks run on every render. */
+function TrackOrder({ order }: { order: PlacedOrder }) {
+  const router = useRouter();
+  const { restaurantById, restaurants, syncOrderStatus } = useStore();
 
   /**
    * Where everyone is, refreshed while the order is still moving.
@@ -91,12 +99,13 @@ export default function TrackOrderScreen() {
       stops: { position: number; isYours: boolean; status?: string }[];
     } | null;
   }>({ route: [] });
+  const [trackLoading, setTrackLoading] = React.useState(true);
 
   const finished = order.status === "Delivered" || order.status === "Cancelled";
 
   React.useEffect(() => {
-    if (finished) return;
     let stopped = false;
+    let timer: ReturnType<typeof setInterval> | undefined;
 
     const pull = async () => {
       try {
@@ -117,17 +126,22 @@ export default function TrackOrderScreen() {
           riderInfo: d.riderInfo ?? null,
           batch: d.batch ?? null,
         });
+        // A finished order still needs its map and its rider's name, but only
+        // once: nothing about it will move again.
+        if (finished) clearInterval(timer);
       } catch {
         // A failed poll leaves the last known positions on screen; the next
-        // one is five seconds away.
+        // one is seconds away.
+      } finally {
+        if (!stopped) setTrackLoading(false);
       }
     };
 
-    pull();
     // Keep the marker feeling live on mobile networks without hammering the API.
     // The rider location service already updates frequently; two seconds keeps
     // the customer view close to real-time while retaining the existing API.
-    const timer = setInterval(pull, 2000);
+    timer = setInterval(pull, 2000);
+    pull();
     return () => {
       stopped = true;
       clearInterval(timer);
@@ -211,8 +225,6 @@ export default function TrackOrderScreen() {
             };
     }
   })();
-
-  const progress = delivered ? 1 : cancelled ? 0 : (stageIndex + 0.5) / ORDER_STAGES.length;
 
   /**
    * How far the rider still has to come, straight line.
@@ -376,7 +388,8 @@ export default function TrackOrderScreen() {
             restaurantLabel={restaurant?.name ?? "Restaurant"}
             destinationLabel="Your Location"
             etaLabel={delivered ? undefined : etaText}
-            progress={progress}
+            loading={trackLoading}
+            finished={delivered || cancelled}
           />
         </View>
 
@@ -416,12 +429,14 @@ export default function TrackOrderScreen() {
 
         {/* Rider — only once one has actually accepted the order. */}
         {partner === null ? (
-          <Card className="mx-4 mt-4 p-3">
-            <Txt weight="bold">Finding a delivery partner</Txt>
-            <Txt size="tiny" tone="muted" className="mt-0.5">
-              We will show their name and number as soon as somebody accepts.
-            </Txt>
-          </Card>
+          !delivered && !cancelled && (
+            <Card className="mx-4 mt-4 p-3">
+              <Txt weight="bold">Finding a delivery partner</Txt>
+              <Txt size="tiny" tone="muted" className="mt-0.5">
+                We will show their name and number as soon as somebody accepts.
+              </Txt>
+            </Card>
+          )
         ) : (
         <Card className="mx-4 mt-4 flex-row items-center gap-3 p-3">
           <Thumb label={partner.name} tint={accents.green} size={56} radius={28} />
@@ -462,7 +477,7 @@ export default function TrackOrderScreen() {
                 // In-app now. This used to open the phone's SMS app, which
                 // handed the rider's number to a private thread nobody could
                 // look at afterwards when a delivery was disputed.
-                onPress={() => router.push(`/chat/${id}` as never)}
+                onPress={() => router.push(`/chat/${order.id}` as never)}
                 className="flex-row items-center gap-1.5 rounded-tile border border-line px-2.5 py-2 active:opacity-70"
               >
                 <Ionicons name="chatbubble-ellipses" size={13} color={colors.ink.default} />

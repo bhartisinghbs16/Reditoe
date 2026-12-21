@@ -1,6 +1,6 @@
 import React from "react";
 import { Pressable, ScrollView, View } from "react-native";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
@@ -144,7 +144,9 @@ function ComboCard({
 export default function RestaurantScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
-  const { addLine, combosForRestaurant, dishById, dishesForRestaurant, favourites, restaurantById, restaurantOffers, toggleFavourite } = useStore();
+  const { addLine, combosForRestaurant, dishById, dishesForRestaurant, favourites, restaurantById, restaurantOffers, refreshOffers, toggleFavourite } = useStore();
+  useFocusEffect(refreshOffers);
+  const [allOffers, setAllOffers] = React.useState(false);
   const restaurant = restaurantById(id);
   const status = openStatus(restaurant ?? {});
 
@@ -173,7 +175,9 @@ export default function RestaurantScreen() {
   }
 
   const isFavourite = favourites.includes(restaurant.id);
-  const ownOffers = restaurantOffers(restaurant.id);
+  const pageOffers = restaurantOffers(restaurant.id);
+  const ownOffers = pageOffers.filter((offer) => (offer.restaurantIds ?? []).length > 0);
+  const shownOffers = allOffers ? pageOffers : pageOffers.slice(0, 3);
   const combos = combosForRestaurant(restaurant.id);
   const recommended = menu.slice(0, 6);
   const bestsellers = menu.filter((d) => d.tag === "Bestseller");
@@ -259,10 +263,11 @@ export default function RestaurantScreen() {
           </View>
         </View>
 
-        {/* This restaurant's own active offers, and nothing when it has none. */}
-        {ownOffers.length > 0 && (
+        {/* Every active offer that works here: this restaurant's own first,
+            then ones for all restaurants. Nothing when there are none. */}
+        {pageOffers.length > 0 && (
           <View className="mx-4 mt-3 gap-2">
-            {ownOffers.slice(0, 2).map((offer) => (
+            {shownOffers.map((offer) => (
               <View
                 key={offer.id}
                 className="flex-row items-center gap-2 rounded-card border border-sun-100 bg-sun-50 px-3 py-2.5"
@@ -272,10 +277,24 @@ export default function RestaurantScreen() {
                   Use code <Txt size="tiny" weight="bold">{offer.code}</Txt> & get{" "}
                   {offer.lead ? `${offer.lead.toLowerCase()} ` : ""}
                   {offer.figure} {offer.trail.toLowerCase()}
-                  {offer.minOrder > 0 ? ` on orders above ${currency(offer.minOrder)}` : ""}
+                  {offer.kind === "percent" && offer.maxDiscount
+                    ? ` up to ${currency(offer.maxDiscount)}`
+                    : ""}
+                  {offer.minOrder > 0 ? ` on orders of ${currency(offer.minOrder)} or more` : ""}
                 </Txt>
               </View>
             ))}
+            {pageOffers.length > 3 && (
+              <Pressable
+                onPress={() => setAllOffers((open) => !open)}
+                hitSlop={8}
+                className="self-start py-1 active:opacity-70"
+              >
+                <Txt size="sm" weight="bold" tone="brand">
+                  {allOffers ? "Show fewer offers" : `View all ${pageOffers.length} offers`}
+                </Txt>
+              </Pressable>
+            )}
           </View>
         )}
 

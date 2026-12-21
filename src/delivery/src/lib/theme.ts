@@ -115,7 +115,6 @@ export type NoteTone = keyof typeof noteStyle;
 export type TripStage =
   | "offered"
   | "accepted"
-  | "at_restaurant"
   | "picked_up"
   | "at_customer"
   | "delivered"
@@ -132,12 +131,6 @@ export const stageStyle: Record<
 > = {
   offered: { label: "New Order", short: "New", tint: "amber", tone: "warn" },
   accepted: { label: "Accepted", short: "Accepted", tint: "blue", tone: "info" },
-  at_restaurant: {
-    label: "Reached Restaurant",
-    short: "At Restaurant",
-    tint: "blue",
-    tone: "info",
-  },
   picked_up: { label: "Picked Up", short: "Picked Up", tint: "blue", tone: "info" },
   at_customer: { label: "On the Way", short: "On the Way", tint: "violet", tone: "violet" },
   delivered: { label: "Delivered", short: "Delivered", tint: "green", tone: "ok" },

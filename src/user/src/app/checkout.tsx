@@ -13,6 +13,7 @@ import {
 } from "@/components/ui";
 import { ScreenHeader, HeaderAction } from "@/components/screen-header";
 import { BillBreakdown } from "@/components/bill";
+import { OffersStrip } from "@/components/offers-strip";
 import { accents, shadow } from "@/lib/theme";
 import { currency, currencyExact } from "@/lib/format";
 import { useStore } from "@/lib/store";
@@ -464,6 +465,9 @@ export default function CheckoutScreen() {
             </Txt>
           </Pressable>
         </Card>
+
+        {/* Offers, until the order is being placed and its bill is fixed. */}
+        {!ordered && !placing && <OffersStrip from="checkout" className="mx-4 mt-3" />}
 
         {/* Savings + total */}
         <Card className="mx-4 mt-3 overflow-hidden">

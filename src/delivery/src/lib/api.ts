@@ -120,6 +120,16 @@ interface RequestOptions {
   signal?: AbortSignal;
 }
 
+export interface PaymentStatement {
+  id: string;
+  number: string;
+  from: string;
+  to: string;
+  orders: number;
+  net: number;
+  documents: { type: string; part: number; title: string; detail: string }[];
+}
+
 export async function request<T = unknown>(
   path: string,
   { method = "GET", body, anonymous, signal }: RequestOptions = {}
@@ -611,24 +621,18 @@ export const api = {
   deliverOrder: (orderId: string) =>
     request<any>(`/rider/orders/${orderId}/deliver`, { method: "PATCH" }),
 
-  /**
-   * Handover verification.
-   *
-   * `code` takes either the four digits read off the vendor's or customer's
-   * screen, or the whole payload a QR scanner returns — the server reads both,
-   * so the scanner does not need to know which it got.
-   *
-   * These are the only ways an order reaches "out for delivery" and
-   * "delivered"; nothing else moves it.
-   */
-  verifyPickup: (orderId: string, code: string) =>
-    request<{ status: string; orderNumber?: string }>(
-      `/rider/orders/${orderId}/pickup-verify`,
-      { method: "PATCH", body: { code } }
-    ),
-  verifyDelivery: (orderId: string, code: string) =>
-    request<{ status: string; orderNumber?: string }>(
-      `/rider/orders/${orderId}/delivery-verify`,
-      { method: "PATCH", body: { code } }
-    ),
+  /** The steps after accepting. The server refuses one taken out of turn. */
+  pickupDone: (orderId: string) =>
+    request<any>(`/rider/orders/${orderId}/pickup-done`, { method: "PATCH" }),
+  onTheWay: (orderId: string) =>
+    request<any>(`/rider/orders/${orderId}/on-the-way`, { method: "PATCH" }),
+  /** Invoices and payment statements issued to this rider, newest first. */
+  paymentStatements: async (): Promise<PaymentStatement[]> =>
+    (await request<any>("/rider/payment-statements"))?.statements ?? [],
+  /** A link to one of them that the phone's PDF viewer can open for ten minutes. */
+  paymentDocumentLink: async (id: string, type: string, part: number): Promise<string> =>
+    (await request<any>(`/rider/payment-statements/${id}/link?type=${type}&part=${part}`)).url,
+  /** The rider has the customer's cash for a cash order. */
+  confirmCod: (orderId: string) =>
+    request<any>(`/rider/orders/${orderId}/confirm-cod`, { method: "PATCH" }),
 };

@@ -230,23 +230,3 @@ export function toDocuments(documents: any, kycStatus: string): RiderDocument[] 
       } as RiderDocument;
     });
 }
-
-/* ── Scan ───────────────────────────────────────────────────────────────── */
-
-/** The scan log is the day's completed handovers, newest first. */
-export function toRecentScans(orders: { id: string; restaurant: { name: string }; customer: { name: string }; deliveredAt?: string }[]) {
-  return orders.slice(0, 3).map((order, index) => ({
-    id: order.id + index,
-    title: "Order Delivered",
-    who: order.customer.name,
-    at: dateTime(order.deliveredAt),
-    kind: "Delivery",
-    tone: "ok" as const,
-    order: `#${order.id}`,
-    /* The id on its own, so a row can open the order it is about. `id` above
-       carries an index suffix to keep React keys unique. */
-    orderId: order.id,
-    icon: "bag-handle" as const,
-    tint: "green" as TintName,
-  }));
-}

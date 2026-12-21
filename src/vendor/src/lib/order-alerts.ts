@@ -14,15 +14,33 @@ import * as Notifications from "expo-notifications";
  * no bell at all.
  */
 
+/**
+ * While the app is open the poll below rings for a new order, so the server's
+ * push about the same one is not shown as well. With the app closed there is
+ * no poll, and the push is what rings.
+ */
 Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowBanner: true,
-    shouldShowList: true,
-    // The point of the exercise: a kitchen has to hear it.
-    shouldPlaySound: true,
-    shouldSetBadge: true,
-  }),
+  handleNotification: async ({ request }) => {
+    const show = request.content.data?.type !== "new_order";
+    return {
+      shouldShowBanner: show,
+      shouldShowList: show,
+      // The point of the exercise: a kitchen has to hear it.
+      shouldPlaySound: show,
+      shouldSetBadge: true,
+    };
+  },
 });
+
+/** Orders whose push is already in the tray, from while the app was closed. */
+async function alreadyRung(): Promise<Set<string>> {
+  try {
+    const shown = await Notifications.getPresentedNotificationsAsync();
+    return new Set(shown.map((item) => String(item.request.content.data?.orderId ?? "")));
+  } catch {
+    return new Set();
+  }
+}
 
 const announced = new Set<string>();
 let permissionAsked = false;
@@ -74,7 +92,9 @@ export async function announceNewOrders(
 
   if (!(await ensurePermission())) return;
 
+  const rung = await alreadyRung();
   for (const order of fresh) {
+    if (rung.has(order.id)) continue;
     try {
       await Notifications.scheduleNotificationAsync({
         content: {

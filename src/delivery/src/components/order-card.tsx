@@ -1,13 +1,15 @@
 import React from "react";
 import { Pressable, View } from "react-native";
-import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { Badge, Txt, colors } from "@/components/ui";
 import { Photo } from "@/components/photo";
 import { minutesAgo, money, time } from "@/lib/format";
 import { img } from "@/lib/images";
 import { stageStyle } from "@/lib/theme";
-import { NEXT_STAGE, useStore, type Order } from "@/lib/store";
+import { NEXT_STAGE, type Order } from "@/lib/store";
+import { kmLabel } from "@/lib/directions";
+import { StepButton } from "@/components/step-button";
+import { useSecondsLeft } from "@/components/order-request";
 
 /**
  * The reference's order card: a status chip and the order id on the first row,
@@ -62,20 +64,6 @@ function AmountColumn({ order }: { order: Order }) {
   );
 }
 
-/** The 20-second window the reference prints on the Accept button. */
-function useOfferCountdown(active: boolean, seconds = 20) {
-  const [left, setLeft] = React.useState(seconds);
-
-  React.useEffect(() => {
-    if (!active) return;
-    setLeft(seconds);
-    const timer = setInterval(() => setLeft((n) => (n > 0 ? n - 1 : 0)), 1000);
-    return () => clearInterval(timer);
-  }, [active, seconds]);
-
-  return left;
-}
-
 export function OrderCard({
   order,
   showId = true,
@@ -87,23 +75,9 @@ export function OrderCard({
   onPress?: () => void;
   className?: string;
 }) {
-  const router = useRouter();
-  const { advance, reject } = useStore();
   const stage = stageStyle[order.stage];
-  const next = NEXT_STAGE[order.stage];
   const isOffer = order.stage === "offered";
-  const secondsLeft = useOfferCountdown(isOffer);
-
-  /*
-   * Collecting and delivering need the other party's code, so from a list
-   * this button opens the order rather than claiming the step.
-   *
-   * It used to call advance for every stage. "Picked Up Order" changed the
-   * stage locally and the next refresh put it back; "Confirm Delivery" asked
-   * the server to close an unverified order, which it refuses — so the order
-   * reappeared in the list and the tap looked like it had done nothing.
-   */
-  const needsHandover = order.stage === "at_restaurant" || order.stage === "at_customer";
+  const secondsLeft = useSecondsLeft(order.expiresAt);
 
   return (
     <View
@@ -122,11 +96,11 @@ export function OrderCard({
         <Badge label={stage.short} tone={stage.tone} />
         {showId && (
           <Txt size="tiny" tone="muted" className="flex-1" numberOfLines={1}>
-            Order ID: #{order.id}
+            Order ID: #{order.number}
           </Txt>
         )}
         <Txt size="tiny" weight="semibold" tone="brand">
-          {minutesAgo(order.placedAt)}
+          {isOffer && secondsLeft !== null ? `${secondsLeft}s left` : minutesAgo(order.placedAt)}
         </Txt>
         {onPress && (
           <Ionicons name="chevron-forward" size={15} color={colors.ink.faint} />
@@ -149,47 +123,19 @@ export function OrderCard({
 
           <Route from={order.restaurant.address} to={order.customer.address} />
 
-          <Txt size="tiny" weight="semibold" className="mt-2">
-            {order.distanceKm} km{" "}
-            <Txt size="tiny" tone="muted">
-              • {order.minutes} mins distance
+          {order.distanceKm > 0 && (
+            <Txt size="tiny" weight="semibold" className="mt-2">
+              {kmLabel(order.distanceKm)} delivery
             </Txt>
-          </Txt>
+          )}
         </View>
 
         <AmountColumn order={order} />
       </View>
 
-      {next && (
-        <View className="mt-3.5 flex-row gap-3">
-          {isOffer && (
-            <Pressable
-              onPress={() => reject(order.id)}
-              style={{ borderColor: colors.brand[500] }}
-              className="h-12 flex-1 flex-row items-center justify-center gap-1.5 rounded-tile border bg-white active:opacity-70"
-            >
-              <Ionicons name="close" size={17} color={colors.brand[500]} />
-              <Txt weight="bold" tone="brand">
-                Reject
-              </Txt>
-            </Pressable>
-          )}
-          <Pressable
-            onPress={() =>
-              needsHandover
-                ? router.push(`/order/${order.id}`)
-                : advance(order.id, next.to)
-            }
-            style={{ backgroundColor: colors.green[700] }}
-            className={`h-12 flex-row items-center justify-center gap-1.5 rounded-tile active:opacity-80 ${
-              isOffer ? "flex-[1.35]" : "flex-1"
-            }`}
-          >
-            <Ionicons name="checkmark" size={17} color="#ffffff" />
-            <Txt weight="bold" tone="white">
-              {isOffer ? `Accept Order (${secondsLeft}s)` : next.label}
-            </Txt>
-          </Pressable>
+      {NEXT_STAGE[order.stage] && (
+        <View className="mt-3.5">
+          <StepButton order={order} />
         </View>
       )}
     </View>
@@ -223,7 +169,7 @@ export function OrderRow({
 
       <View className="min-w-0 flex-1">
         <Txt size="tiny" tone="muted" numberOfLines={1}>
-          Order ID: #{order.id}
+          Order ID: #{order.number}
         </Txt>
         <Txt weight="bold" className="mt-0.5" numberOfLines={1}>
           {order.restaurant.name}
@@ -237,9 +183,11 @@ export function OrderRow({
 
         {!done && <Route from={order.restaurant.address} to={order.customer.address} />}
 
-        <Txt size="tiny" tone="muted" className="mt-1.5">
-          {order.distanceKm} km • {order.minutes} mins distance
-        </Txt>
+        {order.distanceKm > 0 && (
+          <Txt size="tiny" tone="muted" className="mt-1.5">
+            {kmLabel(order.distanceKm)} delivery
+          </Txt>
+        )}
       </View>
 
       <View className="w-[104px] items-end gap-1">

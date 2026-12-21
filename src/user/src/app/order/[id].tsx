@@ -1,6 +1,6 @@
 import React from "react";
 import { ActivityIndicator, Alert, Linking, Pressable, ScrollView, TextInput, View } from "react-native";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
@@ -9,7 +9,6 @@ import {
   Divider,
   EmptyState,
   IconTile,
-  Rating,
   StageTrack,
   Thumb,
   Txt,
@@ -17,7 +16,6 @@ import {
   colors,
 } from "@/components/ui";
 import { ScreenHeader, HeaderAction } from "@/components/screen-header";
-import { RouteMap } from "@/components/map";
 import { Photo } from "@/components/photo";
 import { photoUri } from "@/lib/images";
 import { accents, categoryTint } from "@/lib/theme";
@@ -26,7 +24,7 @@ import { BillLines } from "@/components/bill";
 import { addressTypeStyle } from "@/lib/data";
 import { LiveMap, type Coordinate } from "@/components/live-map";
 import { api } from "@/lib/api";
-import { useStore } from "@/lib/store";
+import { useStore, type PlacedOrder } from "@/lib/store";
 import { KeyboardScroll } from "@/components/keyboard";
 
 /**
@@ -53,7 +51,15 @@ const SUPPORT_TOPICS = [
 export default function OrderDetailScreen() {
   const { id, placed } = useLocalSearchParams<{ id: string; placed?: string }>();
   const router = useRouter();
-  const { addLine, addresses, cancelOrder, dishById, orders, restaurantById } = useStore();
+  const { orders, reloadAuthedData } = useStore();
+
+  // The server's copy: the status now, and - for an order placed a moment ago
+  // - the restaurant's address and number, which the app's own copy lacks.
+  useFocusEffect(
+    React.useCallback(() => {
+      void reloadAuthedData();
+    }, [reloadAuthedData])
+  );
 
   const order = orders.find((o) => o.id === id);
 
@@ -71,6 +77,18 @@ export default function OrderDetailScreen() {
     );
   }
 
+  return <OrderDetail key={order.id} order={order} justPlaced={placed === "1"} />;
+}
+
+/**
+ * The page itself. Apart from the lookup above so that opening an order before
+ * the list has loaded (from a notification, say) does not change how many
+ * hooks run between one render and the next, which crashed the screen.
+ */
+function OrderDetail({ order, justPlaced }: { order: PlacedOrder; justPlaced: boolean }) {
+  const router = useRouter();
+  const { addLine, addresses, cancelOrder, dishById, restaurantById } = useStore();
+
   /**
    * The live picture, on this screen rather than one tap away.
    *
@@ -87,12 +105,13 @@ export default function OrderDetailScreen() {
     route: Coordinate[];
     riderInfo?: { name?: string; phone?: string; vehicleNumber?: string } | null;
   }>({ route: [] });
+  const [trackLoading, setTrackLoading] = React.useState(true);
 
   const finished = order.status === "Delivered" || order.status === "Cancelled";
 
   React.useEffect(() => {
-    if (finished) return;
     let stopped = false;
+    let timer: ReturnType<typeof setInterval> | undefined;
 
     const pull = async () => {
       try {
@@ -106,13 +125,18 @@ export default function OrderDetailScreen() {
           route: d.routeCoordinates ?? [],
           riderInfo: d.riderInfo ?? null,
         });
+        // A finished order still needs its map and its rider's name, but only
+        // once: nothing about it will move again.
+        if (finished) clearInterval(timer);
       } catch {
         // The last known positions stay on screen; the next poll is soon.
+      } finally {
+        if (!stopped) setTrackLoading(false);
       }
     };
 
+    timer = setInterval(pull, 8000);
     pull();
-    const timer = setInterval(pull, 8000);
     return () => {
       stopped = true;
       clearInterval(timer);
@@ -137,7 +161,6 @@ export default function OrderDetailScreen() {
       ? { label: "Delivery address", type: "Other" as const, line: order.deliveryTo.line, city: order.deliveryTo.city, phone: "" }
       : null;
   const addressStyle = address ? addressTypeStyle[address.type] : null;
-  const justPlaced = placed === "1";
 
   const delivered = order.status === "Delivered";
 
@@ -225,19 +248,20 @@ export default function OrderDetailScreen() {
 
   const stageIndex = delivered
     ? STAGES.length - 1
-    : Math.max(0, STAGES.findIndex((s) => s.key === order.status));
+    : order.status === "Ready"
+      ? 1
+      : Math.max(0, STAGES.findIndex((s) => s.key === order.status));
 
-  const placedMs = new Date(order.placedAt).getTime();
-  const stages = STAGES.map((stage, index) => ({
-    label: stage.label,
-    icon: stage.icon,
-    time:
-      index <= stageIndex
-        ? index === STAGES.length - 1 && order.deliveredAt
-          ? time(order.deliveredAt)
-          : time(new Date(placedMs + index * 9 * 60_000))
-        : undefined,
-  }));
+  // The times the server recorded. These were made up, nine minutes apart
+  // from the moment of ordering; a stop with no record now shows none.
+  const stages = STAGES.map((stage, index) => {
+    const at = index === 0 ? (order.reachedAt?.[stage.key] ?? order.placedAt) : order.reachedAt?.[stage.key];
+    return {
+      label: stage.label,
+      icon: stage.icon,
+      time: index <= stageIndex && at ? time(at) : undefined,
+    };
+  });
 
   const itemCount = order.lines.reduce((sum, l) => sum + l.quantity, 0);
 
@@ -286,8 +310,6 @@ export default function OrderDetailScreen() {
     <SafeAreaView edges={["top"]} className="flex-1 bg-surface">
       <ScreenHeader
         title="Order Details"
-        subtitle={`Order ID: ${order.code}`}
-        subtitleIcon="copy-outline"
         onBack={() => (justPlaced ? router.replace("/orders") : router.back())}
         right={
           <HeaderAction
@@ -300,6 +322,22 @@ export default function OrderDetailScreen() {
       />
 
       <KeyboardScroll showsVerticalScrollIndicator={false} contentContainerClassName="pb-10">
+        {/* The order's number, big enough to read out at the door. The last
+            six characters are what people actually compare. */}
+        {!!order.code && (
+          <View className="mx-4 mb-3 mt-1" accessible accessibilityLabel={`Order ID ${order.code}`}>
+            <Txt size="sm" tone="muted">
+              Order ID
+            </Txt>
+            <Txt size="xl" weight="bold" selectable>
+              {order.code.slice(0, -6)}
+              <Txt size="3xl" weight="bold" tone="brand">
+                {order.code.slice(-6)}
+              </Txt>
+            </Txt>
+          </View>
+        )}
+
         {/* Status */}
         <Card className="mx-4 mt-1 p-4">
           <View className="flex-row items-start gap-3">
@@ -370,7 +408,7 @@ export default function OrderDetailScreen() {
           </Pressable>
         )}
 
-        {/* Restaurant */}
+        {/* Restaurant: who is cooking it, where, and a way to ring them. */}
         <Card className="mx-4 mt-4 flex-row items-center gap-3 p-3">
           <Photo
             uri={photoUri(restaurant, 220)}
@@ -379,81 +417,28 @@ export default function OrderDetailScreen() {
             radius={10}
             tint={categoryTint(1)}
           />
-          <Pressable
-            onPress={() => router.push(`/restaurant/${order.restaurantId}`)}
-            className="min-w-0 flex-1 active:opacity-70"
-          >
-            <View className="flex-row items-center gap-1">
-              <Txt weight="bold" numberOfLines={2} className="min-w-0 flex-shrink">
-                {restaurantName}
-              </Txt>
-              <Ionicons name="chevron-forward" size={14} color={colors.ink.default} />
-            </View>
-            {!!restaurant?.cuisines?.length && (
-              <Txt size="tiny" tone="muted" numberOfLines={1}>
-                {restaurant.cuisines.join(", ")}
-              </Txt>
-            )}
-            {restaurant && (
-              <View className="mt-1 flex-row items-center gap-2">
-                <Rating value={restaurant.rating ?? 0} />
-                <View className="h-3 w-px bg-line" />
-                <Txt size="tiny" tone="muted">
-                  {restaurant.etaMinutes[0]}-{restaurant.etaMinutes[1]} mins
-                </Txt>
-              </View>
-            )}
-          </Pressable>
-          <Pressable
-            onPress={() => router.push(`/restaurant/${order.restaurantId}`)}
-            className="h-10 items-center justify-center rounded-tile border border-brand-500 px-3 active:opacity-70"
-          >
-            <Txt size="sm" weight="bold" tone="brand">
-              View Menu
+          <View className="min-w-0 flex-1">
+            <Txt weight="bold" numberOfLines={2}>
+              {restaurantName}
             </Txt>
-          </Pressable>
-        </Card>
-
-        {/* Where the food is coming from: name, address, contact. */}
-        <Card className="mx-4 mt-4 p-3">
-          <Txt weight="bold" className="mb-2">
-            Restaurant Details
-          </Txt>
-          <View className="gap-2">
-            <View className="flex-row items-start gap-2.5">
-              <Ionicons name="storefront-outline" size={16} color={colors.ink.muted} />
-              <Txt size="sm" className="flex-1">
-                {restaurantName}
-              </Txt>
-            </View>
-            <View className="flex-row items-start gap-2.5">
-              <Ionicons name="location-outline" size={16} color={colors.ink.muted} />
-              <Txt size="sm" tone="soft" className="flex-1">
-                {restaurantAddress || "Address not available"}
-              </Txt>
-            </View>
-            <View className="flex-row items-center gap-2.5">
-              <Ionicons name="call-outline" size={16} color={colors.ink.muted} />
-              <Txt size="sm" tone="soft" className="flex-1">
-                {restaurantPhone || "Contact number not available"}
-              </Txt>
-              {!!restaurantPhone && (
-                <Pressable
-                  onPress={() => Linking.openURL(`tel:${restaurantPhone}`)}
-                  className="h-9 flex-row items-center gap-1.5 rounded-tile border border-brand-500 px-3 active:opacity-70"
-                >
-                  <Ionicons name="call" size={14} color={colors.brand[600]} />
-                  <Txt size="tiny" weight="bold" tone="brand">
-                    Call
-                  </Txt>
-                </Pressable>
-              )}
-            </View>
+            <Txt size="tiny" tone="soft" className="mt-0.5">
+              {restaurantAddress || "Address not available"}
+            </Txt>
           </View>
+          {!!restaurantPhone && (
+            <Pressable
+              onPress={() => Linking.openURL(`tel:${restaurantPhone}`)}
+              accessibilityRole="button"
+              accessibilityLabel={`Call ${restaurantName}`}
+              className="h-11 w-11 items-center justify-center rounded-full border border-brand-500 active:opacity-70"
+            >
+              <Ionicons name="call" size={18} color={colors.brand[600]} />
+            </Pressable>
+          )}
         </Card>
 
-        {/* Rider */}
-        {!cancelled && (
+        {/* Rider. A delivered order is never still looking for one. */}
+        {!cancelled && (assignedRider || !delivered) && (
           <Card className="mx-4 mt-4 flex-row items-center gap-3 p-3">
             {assignedRider ? (
               <>
@@ -525,7 +510,8 @@ export default function OrderDetailScreen() {
               route={track.route}
               restaurantLabel={restaurant?.name ?? "Restaurant"}
               destinationLabel="Your Location"
-              progress={delivered ? 1 : 0.55}
+              loading={trackLoading}
+              finished={finished}
             />
             <Pressable
               onPress={() => router.push(`/track/${order.id}`)}

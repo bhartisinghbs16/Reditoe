@@ -23,6 +23,7 @@ import {
 } from "@/lib/payments";
 import { api } from "@/lib/api";
 import { accents } from "@/lib/theme";
+import { currencyExact } from "@/lib/format";
 import { walletTransactions as sampleTransactions } from "@/lib/data";
 import { useStore } from "@/lib/store";
 import { KeyboardScroll } from "@/components/keyboard";
@@ -422,9 +423,19 @@ export default function WalletScreen() {
                     {txn.detail}
                   </Txt>
                 </View>
-                <View className="items-end">
-                  <Txt size="sm" weight="bold" tone={txn.amount >= 0 ? "ok" : "bad"}>
-                    {txn.amount >= 0 ? "+" : "−"} ₹{Math.abs(txn.amount).toFixed(2)}
+                {/* One unbroken word that may not be squeezed. With a space
+                    after the sign, some phones measured the bold text a hair
+                    too narrow, moved the figure to a second line and cut it
+                    off, leaving only the plus. */}
+                <View className="shrink-0 items-end">
+                  <Txt
+                    size="sm"
+                    weight="bold"
+                    tone={txn.amount >= 0 ? "ok" : "bad"}
+                    numberOfLines={1}
+                    style={{ minWidth: 84, textAlign: "right" }}
+                  >
+                    {`${txn.amount >= 0 ? "+" : "−"}${currencyExact(Math.abs(txn.amount))}`}
                   </Txt>
                   <Txt size="micro" tone="muted">
                     {txn.at}

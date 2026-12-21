@@ -54,7 +54,6 @@ export default function RootLayout() {
             <Stack.Screen name="profile" />
             <Stack.Screen name="notifications" />
             <Stack.Screen name="about" />
-            <Stack.Screen name="verify" />
             <Stack.Screen name="signin" options={{ animation: "slide_from_bottom" }} />
             <Stack.Screen name="signup" />
           </Stack>

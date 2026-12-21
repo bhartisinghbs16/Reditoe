@@ -1,6 +1,6 @@
 import React from "react";
 import { TextInput, Pressable, ScrollView, View } from "react-native";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
@@ -17,6 +17,7 @@ import {
 import { ScreenHeader, HeaderIcon } from "@/components/screen-header";
 import { DishImage, SmallDishTile } from "@/components/cards";
 import { BillBreakdown } from "@/components/bill";
+import { OffersStrip } from "@/components/offers-strip";
 import { shadow } from "@/lib/theme";
 import { currency, currencyExact } from "@/lib/format";
 import { useStore } from "@/lib/store";
@@ -31,7 +32,10 @@ import { KeyboardScroll } from "@/components/keyboard";
 export default function CartScreen() {
   const router = useRouter();
   const [notesOpen, setNotesOpen] = React.useState(false);
-  const { appliedOffer, offers, cartRestaurantId, clearCart, destination, dishById, dishesForRestaurant, lines, setQuantity, totals, orderNotes, setOrderNotes } = useStore();
+  const { cartRestaurantId, clearCart, destination, dishById, dishesForRestaurant, lines, refreshOffers, setQuantity, totals, orderNotes, setOrderNotes } = useStore();
+
+  // An offer the restaurant has just made should be here to use.
+  useFocusEffect(refreshOffers);
 
   if (lines.length === 0) {
     return (
@@ -236,32 +240,7 @@ export default function CartScreen() {
         )}
 
         {/* Offers */}
-        <Pressable
-          onPress={() => router.push("/offers")}
-          className="mx-4 mt-6 flex-row items-center gap-3 rounded-card border border-leaf-100 bg-leaf-50 px-3 py-3 active:opacity-80"
-        >
-          <Ionicons name="pricetags-outline" size={24} color={colors.leaf[600]} />
-          <View className="min-w-0 flex-1">
-            <Txt weight="bold" numberOfLines={1}>
-              {appliedOffer ? `${appliedOffer.code} applied` : "Save more with offers"}
-            </Txt>
-            <Txt size="tiny" tone="muted" numberOfLines={1}>
-              {appliedOffer
-                ? totals.couponError
-                  ? `Not applied: ${totals.couponError}`
-                  : `You saved ${currencyExact(totals.discount)} on this order`
-                : offers.length > 0
-                  ? `${offers.length} ${offers.length === 1 ? "offer" : "offers"} for this order`
-                  : "No offers for this order yet"}
-            </Txt>
-          </View>
-          <View className="flex-row items-center gap-0.5 rounded-lg border border-line bg-white px-2.5 py-2">
-            <Txt size="tiny" weight="bold">
-              View offers
-            </Txt>
-            <Ionicons name="chevron-forward" size={13} color={colors.ink.default} />
-          </View>
-        </Pressable>
+        <OffersStrip from="cart" className="mx-4 mt-6" />
 
         {/* Bill */}
         <View className="mt-6 px-4">

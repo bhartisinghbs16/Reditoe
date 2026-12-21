@@ -15,6 +15,7 @@ import {
   colors,
 } from "@/components/ui";
 import { AppBar } from "@/components/screen-header";
+import { PaymentStatements } from "@/components/payment-statements";
 import { PartnerCard } from "@/components/partner-card";
 import { AreaChart, Donut } from "@/components/chart";
 import { money } from "@/lib/format";
@@ -257,6 +258,7 @@ export default function Earnings() {
         <View className="gap-3.5 px-4 pt-3.5">
           <TotalCard />
           <Overview />
+          <PaymentStatements />
           <Breakup />
           <Transactions />
 

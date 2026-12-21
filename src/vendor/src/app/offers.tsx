@@ -1,6 +1,6 @@
 import React from "react";
-import { useRouter } from "expo-router";
-import { Pressable, ScrollView, View } from "react-native";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { Alert, Modal, Pressable, ScrollView, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -34,7 +34,8 @@ type Tab = "active" | "scheduled" | "expired" | "performance";
 const TABS: { id: Tab; label: string; icon: keyof typeof Ionicons.glyphMap }[] = [
   { id: "active", label: "Active", icon: "pricetag-outline" },
   { id: "scheduled", label: "Scheduled", icon: "calendar-outline" },
-  { id: "expired", label: "Expired", icon: "time-outline" },
+  // Ones the vendor switched off as well as ones past their date.
+  { id: "expired", label: "Inactive", icon: "time-outline" },
   { id: "performance", label: "Performance", icon: "bar-chart-outline" },
 ];
 
@@ -80,8 +81,82 @@ function Term({
   );
 }
 
-function OfferCard({ offer }: { offer: Offer }) {
-  const { toggleOffer } = useStore();
+const reasonOf = (error: unknown) =>
+  error instanceof Error ? error.message : "Please check your connection and try again.";
+
+/** One row of a bottom sheet. */
+function SheetRow({
+  icon,
+  label,
+  detail,
+  danger,
+  checked,
+  onPress,
+}: {
+  icon?: keyof typeof Ionicons.glyphMap;
+  label: string;
+  detail?: string;
+  danger?: boolean;
+  checked?: boolean;
+  onPress: () => void;
+}) {
+  const color = danger ? colors.bad.default : colors.ink.default;
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      className="min-h-[52px] flex-row items-center gap-3 rounded-tile px-2 py-2.5 active:bg-surface-sunken"
+    >
+      {icon && <Ionicons name={icon} size={20} color={color} />}
+      <View className="min-w-0 flex-1">
+        <Txt weight="semibold" style={{ color }}>
+          {label}
+        </Txt>
+        {detail && (
+          <Txt size="tiny" tone="muted">
+            {detail}
+          </Txt>
+        )}
+      </View>
+      {checked && <Ionicons name="checkmark" size={18} color={colors.indigo[600]} />}
+    </Pressable>
+  );
+}
+
+function Sheet({
+  title,
+  onClose,
+  children,
+}: {
+  title: string;
+  onClose: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+      <Pressable className="flex-1 justify-end bg-black/40" onPress={onClose}>
+        <Pressable className="rounded-t-panel bg-surface px-4 pb-8 pt-4" onPress={() => {}}>
+          <Txt size="lg" weight="bold" className="mb-2" numberOfLines={1}>
+            {title}
+          </Txt>
+          {children}
+          <Button label="Close" variant="outline" className="mt-3" onPress={onClose} />
+        </Pressable>
+      </Pressable>
+    </Modal>
+  );
+}
+
+function OfferCard({
+  offer,
+  onMenu,
+  onToggle,
+}: {
+  offer: Offer;
+  onMenu: () => void;
+  onToggle: () => void;
+}) {
   const tint = tints[offer.tint];
   const tone =
     offer.status === "Active" ? "ok" : offer.status === "Scheduled" ? "warn" : "neutral";
@@ -121,10 +196,16 @@ function OfferCard({ offer }: { offer: Offer }) {
           <View className="flex-row items-center justify-end gap-1">
             <Toggle
               value={offer.active}
-              onValueChange={() => toggleOffer(offer.id)}
-              accessibilityLabel={`${offer.active ? "Pause" : "Resume"} ${offer.code}`}
+              onValueChange={onToggle}
+              accessibilityLabel={`${offer.active ? "Deactivate" : "Activate"} ${offer.code}`}
             />
-            <IconButton icon="ellipsis-horizontal" tone="bare" size={26} />
+            <IconButton
+              icon="ellipsis-horizontal"
+              tone="bare"
+              size={32}
+              onPress={onMenu}
+              accessibilityLabel={`More options for ${offer.code}`}
+            />
           </View>
 
           {offer.startsIn ? (
@@ -232,16 +313,86 @@ function Performance() {
   );
 }
 
+const KINDS = [
+  { id: "all", label: "All Offers" },
+  { id: "percentage", label: "% off" },
+  { id: "flat", label: "Rs off" },
+] as const;
+
 export default function Offers() {
   const router = useRouter();
-  const { offers, offerStats } = useStore();
+  const { offers, offerStats, toggleOffer, deleteOffer } = useStore();
+  // Set by the create and edit form as it comes back here. `at` makes two
+  // saves in a row two notices, even when they read the same.
+  const { notice, at } = useLocalSearchParams<{ notice?: string; at?: string }>();
   const [tab, setTab] = React.useState<Tab>("active");
   const [query, setQuery] = React.useState("");
+  const [kind, setKind] = React.useState<(typeof KINDS)[number]["id"]>("all");
+  const [choosingKind, setChoosingKind] = React.useState(false);
+  const [menuFor, setMenuFor] = React.useState<string | null>(null);
+  const [message, setMessage] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (!notice) return;
+    setMessage(notice);
+    setTab("active");
+    setQuery("");
+    setKind("all");
+  }, [notice, at]);
+
+  React.useEffect(() => {
+    if (!message) return;
+    const timer = setTimeout(() => setMessage(null), 6000);
+    return () => clearTimeout(timer);
+  }, [message]);
+
+  const menuOffer = offers.find((offer) => offer.id === menuFor) ?? null;
+
+  const readOnly = () =>
+    Alert.alert("Set up by Reditoe", "This offer was created by Reditoe, so only Reditoe can change it.");
+
+  const toggle = async (offer: Offer) => {
+    setMenuFor(null);
+    if (!offer.canManage) return readOnly();
+    try {
+      await toggleOffer(offer.id);
+      setMessage(
+        offer.active
+          ? `${offer.code} is off. Customers no longer see it.`
+          : `${offer.code} is on again.`
+      );
+    } catch (error) {
+      Alert.alert(`Could not update ${offer.code}`, reasonOf(error));
+    }
+  };
+
+  const confirmDelete = (offer: Offer) => {
+    setMenuFor(null);
+    Alert.alert(
+      `Delete ${offer.code}?`,
+      "Customers will no longer be able to use it. This cannot be undone.",
+      [
+        { text: "Keep offer", style: "cancel" },
+        {
+          text: "Delete offer",
+          style: "destructive",
+          onPress: async () => {
+            try {
+              await deleteOffer(offer.id);
+              setMessage(`${offer.code} was deleted.`);
+            } catch (error) {
+              Alert.alert(`Could not delete ${offer.code}`, reasonOf(error));
+            }
+          },
+        },
+      ]
+    );
+  };
 
   const counts = {
     active: offers.filter((o) => o.status === "Active").length,
     scheduled: offers.filter((o) => o.status === "Scheduled").length,
-    expired: offers.filter((o) => o.status === "Expired").length,
+    expired: offers.filter((o) => o.status === "Expired" || o.status === "Inactive").length,
   };
 
   const term = query.trim().toLowerCase();
@@ -252,9 +403,10 @@ export default function Offers() {
         : tab === "scheduled"
           ? offer.status === "Scheduled"
           : tab === "expired"
-            ? offer.status === "Expired"
+            ? offer.status === "Expired" || offer.status === "Inactive"
             : true
     )
+    .filter((offer) => kind === "all" || (kind === "percentage") === offer.terms.percentage)
     .filter((offer) =>
       term
         ? offer.code.toLowerCase().includes(term) ||
@@ -323,6 +475,25 @@ export default function Offers() {
           </View>
         </Card>
 
+        {message && (
+          <View
+            accessibilityLiveRegion="polite"
+            className="mx-4 mt-3 flex-row items-center gap-2.5 rounded-card bg-ok-soft px-3 py-3"
+          >
+            <Ionicons name="checkmark-circle" size={20} color={colors.ok.default} />
+            <Txt size="sm" weight="semibold" className="min-w-0 flex-1">
+              {message}
+            </Txt>
+            <IconButton
+              icon="close"
+              tone="bare"
+              size={28}
+              onPress={() => setMessage(null)}
+              accessibilityLabel="Dismiss message"
+            />
+          </View>
+        )}
+
         {/* One row of four, as in the reference. These wrapped into a 2x2
             block before, which is the "should be side by side" note. */}
         <View className="mt-3 flex-row gap-1.5 px-4">
@@ -381,7 +552,11 @@ export default function Offers() {
                 onChangeText={setQuery}
                 className="flex-1"
               />
-              <SelectButton label="All Offers" className="h-11 w-[118px]" />
+              <SelectButton
+                label={KINDS.find((entry) => entry.id === kind)?.label ?? "All Offers"}
+                onPress={() => setChoosingKind(true)}
+                className="h-11 w-[118px]"
+              />
             </View>
 
             <View className="mt-3 gap-2.5 px-4">
@@ -395,7 +570,14 @@ export default function Offers() {
                   onAction={() => router.push("/offer/new")}
                 />
               ) : (
-                visible.map((offer) => <OfferCard key={offer.code} offer={offer} />)
+                visible.map((offer) => (
+                  <OfferCard
+                    key={offer.id}
+                    offer={offer}
+                    onMenu={() => setMenuFor(offer.id)}
+                    onToggle={() => toggle(offer)}
+                  />
+                ))
               )}
             </View>
           </>
@@ -412,6 +594,63 @@ export default function Offers() {
           className="mx-4 mt-3"
         />
       </ScrollView>
+
+      {menuOffer && (
+        <Sheet title={menuOffer.code} onClose={() => setMenuFor(null)}>
+          {menuOffer.canManage ? (
+            <>
+              <SheetRow
+                icon="create-outline"
+                label="Edit"
+                detail="Change the discount, minimum order or expiry"
+                onPress={() => {
+                  setMenuFor(null);
+                  router.push({ pathname: "/offer/new", params: { id: menuOffer.id } });
+                }}
+              />
+              {menuOffer.status !== "Expired" && (
+                <SheetRow
+                  icon={menuOffer.active ? "pause-circle-outline" : "play-circle-outline"}
+                  label={menuOffer.active ? "Deactivate" : "Activate"}
+                  detail={
+                    menuOffer.active
+                      ? "Hide it from customers. You can turn it on again."
+                      : "Show it to customers again"
+                  }
+                  onPress={() => toggle(menuOffer)}
+                />
+              )}
+              <SheetRow
+                icon="trash-outline"
+                label="Delete"
+                detail="Remove it for good"
+                danger
+                onPress={() => confirmDelete(menuOffer)}
+              />
+            </>
+          ) : (
+            <Txt size="sm" tone="muted">
+              This offer was set up by Reditoe, so only Reditoe can change it.
+            </Txt>
+          )}
+        </Sheet>
+      )}
+
+      {choosingKind && (
+        <Sheet title="Show" onClose={() => setChoosingKind(false)}>
+          {KINDS.map((entry) => (
+            <SheetRow
+              key={entry.id}
+              label={entry.label}
+              checked={entry.id === kind}
+              onPress={() => {
+                setKind(entry.id);
+                setChoosingKind(false);
+              }}
+            />
+          ))}
+        </Sheet>
+      )}
     </SafeAreaView>
   );
 }

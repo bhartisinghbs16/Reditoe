@@ -43,7 +43,7 @@ export function ScreenHeader({
       </Pressable>
 
       <View className="min-w-0 flex-1">
-        {/* Two lines, so long titles like "Secure Delivery Verification" and
+        {/* Two lines, so long titles like "Live Order Tracking" and
             their explanatory subtitles read in full on a phone. */}
         <Txt size="xl" weight="bold" numberOfLines={2}>
           {title}

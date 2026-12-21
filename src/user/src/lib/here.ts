@@ -3,6 +3,7 @@ import { AppState } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Location from "expo-location";
 import { requestLocationWithDisclosure } from "./location-permission";
+import { locate } from "./locate";
 
 /**
  * Where the customer is, kept current while the app is open.
@@ -27,8 +28,12 @@ import { requestLocationWithDisclosure } from "./location-permission";
 
 const ASKED_KEY = "reditoe.location.asked";
 
-/** Far enough that the area name could plausibly have changed. */
-const MOVED_METRES = 200;
+/**
+ * How far the customer moves before the pin follows. An order can be sent to
+ * this very point, so it has to stay at the door: at 200 m the rider was sent
+ * to where the customer had been, two streets away.
+ */
+const MOVED_METRES = 40;
 
 export interface Here {
   latitude: number;
@@ -90,16 +95,13 @@ export function useHere(enabled = true) {
     };
 
     const read = async () => {
-      const position = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.Balanced,
+      // The first answer fills the header at once; the last is the exact one.
+      const fix = await locate((first) => {
+        if (cancelled) return;
+        setHere((current) => current ?? { latitude: first.latitude, longitude: first.longitude });
       }).catch(() => null);
-      if (cancelled || !position) return;
-      const point = {
-        latitude: position.coords.latitude,
-        longitude: position.coords.longitude,
-      };
-      setHere((current) => current ?? point);
-      const described = await describe(point);
+      if (cancelled || !fix) return;
+      const described = await describe({ latitude: fix.latitude, longitude: fix.longitude });
       if (!cancelled) setHere(described);
     };
 
@@ -112,7 +114,7 @@ export function useHere(enabled = true) {
         // Movement, rather than a timer: a customer sitting still does not
         // need their position recomputed every few seconds.
         watcher = await Location.watchPositionAsync(
-          { accuracy: Location.Accuracy.Balanced, distanceInterval: MOVED_METRES },
+          { accuracy: Location.Accuracy.High, distanceInterval: MOVED_METRES },
           (position) => {
             if (cancelled) return;
             void describe({

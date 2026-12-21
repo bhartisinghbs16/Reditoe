@@ -1,6 +1,6 @@
 import React from "react";
 import { Pressable, ScrollView, TextInput, View } from "react-native";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Card, IconTile, SectionHead, Txt, colors } from "@/components/ui";
@@ -8,7 +8,7 @@ import { HeaderAction } from "@/components/screen-header";
 import { LinearGradient } from "@/components/photo";
 import { offerGroups, offerSteps } from "@/lib/data";
 import { accents } from "@/lib/theme";
-import { currency, date } from "@/lib/format";
+import { currency, currencyExact, date } from "@/lib/format";
 import { useStore } from "@/lib/store";
 import type { Offer } from "@/lib/data";
 
@@ -22,11 +22,14 @@ import type { Offer } from "@/lib/data";
 function CouponTicket({
   offer,
   applied,
+  short = 0,
   onApply,
   onRemove,
 }: {
   offer: Offer;
   applied: boolean;
+  /** Rupees still to add before it can be used; 0 when it can be. */
+  short?: number;
   onApply: () => void;
   onRemove: () => void;
 }) {
@@ -94,25 +97,39 @@ function CouponTicket({
           </View>
 
           <Txt size="micro" tone="muted" className="mt-1.5">
-            Valid till {date(offer.expiresOn)}
+            {[
+              offer.minOrder > 0 ? `Min. order ${currency(offer.minOrder)}` : "No minimum order",
+              offer.kind === "percent" && offer.maxDiscount
+                ? `up to ${currency(offer.maxDiscount)} off`
+                : null,
+              `valid till ${date(offer.expiresOn)}`,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
           </Txt>
+          {short > 0 ? (
+            <Txt size="tiny" weight="bold" tone="brand" className="mt-1">
+              Add {currencyExact(short)} more to use this
+            </Txt>
+          ) : null}
         </View>
 
-        <View className="items-end gap-2">
-          <Pressable
-            onPress={applied ? onRemove : onApply}
-            className={`h-9 items-center justify-center rounded-tile border px-4 active:opacity-70 ${
-              applied ? "border-leaf-600 bg-leaf-50" : "border-brand-500 bg-white"
-            }`}
-          >
-            <Txt size="sm" weight="bold" tone={applied ? "ok" : "brand"}>
-              {applied ? "Applied" : "Apply"}
-            </Txt>
-          </Pressable>
-          <Txt size="micro" weight="semibold" tone="info">
-            T&C
+        <Pressable
+          onPress={applied ? onRemove : onApply}
+          disabled={short > 0 && !applied}
+          accessibilityLabel={`${applied ? "Remove" : "Apply"} ${offer.code}`}
+          className={`h-9 items-center justify-center rounded-tile border px-4 active:opacity-70 ${
+            applied
+              ? "border-leaf-600 bg-leaf-50"
+              : short > 0
+                ? "border-line bg-white opacity-50"
+                : "border-brand-500 bg-white"
+          }`}
+        >
+          <Txt size="sm" weight="bold" tone={applied ? "ok" : short > 0 ? "muted" : "brand"}>
+            {applied ? "Applied" : "Apply"}
           </Txt>
-        </View>
+        </Pressable>
       </View>
     </View>
   );
@@ -120,15 +137,44 @@ function CouponTicket({
 
 export default function OffersScreen() {
   const router = useRouter();
-  const { applyOffer, appliedOffer, itemCount, offers } = useStore();
+  const { applyOffer, appliedOffer, itemCount, lockedOffers, offers, refreshOffers } = useStore();
+  // Which screen opened this one, when it was not the tab bar.
+  const { from } = useLocalSearchParams<{ from?: string }>();
   const [group, setGroup] = React.useState<string>("all");
   const [code, setCode] = React.useState("");
+  const [codeProblem, setCodeProblem] = React.useState<string | null>(null);
 
-  const shown = offers.filter((offer) => group === "all" || offer.group === group);
+  useFocusEffect(refreshOffers);
+
+  const inGroup = (offer: Offer) => group === "all" || offer.group === group;
+  const shown = offers.filter(inGroup);
+  const locked = lockedOffers.filter((entry) => inGroup(entry.offer));
 
   const apply = (offer: Offer) => {
     applyOffer(offer);
-    if (itemCount > 0) router.push("/cart");
+    if (itemCount === 0) return;
+    if (from === "checkout") router.dismissTo("/checkout");
+    else if (from === "cart") router.dismissTo("/cart");
+    else router.push("/cart");
+  };
+
+  const applyCode = () => {
+    const typed = code.trim().toLowerCase();
+    if (!typed) return;
+    const match = offers.find((o) => o.code.toLowerCase() === typed);
+    if (match) {
+      setCodeProblem(null);
+      apply(match);
+      return;
+    }
+    const waiting = lockedOffers.find((entry) => entry.offer.code.toLowerCase() === typed);
+    setCodeProblem(
+      waiting
+        ? `Add ${currencyExact(waiting.short)} more to your cart to use ${waiting.offer.code}.`
+        : itemCount === 0
+          ? "Add a dish to your cart first, then apply the code."
+          : "This code cannot be used on this order. Check the spelling, or pick an offer below."
+    );
   };
 
   return (
@@ -158,7 +204,10 @@ export default function OffersScreen() {
             </Txt>
             <TextInput
               value={code}
-              onChangeText={setCode}
+              onChangeText={(next) => {
+                setCode(next);
+                setCodeProblem(null);
+              }}
               placeholder="Enter code here"
               placeholderTextColor={colors.ink.faint}
               autoCapitalize="characters"
@@ -166,12 +215,7 @@ export default function OffersScreen() {
             />
           </View>
           <Pressable
-            onPress={() => {
-              const match = offers.find(
-                (o) => o.code.toLowerCase() === code.trim().toLowerCase()
-              );
-              if (match) apply(match);
-            }}
+            onPress={applyCode}
             className="h-11 items-center justify-center rounded-tile border border-brand-500 px-5 active:opacity-70"
           >
             <Txt weight="bold" tone="brand">
@@ -179,6 +223,12 @@ export default function OffersScreen() {
             </Txt>
           </Pressable>
         </Card>
+
+        {codeProblem ? (
+          <Txt size="tiny" weight="semibold" tone="bad" className="mx-5 mt-2">
+            {codeProblem}
+          </Txt>
+        ) : null}
 
         {/* Categories */}
         <Card className="mx-4 mt-4 px-1 py-3">
@@ -222,7 +272,7 @@ export default function OffersScreen() {
           className="mb-3 mt-6 px-4"
         />
 
-        {shown.length === 0 && (
+        {shown.length === 0 && locked.length === 0 && (
           <Txt size="sm" tone="muted" className="mx-4 mb-2">
             {itemCount > 0
               ? "No offers apply to this order yet. Offers for this restaurant, and coupons issued to you, appear here when the order qualifies."
@@ -234,6 +284,17 @@ export default function OffersScreen() {
           <CouponTicket
             key={offer.id}
             offer={offer}
+            applied={appliedOffer?.id === offer.id}
+            onApply={() => apply(offer)}
+            onRemove={() => applyOffer(null)}
+          />
+        ))}
+
+        {locked.map(({ offer, short }) => (
+          <CouponTicket
+            key={offer.id}
+            offer={offer}
+            short={short}
             applied={appliedOffer?.id === offer.id}
             onApply={() => apply(offer)}
             onRemove={() => applyOffer(null)}

@@ -1,6 +1,6 @@
 import React from "react";
 import { View } from "react-native";
-import { RouteMap } from "@/components/map";
+import { MapPlaceholder } from "@/components/map";
 import { Txt } from "@/components/ui";
 import {
   valid,
@@ -20,7 +20,7 @@ import {
  * with a dot moved along it by a `progress` number. It ignored the rider's
  * real position entirely, which is why the tracking screen looked the same
  * whatever the rider was doing. It now loads Google's map and puts the
- * kitchen, the customer and the rider on it, and falls back to the drawing
+ * kitchen, the customer and the rider on it, and says the map is unavailable
  * only when there is no map key or no usable coordinate.
  *
  * Metro picks this file for web and live-map.native.tsx everywhere else; the
@@ -75,7 +75,7 @@ export function LiveMap({
   restaurantLabel = "Restaurant",
   destinationLabel = "Your location",
   etaLabel,
-  progress = 0.5,
+  loading,
 }: LiveMapProps) {
   const holder = React.useRef<HTMLDivElement | null>(null);
   const [failed, setFailed] = React.useState(false);
@@ -157,12 +157,7 @@ export function LiveMap({
   if (!drawable) {
     return (
       <View>
-        <RouteMap
-          height={height}
-          progress={progress}
-          restaurantLabel={restaurantLabel}
-          destinationLabel={destinationLabel}
-        />
+        <MapPlaceholder height={height} loading={loading} />
         {MAPS_KEY === "" && (
           <Txt size="micro" tone="muted" className="mt-1 px-1">
             Live map unavailable — no map key is configured for this build.

@@ -61,7 +61,6 @@ export default function AccountScreen() {
     { icon: "receipt-outline" as const, accent: "blue" as const, label: "Payments & Refunds", href: "/payments" },
     { icon: "swap-horizontal-outline" as const, accent: "orange" as const, label: "Returns & Refunds", href: "/refunds" },
     { icon: "pricetags-outline" as const, accent: "green" as const, label: "Offers & Coupons", href: "/offers" },
-    { icon: "shield-outline" as const, accent: "red" as const, label: "Secure Delivery Verification", href: "/verify" },
     { icon: "log-in-outline" as const, accent: "teal" as const, label: signedIn ? "Switch account" : "Sign in / Create account", href: "/signin" },
     { icon: "information-circle-outline" as const, accent: "purple" as const, label: "About Reditoe", href: "/about" },
   ];

@@ -342,8 +342,8 @@ function shortDate(value: string | Date | undefined) {
 
 /**
  * A coupon carries dates, not a status, so the three tabs the Offers screen
- * shows are derived here: scheduled before it starts, expired after it ends or
- * once switched off, active in between.
+ * shows are derived here: expired after it ends, inactive while switched off,
+ * scheduled before it starts, active in between.
  */
 export function toOffer(raw: any, index: number): Offer {
   const start = raw?.startDate ? new Date(raw.startDate) : null;
@@ -351,8 +351,14 @@ export function toOffer(raw: any, index: number): Offer {
   const now = Date.now();
 
   const scheduled = !!start && start.getTime() > now;
-  const expired = (!!end && end.getTime() < now) || raw?.isActive === false;
-  const status: Offer["status"] = scheduled ? "Scheduled" : expired ? "Expired" : "Active";
+  const expired = !!end && end.getTime() < now;
+  const status: Offer["status"] = expired
+    ? "Expired"
+    : raw?.isActive === false
+      ? "Inactive"
+      : scheduled
+        ? "Scheduled"
+        : "Active";
 
   const percentage = (raw?.discountType ?? raw?.type) === "percentage";
   const value = Number(raw?.discountValue ?? 0);
@@ -390,6 +396,16 @@ export function toOffer(raw: any, index: number): Offer {
     tint: OFFER_TINTS[index % OFFER_TINTS.length],
     startsIn,
     active: raw?.isActive !== false,
+    // An older server does not say; it refuses what is not the vendor's.
+    canManage: raw?.canManage !== false,
+    terms: {
+      percentage,
+      value,
+      maxDiscount: Number(raw?.maxDiscountAmount ?? raw?.maxDiscount) || null,
+      endDate: end ? end.toISOString() : null,
+      description: raw?.description ?? "",
+      issued: (raw?.assignedUsers?.length ?? 0) > 0,
+    },
   };
 }
 

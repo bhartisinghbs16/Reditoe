@@ -8,8 +8,9 @@ import React, {
   useMemo,
   useState,
 } from "react";
+import { AppState } from "react-native";
 import { ApiError, api } from "@/lib/api";
-import { startSharing, stopSharing } from "@/lib/location-share";
+import { sharingOrderId, startSharing, stopSharing } from "@/lib/location-share";
 import { startDutyLocation, stopDutyLocation } from "@/lib/duty-location";
 import {
   toDocuments,
@@ -18,7 +19,6 @@ import {
   toEarningsTotals,
   toPayoutTotals,
   toPayouts,
-  toRecentScans,
   toTransactions,
   type Payout as LivePayout,
   type RiderDocument as LiveDocument,
@@ -26,6 +26,7 @@ import {
 import { useSession } from "@/lib/session";
 import type { PhotoKey } from "@/lib/images";
 import type { TripStage } from "@/lib/theme";
+import { toPoint, type Point } from "@/lib/directions";
 
 /**
  * Rider state.
@@ -42,43 +43,53 @@ import type { TripStage } from "@/lib/theme";
 export type { TripStage };
 
 export interface Order {
+  /** The server's id: what every request and link uses. */
   id: string;
+  /** The reference people read, e.g. AAA116. */
+  number: string;
   stage: TripStage;
-  restaurant: { name: string; address: string; phone: string };
-  customer: { name: string; address: string; phone: string };
+  restaurant: { name: string; address: string; phone: string; at: Point | null };
+  customer: { name: string; address: string; phone: string; at: Point | null };
+  /** The restaurant has marked it ready, so it can be collected. */
+  ready: boolean;
+  /** Given to this rider by the admin rather than offered around. */
+  assigned: boolean;
+  /** When an offer runs out, on this phone's clock. Null when it does not. */
+  expiresAt: number | null;
+  /** Changes each time the same order is offered again. */
+  round: string;
+  /** From the rider to the restaurant, while the order is on offer. */
+  pickupKm: number | null;
+  /** When each step was recorded. */
+  times: { accepted?: string; pickedUp?: string; onTheWay?: string; delivered?: string };
   photo: PhotoKey;
   /** What the customer is paying for the food. */
   amount: number;
-  /** What the rider earns for the trip. */
+  /** What the rider earns for the trip, after commission. */
   payout: number;
   payment: "COD" | "Online Paid";
   /** The reference prints "COD — Not Allowed" on prepaid orders. */
   codAllowed: boolean;
+  /** Restaurant to customer. */
   distanceKm: number;
-  minutes: number;
   placedAt: string;
   deliveredAt?: string;
-  /** Handed over against this code — the customer reads it out. */
-  dropCode: string;
 }
 
 /**
  * Each stage maps to exactly one button, so there is never a question of what
- * to tap next.
+ * to tap next. The server refuses a step taken out of turn.
  */
 export const NEXT_STAGE: Partial<Record<TripStage, { to: TripStage; label: string }>> = {
   offered: { to: "accepted", label: "Accept Order" },
-  accepted: { to: "at_restaurant", label: "Reached Restaurant" },
-  at_restaurant: { to: "picked_up", label: "Picked Up Order" },
-  // The order is already "on the way" the moment the pickup is verified, so
-  // this button is the rider saying they have arrived, not that they have set off.
-  picked_up: { to: "at_customer", label: "Reached Location" },
+  accepted: { to: "picked_up", label: "Pickup Done" },
+  picked_up: { to: "at_customer", label: "On the Way" },
   at_customer: { to: "delivered", label: "Confirm Delivery" },
 };
 
 /** Which end of the trip the rider is working — drives the map/contact card. */
 export function legFor(stage: TripStage): "pickup" | "drop" | "done" {
-  if (stage === "offered" || stage === "accepted" || stage === "at_restaurant") return "pickup";
+  if (stage === "offered" || stage === "accepted") return "pickup";
   if (stage === "delivered" || stage === "cancelled") return "done";
   return "drop";
 }
@@ -129,137 +140,6 @@ export const performance = [
   { icon: "time" as const, tint: "blue" as const, value: "98%", label: "On-time Delivery", note: "Excellent" },
   { icon: "star" as const, tint: "amber" as const, value: "4.8", label: "Customer Rating", note: "Excellent" },
   { icon: "shield-checkmark" as const, tint: "violet" as const, value: "0", label: "Cancellation", note: "Excellent" },
-];
-
-/* ── Orders ─────────────────────────────────────────────────────────────── */
-
-const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
-
-const seedOrders: Order[] = [
-  {
-    id: "RDT789456",
-    stage: "offered",
-    restaurant: {
-      name: "Punjabi Tadka",
-      address: "Tirupati Railway Station, Tirupati",
-      phone: "+91 87700 41122",
-    },
-    customer: {
-      name: "Ramesh Kumar",
-      address: "Leela Mahal Circle, Tirupati",
-      phone: "+91 98765 43210",
-    },
-    photo: "burger",
-    amount: 245,
-    payout: 62,
-    payment: "COD",
-    codAllowed: false,
-    distanceKm: 2.6,
-    minutes: 18,
-    placedAt: minutesAgo(2),
-    dropCode: "4417",
-  },
-  {
-    id: "RDT789123",
-    stage: "picked_up",
-    restaurant: {
-      name: "Domino's Pizza",
-      address: "Renigunta Road, Tirupati",
-      phone: "+91 87700 22331",
-    },
-    customer: {
-      name: "Anitha Reddy",
-      address: "Leela Mahal Circle, Tirupati",
-      phone: "+91 99887 66554",
-    },
-    photo: "noodles",
-    amount: 356,
-    payout: 74,
-    payment: "Online Paid",
-    codAllowed: false,
-    distanceKm: 3.5,
-    minutes: 22,
-    placedAt: minutesAgo(20),
-    dropCode: "8290",
-  },
-  {
-    id: "RDT788987",
-    stage: "at_customer",
-    restaurant: {
-      name: "Paradise Biryani",
-      address: "Korramenugunta, Tirupati",
-      phone: "+91 87700 55667",
-    },
-    customer: {
-      name: "Karthik Pillai",
-      address: "Kapila Theertham Road, Tirupati",
-      phone: "+91 90000 12345",
-    },
-    photo: "biryani",
-    amount: 475,
-    payout: 88,
-    payment: "Online Paid",
-    codAllowed: false,
-    distanceKm: 4.1,
-    minutes: 28,
-    placedAt: minutesAgo(10),
-    dropCode: "5521",
-  },
-];
-
-const seedHistory: Order[] = [
-  {
-    id: "RDT788501",
-    stage: "delivered",
-    restaurant: {
-      name: "Hotel Saravana Bhavan",
-      address: "Gandhi Road, Tirupati",
-      phone: "",
-    },
-    customer: { name: "Divya Menon", address: "Air Bypass Road, Tirupati", phone: "" },
-    photo: "idli",
-    amount: 198,
-    payout: 52,
-    payment: "Online Paid",
-    codAllowed: false,
-    distanceKm: 2.2,
-    minutes: 15,
-    placedAt: minutesAgo(120),
-    deliveredAt: minutesAgo(95),
-    dropCode: "0000",
-  },
-  {
-    id: "RDT788423",
-    stage: "delivered",
-    restaurant: { name: "Hotel Spicy Bites", address: "Kapila Theertham Road", phone: "" },
-    customer: { name: "Suresh Babu", address: "Korramenugunta, Tirupati", phone: "" },
-    photo: "curryBread",
-    amount: 412,
-    payout: 78,
-    payment: "COD",
-    codAllowed: true,
-    distanceKm: 3.8,
-    minutes: 24,
-    placedAt: minutesAgo(180),
-    deliveredAt: minutesAgo(152),
-    dropCode: "0000",
-  },
-  {
-    id: "RDT788310",
-    stage: "delivered",
-    restaurant: { name: "Hotel Biryani House", address: "Renigunta Road, Tirupati", phone: "" },
-    customer: { name: "Lakshmi Devi", address: "Leela Mahal Circle, Tirupati", phone: "" },
-    photo: "thali",
-    amount: 289,
-    payout: 58,
-    payment: "Online Paid",
-    codAllowed: false,
-    distanceKm: 2.9,
-    minutes: 19,
-    placedAt: minutesAgo(240),
-    deliveredAt: minutesAgo(214),
-    dropCode: "0000",
-  },
 ];
 
 /* ── Money ──────────────────────────────────────────────────────────────── */
@@ -608,54 +488,6 @@ export const documents: RiderDocument[] = [
   },
 ];
 
-/* ── Scan ───────────────────────────────────────────────────────────────── */
-
-export const recentScans = [
-  {
-    id: "1",
-    title: "Order Picked Up",
-    who: "Hotel Spicy Bites",
-    at: "28 May 2024, 08:45 PM",
-    kind: "Pickup",
-    tone: "ok" as const,
-    order: "#ORD788945",
-    icon: "bag-handle" as const,
-    tint: "green" as const,
-  },
-  {
-    id: "2",
-    title: "Order Delivered",
-    who: "Ramesh Kumar",
-    at: "28 May 2024, 09:12 PM",
-    kind: "Delivery",
-    tone: "ok" as const,
-    order: "#ORD788945",
-    icon: "person" as const,
-    tint: "blue" as const,
-  },
-  {
-    id: "3",
-    title: "Reached Restaurant",
-    who: "Hotel Biryani House",
-    at: "28 May 2024, 08:25 PM",
-    kind: "Restaurant",
-    tone: "warn" as const,
-    order: "#ORD788123",
-    icon: "storefront" as const,
-    tint: "orange" as const,
-  },
-];
-
-export const scanSummary = {
-  date: "28 May 2024",
-  cells: [
-    { icon: "qr-code" as const, tint: "green" as const, value: "12", label: "Scans" },
-    { icon: "bag-handle" as const, tint: "blue" as const, value: "5", label: "Pickups" },
-    { icon: "checkmark-circle" as const, tint: "green" as const, value: "5", label: "Deliveries" },
-    { icon: "storefront" as const, tint: "orange" as const, value: "2", label: "Restaurant Reached" },
-  ],
-};
-
 /* ── Context ────────────────────────────────────────────────────────────── */
 
 /**
@@ -682,44 +514,59 @@ function toAddress(value: any): string {
   return parts.join(", ");
 }
 
+/** The server's name for each step → the app's. */
+const STAGE: Record<string, TripStage> = {
+  offered: "offered",
+  assigned: "offered",
+  accepted: "accepted",
+  picked_up: "picked_up",
+  on_the_way: "at_customer",
+  delivered: "delivered",
+  cancelled: "cancelled",
+};
+
 /** Backend order → the shape the cards render. Defensive: field names vary. */
 function toOrder(raw: any): Order {
   const pick = (...vals: any[]) => vals.find((v) => v !== undefined && v !== null);
 
-  const backendStage = String(
-    pick(raw?.riderStatus, raw?.deliveryStatus, raw?.status, "offered")
-  ).toLowerCase();
-
-  const stage: TripStage = backendStage.includes("cancel")
-    ? "cancelled"
-    : backendStage.includes("deliver") && !backendStage.includes("out")
-      ? "delivered"
-      : backendStage.includes("out") || backendStage.includes("way")
-        ? "at_customer"
-        : backendStage.includes("pick")
-          ? "picked_up"
-          : backendStage.includes("arriv") || backendStage.includes("restaurant")
-            ? "at_restaurant"
-            : backendStage.includes("accept")
-              ? "accepted"
-              : "offered";
-
+  const stage = STAGE[String(raw?.riderStage)] ?? "offered";
+  const times = raw?.riderStages ?? {};
   const restaurant = pick(raw?.restaurant, raw?.vendor, {}) ?? {};
   const customer = pick(raw?.customer, raw?.user, {}) ?? {};
   const paymentMethod = String(pick(raw?.paymentMethod, "")).toUpperCase();
   const isCod = paymentMethod.includes("COD") || paymentMethod.includes("CASH");
 
   return {
-    id: String(pick(raw?.orderNumber, raw?.orderId, raw?._id, raw?.id, "—")),
+    id: String(pick(raw?.id, raw?._id, "")),
+    number: String(pick(raw?.orderNumber, raw?.orderId, "—")),
     stage,
+    ready: raw?.status === "Ready",
+    assigned: raw?.riderStage === "assigned",
+    // Counted from the seconds the server says are left, so a phone whose
+    // clock is wrong still shows the right countdown.
+    expiresAt:
+      raw?.riderStage === "offered" && raw?.timeLeftSeconds != null
+        ? Date.now() + Number(raw.timeLeftSeconds) * 1000
+        : null,
+    round: String(raw?.dispatchExpiresAt ?? ""),
+    pickupKm:
+      raw?.riderStage === "offered" && raw?.distanceKm != null ? Number(raw.distanceKm) : null,
+    times: {
+      accepted: times.acceptedAt ?? undefined,
+      pickedUp: times.pickedUpAt ?? undefined,
+      onTheWay: times.onTheWayAt ?? undefined,
+      delivered: times.deliveredAt ?? undefined,
+    },
     restaurant: {
-      name: pick(restaurant?.name, restaurant?.restaurantName, "Restaurant"),
-      address: toAddress(pick(restaurant?.address, raw?.pickupAddress)),
+      name: pick(restaurant?.name, raw?.restaurantName, "Restaurant"),
+      address: toAddress(pick(restaurant?.address, raw?.restaurantAddress)),
+      at: toPoint(raw?.restaurantLocation),
       phone: pick(restaurant?.phone, restaurant?.contactNumber, "") ?? "",
     },
     customer: {
       name: pick(customer?.name, raw?.customerName, "Customer"),
       address: toAddress(pick(raw?.deliveryAddress, customer?.address)),
+      at: toPoint(raw?.dropLocation),
       phone: pick(customer?.phone, raw?.customerPhone, "") ?? "",
     },
     photo: "biryani",
@@ -727,11 +574,9 @@ function toOrder(raw: any): Order {
     payout: Number(pick(raw?.riderEarning, raw?.deliveryFee, raw?.riderPayout, 0)) || 0,
     payment: isCod ? "COD" : "Online Paid",
     codAllowed: isCod,
-    distanceKm: Number(pick(raw?.distanceKm, raw?.distance, 0)) || 0,
-    minutes: Number(pick(raw?.etaMinutes, raw?.estimatedTime, 0)) || 0,
+    distanceKm: Number(raw?.deliveryDistanceKm) || 0,
     placedAt: pick(raw?.createdAt, raw?.placedAt, new Date().toISOString()),
-    deliveredAt: pick(raw?.deliveredAt, undefined),
-    dropCode: String(pick(raw?.otp, raw?.deliveryCode, "----")),
+    deliveredAt: times.deliveredAt ?? undefined,
   };
 }
 
@@ -755,8 +600,12 @@ interface StoreValue {
   setOnline: (on: boolean) => void;
   orders: Order[];
   history: Order[];
-  advance: (id: string, stage: TripStage) => void;
-  reject: (id: string) => void;
+  /** Records a step on the server. Throws with the reason if it is refused. */
+  advance: (order: { id: string; payment?: Order["payment"] }, stage: TripStage) => Promise<void>;
+  reject: (order: { id: string }) => Promise<void>;
+  /** The delivery just confirmed, until the rider closes the message. */
+  delivered: Order | null;
+  clearDelivered: () => void;
   rider: Rider;
   wallet: Wallet;
   /** The running bonus, or null when there is none. */
@@ -770,7 +619,6 @@ interface StoreValue {
   payouts: LivePayout[];
   payoutTotals: ReturnType<typeof toPayoutTotals>;
   documents: LiveDocument[];
-  recentScans: ReturnType<typeof toRecentScans>;
   /** Unread notifications — the badge on every bell. */
   unread: number;
   /** Counts behind the Orders screen's filter chips. */
@@ -780,6 +628,27 @@ interface StoreValue {
     totalStops: number;
     stops: { position: number; orderId: string; orderNumber: string; status: string }[];
   } | null;
+}
+
+/** How often the open app looks for new or withdrawn order requests. */
+const OFFERS_EVERY_MS = 5_000;
+
+/** The rider's orders with whatever is on offer to them, sorted into the two lists. */
+async function loadOrders(): Promise<{ orders: Order[]; history: Order[] }> {
+  const [mine, offered] = await Promise.all([
+    api.orders(),
+    // Without this list the rider still sees the work they already have.
+    api.availableOrders().catch(() => null),
+  ]);
+  const own = (mine?.orders ?? []).map(toOrder);
+  const offers: Order[] = (offered?.orders ?? []).map(toOrder);
+  return {
+    orders: [
+      ...offers.filter((offer) => !own.some((order) => order.id === offer.id)),
+      ...own.filter((o) => o.stage !== "delivered" && o.stage !== "cancelled"),
+    ],
+    history: own.filter((o) => o.stage === "delivered"),
+  };
 }
 
 const StoreContext = createContext<StoreValue | null>(null);
@@ -804,6 +673,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     orders: [],
     history: [],
   });
+  const [delivered, setDelivered] = useState<Order | null>(null);
   const [profile, setProfile] = useState<any>(null);
   const [stats, setStats] = useState<any>(null);
   const [purse, setPurse] = useState<any>(null);
@@ -815,6 +685,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [unread, setUnread] = useState(0);
   /** Null when no incentive is running, which is when the strip stays hidden. */
   const [incentive, setIncentive] = useState<Incentive | null>(null);
+
+  /** The rider's own orders, and the ones on offer to them right now. */
+  const refreshOrders = useCallback(async () => setLive(await loadOrders()), []);
 
   const refresh = useCallback(async () => {
     if (!user) return;
@@ -838,7 +711,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       api.profile(),
       api.stats(),
       api.wallet(),
-      api.orders(),
+      loadOrders(),
       api.earnings(),
       api.analytics(),
       api.withdrawals(),
@@ -879,9 +752,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (unreadRes.status === "fulfilled")
       setUnread(Number((unreadRes.value as any)?.unreadCount) || 0);
 
-    // `/rider/profile` does not report duty state, so it must not be read from
-    // here — doing so would snap the pill back to Offline on every refresh.
-    // Login supplies the starting value; the toggle owns it after that.
+    // Duty state is not read from here: the session supplies the starting value
+    // and the toggle owns it after that, so a refresh cannot undo a tap.
     if (profileRes.status === "fulfilled") setProfile(profileRes.value?.profile ?? null);
     if (statsRes.status === "fulfilled") setStats(statsRes.value ?? null);
     if (walletRes.status === "fulfilled") setPurse(walletRes.value ?? null);
@@ -895,13 +767,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
      */
     if (runRes.status === "fulfilled") setRun(runRes.value ?? null);
 
-    if (ordersRes.status === "fulfilled") {
-      const all = (ordersRes.value?.orders ?? []).map(toOrder);
-      setLive({
-        orders: all.filter((o) => o.stage !== "delivered" && o.stage !== "cancelled"),
-        history: all.filter((o) => o.stage === "delivered"),
-      });
-    }
+    if (ordersRes.status === "fulfilled") setLive(ordersRes.value);
 
     const offline = [profileRes, statsRes, walletRes, ordersRes].find(
       (r) => r.status === "rejected" && r.reason instanceof ApiError && r.reason.isOffline
@@ -927,6 +793,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setUnread(0);
       return;
     }
+    // The switch says what the server has, including after the app restarts.
+    setOnlineState(Boolean(user.isOnline));
     void refresh();
   }, [user, refresh]);
 
@@ -947,6 +815,26 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }, 12_000);
     return () => clearInterval(timer);
   }, [user, online, refresh]);
+
+  /*
+   * Offers are looked for far more often than the rest: a request is open for
+   * a minute and has to leave the screen as soon as somebody else takes it.
+   * Straight away on coming back to the app, too.
+   */
+  useEffect(() => {
+    if (!user) return;
+    const look = () => {
+      if (AppState.currentState === "active") void refreshOrders().catch(() => {});
+    };
+    const timer = setInterval(look, online ? OFFERS_EVERY_MS : 20_000);
+    const back = AppState.addEventListener("change", (state) => {
+      if (state === "active") look();
+    });
+    return () => {
+      clearInterval(timer);
+      back.remove();
+    };
+  }, [user, online, refreshOrders]);
 
   /*
    * Be findable while on duty.
@@ -970,63 +858,62 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     api.setDutyStatus(on).catch(() => setOnlineState(!on));
   }, []);
 
-  const advance = useCallback(
-    (id: string, stage: TripStage) => {
-      setLive((current) => {
-        const order = current.orders.find((o) => o.id === id);
-        if (order && stage === "delivered") {
-          return {
-            orders: current.orders.filter((o) => o.id !== id),
-            history: [
-              { ...order, stage, deliveredAt: new Date().toISOString() },
-              ...current.history,
-            ],
-          };
-        }
-        return {
-          ...current,
-          orders: current.orders.map((o) => (o.id === id ? { ...o, stage } : o)),
-        };
-      });
+  /**
+   * One step, saved before it is shown.
+   *
+   * The screen used to move on by itself and send only the acceptance, so
+   * every later step was undone by the next refresh.
+   */
+  const advance = useCallback<StoreValue["advance"]>(
+    async (order, stage) => {
+      const send = {
+        accepted: api.acceptOrder,
+        picked_up: api.pickupDone,
+        at_customer: api.onTheWay,
+        delivered: api.deliverOrder,
+      }[stage as "accepted" | "picked_up" | "at_customer" | "delivered"];
+      if (!send) return;
 
-      /**
-       * Share position only while the order is actually being carried.
-       *
-       * From accepting it to handing it over, which is exactly the window the
-       * customer's map is open for. Off-shift, and between orders, nothing is
-       * sent - following a rider who is not carrying anything would be a
-       * tracking device rather than a delivery app.
-       */
-      if (stage === "delivered" || stage === "cancelled") {
-        void stopSharing();
-      } else {
-        void startSharing(id);
+      try {
+        await send(order.id);
+      } catch (reason) {
+        void refresh();
+        throw reason;
       }
 
-      /*
-       * Only accepting is asserted. Delivery is proved by the customer's
-       * code, and /deliver refuses an order that has not been verified — so
-       * calling it here failed, the refresh put the order back in the list,
-       * and "Confirm Delivered" looked like it had done nothing. Verifying
-       * sets Delivered on the server already; there is nothing left to send.
-       */
-      const call = stage === "accepted" ? api.acceptOrder(id) : null;
-      void call?.then(() => refresh()).catch(() => refresh());
+      // Position goes out from accepting to handing over, and at no other time.
+      if (stage === "delivered") void stopSharing();
+      else void startSharing(order.id);
+
+      if (stage === "delivered" && order.payment === "COD") {
+        // The rider said they have the cash; the delivery stands either way.
+        await api.confirmCod(order.id).catch(() => {});
+      }
+
+      const next = await loadOrders().catch(() => null);
+      if (next) setLive(next);
+      if (stage === "delivered") {
+        setDelivered(next?.history.find((entry) => entry.id === order.id) ?? null);
+      }
+      void refresh();
     },
     [refresh]
   );
 
-  const reject = useCallback(
-    (id: string) => {
-      void stopSharing();
-      setLive((current) => ({
-        ...current,
-        orders: current.orders.filter((o) => o.id !== id),
-      }));
-      api
-        .rejectOrder(id)
-        .catch(() => {})
-        .finally(() => void refresh());
+  const clearDelivered = useCallback(() => setDelivered(null), []);
+
+  const reject = useCallback<StoreValue["reject"]>(
+    async (order) => {
+      try {
+        await api.rejectOrder(order.id);
+        if (sharingOrderId() === order.id) void stopSharing();
+        setLive((current) => ({
+          ...current,
+          orders: current.orders.filter((entry) => entry.id !== order.id),
+        }));
+      } finally {
+        void refresh();
+      }
     },
     [refresh]
   );
@@ -1163,7 +1050,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       payouts: toPayouts(payoutRows),
       payoutTotals: toPayoutTotals(payoutRows, purse),
       documents: toDocuments(docs?.documents, String(docs?.kycStatus ?? "")),
-      recentScans: toRecentScans(live.history),
       unread,
     }),
     [money, chart, payoutRows, docs, purse, live.history, unread]
@@ -1187,6 +1073,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       history: live.history,
       advance,
       reject,
+      delivered,
+      clearDelivered,
       rider: mergedRider,
       wallet: mergedWallet,
       incentive,
@@ -1204,6 +1092,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       live,
       advance,
       reject,
+      delivered,
+      clearDelivered,
       mergedRider,
       mergedWallet,
       mergedPerformance,

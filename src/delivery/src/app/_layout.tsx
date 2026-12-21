@@ -12,10 +12,13 @@ import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SessionProvider, useSession } from "@/lib/session";
 import { ApplicationGate } from "@/components/application-gate";
 import { UpdatePrompt } from "@/components/update-prompt";
+import { OrderRequestPopup } from "@/components/order-request";
+import { DeliveredNotice } from "@/components/step-button";
 import { StoreProvider } from "@/lib/store";
 import { Button, Txt } from "@/components/ui";
 import { colors } from "@/lib/theme";
 import "@/lib/background-location"; // declares the background task at startup
+import "@/lib/order-alerts"; // and the one that answers order requests
 import "@/global.css";
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
@@ -79,7 +82,17 @@ function AuthGate({ children }: { children: React.ReactNode }) {
 
   /* Signed in is not the same as approved: the gate shows where the
      application stands until it is, and lets the app through once it is. */
-  return <ApplicationGate>{children}</ApplicationGate>;
+  return (
+    <ApplicationGate>
+      {children}
+      {user && (
+        <>
+          <OrderRequestPopup />
+          <DeliveredNotice />
+        </>
+      )}
+    </ApplicationGate>
+  );
 }
 
 export default function RootLayout() {

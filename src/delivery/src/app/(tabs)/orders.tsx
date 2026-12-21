@@ -64,7 +64,7 @@ export default function Orders() {
     if (!query.trim()) return true;
     const needle = query.trim().toLowerCase();
     return (
-      order.id.toLowerCase().includes(needle) ||
+      order.number.toLowerCase().includes(needle) ||
       order.restaurant.name.toLowerCase().includes(needle) ||
       order.customer.name.toLowerCase().includes(needle)
     );

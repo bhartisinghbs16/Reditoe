@@ -23,8 +23,10 @@ export interface LiveMapProps {
   destinationLabel?: string;
   /** Shown in a bubble over the rider, e.g. "12 mins away". */
   etaLabel?: string;
-  /** Drawn-map fallback position, used on web and before any real fix. */
-  progress?: number;
+  /** The first positions are still being fetched. */
+  loading?: boolean;
+  /** Delivered or cancelled: there is no rider to wait for. */
+  finished?: boolean;
 }
 
 export const valid = (point?: Coordinate | null): point is Coordinate =>

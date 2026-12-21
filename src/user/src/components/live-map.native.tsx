@@ -3,7 +3,7 @@ import { Platform, Pressable, View } from "react-native";
 import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from "react-native-maps";
 import { Ionicons } from "@expo/vector-icons";
 import { Txt, colors } from "@/components/ui";
-import { RouteMap } from "@/components/map";
+import { MapPlaceholder } from "@/components/map";
 import {
   MAP_STYLE,
   distanceKm,
@@ -33,7 +33,7 @@ import {
  *   - it does not error when there is no rider position, which is the normal
  *     state before pickup; the two ends of the journey are shown instead.
  *
- * react-native-maps has no web build, so the drawn map is still used there.
+ * react-native-maps has no web build; live-map.web.tsx is used there.
  */
 
 export function LiveMap({
@@ -45,25 +45,31 @@ export function LiveMap({
   restaurantLabel = "Restaurant",
   destinationLabel = "Your location",
   etaLabel,
-  progress = 0.5,
+  loading,
+  finished,
 }: LiveMapProps) {
   const map = React.useRef<MapView | null>(null);
+  // Fixed at opening: the starting camera must not change under a live map.
+  const openedFinished = React.useRef(!!finished).current;
   const points = [rider, restaurant, destination].filter(valid);
 
   const recentre = React.useCallback(() => {
     if (points.length) map.current?.animateToRegion(regionFor(points), 400);
   }, [points]);
 
+  // Bring the rider into view when they first appear; after that the camera
+  // is the customer's.
+  const riderShown = React.useRef(valid(rider));
+  const hasRider = valid(rider);
+  React.useEffect(() => {
+    if (!hasRider || riderShown.current) return;
+    riderShown.current = true;
+    recentre();
+  }, [hasRider, recentre]);
+
   // No map SDK on web, and nothing to show without a coordinate anywhere.
   if (Platform.OS === "web" || points.length === 0) {
-    return (
-      <RouteMap
-        height={height}
-        progress={progress}
-        restaurantLabel={restaurantLabel}
-        destinationLabel={destinationLabel}
-      />
-    );
+    return <MapPlaceholder height={height} loading={loading} />;
   }
 
   const travelled = route.filter(valid);
@@ -77,13 +83,12 @@ export function LiveMap({
         initialRegion={regionFor(points)}
         customMapStyle={MAP_STYLE}
         // Tilted, with Google's building models standing up in it.
-        initialCamera={{
-          center: points[0],
-          pitch: 55,
-          heading: 0,
-          zoom: 16,
-          altitude: 0,
-        }}
+        // A finished order has no rider to look at, so both ends are framed.
+        initialCamera={
+          openedFinished
+            ? undefined
+            : { center: points[0], pitch: 55, heading: 0, zoom: 16, altitude: 0 }
+        }
         showsBuildings
         showsCompass={false}
         showsUserLocation={false}
@@ -165,7 +170,7 @@ export function LiveMap({
         <Ionicons name="locate" size={18} color={colors.ink.default} />
       </Pressable>
 
-      {!valid(rider) && (
+      {!valid(rider) && !finished && (
         <View className="absolute inset-x-0 bottom-0 bg-surface/90 px-3 py-2">
           <Txt size="tiny" tone="muted">
             Waiting for your rider to start the delivery.

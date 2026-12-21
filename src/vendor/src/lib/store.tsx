@@ -207,11 +207,36 @@ export interface Offer {
   minOrder: number;
   used: number;
   discountGiven: number;
-  status: "Active" | "Scheduled" | "Expired";
+  /** Inactive: switched off by the vendor, and can be switched back on. */
+  status: "Active" | "Scheduled" | "Expired" | "Inactive";
   tint: TintName;
   startsIn?: { days: number; hours: number; mins: number };
   /** The switch on the card — a coupon can be paused without expiring. */
   active: boolean;
+  /** False for one Reditoe set up: it can be seen here but not changed. */
+  canManage: boolean;
+  /** The terms as numbers and dates, for filling in the edit form. */
+  terms: {
+    percentage: boolean;
+    value: number;
+    maxDiscount: number | null;
+    endDate: string | null;
+    description: string;
+    issued: boolean;
+  };
+}
+
+/** What the offer form sends. */
+export interface OfferDraft {
+  code?: string;
+  discountType: "percentage" | "flat";
+  discountValue: number;
+  /** YYYY-MM-DD; the offer runs to the end of that day. */
+  expiryDate: string;
+  description: string;
+  minOrderAmount: number | null;
+  maxDiscountAmount: number | null;
+  assignedTo?: string[];
 }
 
 export interface Payments {
@@ -348,7 +373,10 @@ interface StoreValue {
   payments: Payments;
   offers: Offer[];
   offerStats: { couponsUsed: number; discountGiven: number; revenueFromOffers: number };
-  toggleOffer: (id: string) => void;
+  /** All three reject with the server's reason, so the screen can show it. */
+  toggleOffer: (id: string) => Promise<void>;
+  saveOffer: (draft: OfferDraft, id?: string) => Promise<void>;
+  deleteOffer: (id: string) => Promise<void>;
   weekPerformance: PerformanceCell[];
   notifications: number;
   today: { orders: number; earnings: number; averageOrder: number; itemsSold: number };
@@ -818,33 +846,54 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
   }, [menu]);
 
+  /** Puts the server's copy of one offer on screen, new ones at the top. */
+  const placeOffer = useCallback((raw: any) => {
+    if (!raw) return;
+    setOffers((current) => {
+      const at = current.findIndex((entry) => entry.id === String(raw._id));
+      const fresh = toOffer(raw, at === -1 ? current.length : at);
+      return at === -1
+        ? [fresh, ...current]
+        : current.map((entry, index) => (index === at ? { ...fresh, tint: entry.tint } : entry));
+    });
+  }, []);
+
   const toggleOffer = useCallback(
-    (id: string) => {
+    async (id: string) => {
       const offer = offers.find((entry) => entry.id === id);
       if (!offer) return;
       const next = !offer.active;
 
+      // Shown at once, and put back if the server says no.
       setOffers((current) =>
-        current.map((entry) =>
-          entry.id === id
-            ? { ...entry, active: next, status: next ? "Active" : "Expired" }
-            : entry
-        )
+        current.map((entry) => (entry.id === id ? { ...entry, active: next } : entry))
       );
 
-      api.patch(`/vendor/coupons/${id}/toggle`).catch((reason) => {
-        setOffers((current) =>
-          current.map((entry) =>
-            entry.id === id
-              ? { ...entry, active: !next, status: offer.status }
-              : entry
-          )
-        );
-        setError(reason?.message ?? `Couldn't update ${offer.code}.`);
-      });
+      try {
+        const result = await api.patch<any>(`/vendor/coupons/${id}/toggle`);
+        placeOffer(result?.coupon);
+      } catch (reason) {
+        setOffers((current) => current.map((entry) => (entry.id === id ? offer : entry)));
+        throw reason;
+      }
     },
-    [offers]
+    [offers, placeOffer]
   );
+
+  const saveOffer = useCallback(
+    async (draft: OfferDraft, id?: string) => {
+      const result = id
+        ? await api.put<any>(`/vendor/coupons/${id}`, draft)
+        : await api.post<any>("/vendor/coupons", draft);
+      placeOffer(result?.coupon);
+    },
+    [placeOffer]
+  );
+
+  const deleteOffer = useCallback(async (id: string) => {
+    await api.delete(`/vendor/coupons/${id}`);
+    setOffers((current) => current.filter((entry) => entry.id !== id));
+  }, []);
 
   /* ── Derived ──────────────────────────────────────────────────────── */
 
@@ -934,6 +983,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       offers,
       offerStats,
       toggleOffer,
+      saveOffer,
+      deleteOffer,
       weekPerformance,
       notifications: orders.filter((order) => order.stage === "new").length,
       today,
@@ -962,6 +1013,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       offers,
       offerStats,
       toggleOffer,
+      saveOffer,
+      deleteOffer,
       weekPerformance,
       today,
     ]

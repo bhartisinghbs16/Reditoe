@@ -578,7 +578,7 @@ interface ApiCoupon {
   type?: string;
   discountValue: number;
   minOrderValue?: number;
-  maxDiscountValue?: number;
+  maxDiscount?: number;
   endDate?: string;
   isActive?: boolean;
   isGlobal?: boolean;
@@ -778,7 +778,7 @@ export function toOffer(api: ApiCoupon, index: number): Offer {
     title: api.name || `${api.code} offer`,
     detail: api.description || `On orders above ₹${api.minOrderValue ?? 0}`,
     minOrder: api.minOrderValue ?? 0,
-    maxDiscount: api.maxDiscountValue,
+    maxDiscount: api.maxDiscount,
     kind: freeDelivery ? "delivery" : percent ? "percent" : "flat",
     value: api.discountValue,
     expiresOn: api.endDate ?? "",
@@ -903,6 +903,8 @@ export interface ApiOrder {
   walletUsed?: number;
   total?: number;
   status?: string;
+  /** Every status the order has been through, with when. */
+  timeline?: Array<{ status?: string; timestamp?: string }>;
   paymentMethod?: string;
   paymentStatus?: string;
   deliveryAddress?: {
@@ -1175,13 +1177,6 @@ export const api = {
       auth: true,
     });
     return res.data.url;
-  },
-
-  async deliveryCode(orderId: string) {
-    const res = await request<{
-      data: { verified: boolean; code: string | null; qr: string | null; orderNumber?: string };
-    }>(`/orders/${orderId}/delivery-code`, { auth: true });
-    return res.data;
   },
 
   async me() {

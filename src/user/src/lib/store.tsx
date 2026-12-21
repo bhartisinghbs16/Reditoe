@@ -97,6 +97,8 @@ export interface PlacedOrder {
   placedAt: string;
   etaAt: string;
   deliveredAt?: string;
+  /** When each status was first reached, as the server recorded it. */
+  reachedAt?: Record<string, string>;
   totals: Totals;
   addressId: string;
   /** Where this order was sent, as the order itself recorded it. */
@@ -248,8 +250,16 @@ interface StoreValue {
    * are shown where they apply, not as a catalogue.
    */
   offers: Offer[];
-  /** Active coupons made for this restaurant alone, for its own page. */
+  /**
+   * Coupons for this order that need a bigger basket, nearest first, with how
+   * much more is needed. Shown greyed out: a coupon that was simply missing
+   * read as one that had never been created.
+   */
+  lockedOffers: { offer: Offer; short: number }[];
+  /** Active coupons for a restaurant's page: its own first, then ones for everywhere. */
   restaurantOffers: (restaurantId: string) => Offer[];
+  /** Asks the server for the coupons again, so one just created shows up. */
+  refreshOffers: () => void;
   /**
    * Live coupons anyone can use at any restaurant, for the home banners when
    * the admin has set no posters. Never the bundled samples: those codes do
@@ -561,6 +571,12 @@ function toPlacedOrder(raw: ApiOrder): PlacedOrder {
   );
   const placedAt = raw.createdAt ?? new Date().toISOString();
   const etaMinutes = Number(raw.estimatedDeliveryMinutes ?? 30);
+  const reachedAt: Record<string, string> = {};
+  for (const entry of raw.timeline ?? []) {
+    if (entry.status && entry.timestamp && !reachedAt[entry.status]) {
+      reachedAt[entry.status] = entry.timestamp;
+    }
+  }
 
   return {
     id: String(raw.id),
@@ -574,6 +590,8 @@ function toPlacedOrder(raw: ApiOrder): PlacedOrder {
     restaurantInfo: restaurantInfoFrom(raw),
     placedAt,
     etaAt: new Date(new Date(placedAt).getTime() + etaMinutes * 60_000).toISOString(),
+    reachedAt,
+    deliveredAt: reachedAt.Delivered,
     totals: totalsFromApiOrder(raw, itemTotal),
     addressId: "",
     deliveryTo: raw.deliveryAddress?.street
@@ -689,7 +707,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const catalogueCoordinates = useMemo(() => {
     const usingCurrentLocation = Boolean(here) && (!pickedAddress || savedAddresses.length === 0);
     if (usingCurrentLocation && here) {
-      return { latitude: here.latitude, longitude: here.longitude };
+      // To about 100 m: the pin the order carries is exact, but the list of
+      // restaurants need not be fetched again for every step taken.
+      return {
+        latitude: Math.round(here.latitude * 1000) / 1000,
+        longitude: Math.round(here.longitude * 1000) / 1000,
+      };
     }
     const entry = savedAddresses.find((a) => a.id === selectedAddressId) ?? savedAddresses[0];
     return entry?.latitude != null && entry?.longitude != null
@@ -1089,23 +1112,38 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
    * checkout, against the order they would apply to.
    */
   const cartItemTotal = lines.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0);
-  const usableOffers = useMemo(
-    () =>
-      cartRestaurantId === null
-        ? []
-        : couponList.filter((offer) => {
-            const only = offer.restaurantIds ?? [];
-            const forThisRestaurant = only.length === 0 || only.includes(cartRestaurantId);
-            return forThisRestaurant && cartItemTotal >= (offer.minOrder || 0);
-          }),
-    [couponList, cartRestaurantId, cartItemTotal]
-  );
-
   const restaurantOffers = useCallback(
-    (restaurantId: string) =>
-      couponList.filter((offer) => (offer.restaurantIds ?? []).includes(restaurantId)),
+    (restaurantId: string) => {
+      const own = couponList.filter((offer) => (offer.restaurantIds ?? []).includes(restaurantId));
+      const everywhere = couponList.filter((offer) => (offer.restaurantIds ?? []).length === 0);
+      return [...own, ...everywhere];
+    },
     [couponList]
   );
+
+  const [usableOffers, lockedOffers] = useMemo(() => {
+    const forCart = cartRestaurantId === null ? [] : restaurantOffers(cartRestaurantId);
+    return [
+      forCart.filter((offer) => cartItemTotal >= (offer.minOrder || 0)),
+      forCart
+        .filter((offer) => cartItemTotal < (offer.minOrder || 0))
+        .map((offer) => ({ offer, short: round2(offer.minOrder - cartItemTotal) }))
+        .sort((a, b) => a.short - b.short),
+    ] as const;
+  }, [restaurantOffers, cartRestaurantId, cartItemTotal]);
+
+  const refreshOffers = useCallback(() => {
+    // A list asked for signed out must not replace the signed-in one.
+    const askedWith = getAuthToken();
+    api
+      .coupons()
+      .then((live) => {
+        if (getAuthToken() === askedWith) setCouponList(live);
+      })
+      .catch(() => {
+        // The list already on screen stays.
+      });
+  }, []);
 
   const publicOffers = useMemo(
     () => couponList.filter((offer) => !offer.issuedToYou && (offer.restaurantIds ?? []).length === 0),
@@ -1919,6 +1957,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       itemCount,
       appliedOffer,
       offers: usableOffers,
+      lockedOffers,
+      refreshOffers,
       restaurantOffers,
       publicOffers,
       totals,
@@ -2014,6 +2054,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       itemCount,
       appliedOffer,
       usableOffers,
+      lockedOffers,
+      refreshOffers,
       restaurantOffers,
       publicOffers,
       totals,

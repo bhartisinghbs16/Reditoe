@@ -1,6 +1,7 @@
 import { Platform } from "react-native";
 import * as Notifications from "expo-notifications";
 import { request } from "@/lib/api";
+import { setUpOrderAlerts } from "@/lib/order-alerts";
 
 /**
  * Registering this device for push.
@@ -20,12 +21,16 @@ let registered: string | null = null;
 
 /** A heads-up banner while the app is open, not just in the tray. */
 Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowBanner: true,
-    shouldShowList: true,
-    shouldPlaySound: true,
-    shouldSetBadge: false,
-  }),
+  handleNotification: async (notification) => {
+    // With the app open the request is already a card on screen; this is its sound.
+    const onScreen = notification.request.content.data?.type === "order_request";
+    return {
+      shouldShowBanner: !onScreen,
+      shouldShowList: !onScreen,
+      shouldPlaySound: true,
+      shouldSetBadge: false,
+    };
+  },
 });
 
 async function deviceToken(): Promise<string | null> {
@@ -41,12 +46,13 @@ async function deviceToken(): Promise<string | null> {
     if (Platform.OS === "android") {
       // Orders need to interrupt; the default channel is too quiet for work.
       await Notifications.setNotificationChannelAsync("orders", {
-        name: "New order requests",
+        name: "Order updates",
         importance: Notifications.AndroidImportance.MAX,
         vibrationPattern: [0, 250, 250, 250],
         sound: "default",
       });
     }
+    await setUpOrderAlerts();
 
     const { data } = await Notifications.getDevicePushTokenAsync();
     return typeof data === "string" ? data : null;

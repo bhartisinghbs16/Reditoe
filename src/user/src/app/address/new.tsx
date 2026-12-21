@@ -4,6 +4,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import * as Location from "expo-location";
+import { LocationOff, locate, type Fix } from "@/lib/locate";
 import { Card, Txt, colors } from "@/components/ui";
 import { ScreenHeader } from "@/components/screen-header";
 import { api } from "@/lib/api";
@@ -101,19 +102,61 @@ export default function NewAddressScreen() {
     }
   }, [editingId, savedAddresses]);
   const [point, setPoint] = React.useState<{ latitude: number; longitude: number } | null>(null);
-  const [locating, setLocating] = React.useState(false);
+  /**
+   * "finding" until there is any position at all; "sharpening" while a first
+   * one is on screen and GPS is still closing in on the door.
+   */
+  const [locating, setLocating] = React.useState<"idle" | "finding" | "sharpening">("idle");
+  const [accuracy, setAccuracy] = React.useState<number | null>(null);
+  /** The point was read from this phone on this visit, not loaded with the address. */
+  const [captured, setCaptured] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
+
+  /** What was filled in from the map, so a better reading may replace it. */
+  const filled = React.useRef({ street: "", city: "", state: "", zip: "" });
+  const lastPoint = React.useRef<Fix | null>(null);
+  const alive = React.useRef(true);
+  React.useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
 
   /**
    * Fills the address in from where the phone is.
    *
    * Reverse geocoding is best-effort: it gives a street and a city on a good
    * day and nothing useful on a bad one, so whatever comes back is offered
-   * as a starting point rather than written in. The coordinates are kept
-   * either way, because those are what the rider actually navigates to.
+   * as a starting point: only into a box that is empty, or that still holds
+   * what this put there. The coordinates are kept either way, because those
+   * are what the rider actually navigates to.
    */
+  const describe = async (fix: Fix) => {
+    const [place] = await Location.reverseGeocodeAsync(fix).catch(() => []);
+    // A later, better position may have been read while this one was looked up.
+    if (!place || !alive.current || lastPoint.current !== fix) return;
+    const suggest = (
+      key: keyof typeof filled.current,
+      next: string,
+      set: React.Dispatch<React.SetStateAction<string>>
+    ) => {
+      if (!next) return;
+      const before = filled.current[key];
+      filled.current[key] = next;
+      set((current) => (!current.trim() || current === before ? next : current));
+    };
+    const line = [place.name, place.street, place.district]
+      .filter((part, index, all) => part && all.indexOf(part) === index)
+      .join(", ");
+    suggest("street", line, setStreet);
+    suggest("city", cleanPlace(place.city ?? place.subregion ?? ""), setCity);
+    suggest("state", cleanPlace(place.region ?? ""), setState);
+    suggest("zip", place.postalCode ?? "", setZip);
+  };
+
   const useCurrentLocation = async () => {
-    setLocating(true);
+    setLocating("finding");
     try {
       const status = (await requestLocationWithDisclosure()) ? "granted" : "denied";
       if (status !== "granted") {
@@ -124,32 +167,34 @@ export default function NewAddressScreen() {
         return;
       }
 
-      const position = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.Balanced,
-      });
-      const here = {
-        latitude: position.coords.latitude,
-        longitude: position.coords.longitude,
+      const show = (fix: Fix) => {
+        if (!alive.current) return;
+        lastPoint.current = fix;
+        setPoint({ latitude: fix.latitude, longitude: fix.longitude });
+        setAccuracy(fix.accuracy);
+        setCaptured(true);
       };
-      setPoint(here);
-
-      const [place] = await Location.reverseGeocodeAsync(here).catch(() => []);
-      if (place) {
-        const line = [place.name, place.street, place.district]
-          .filter(Boolean)
-          .join(", ");
-        if (line && !street) setStreet(line);
-        if (place.city && !city) setCity(cleanPlace(place.city));
-        if (place.region && !state) setState(cleanPlace(place.region));
-        if (place.postalCode && !zip) setZip(place.postalCode);
-      }
-    } catch {
+      let first = true;
+      const best = await locate((fix) => {
+        show(fix);
+        if (first && alive.current) {
+          first = false;
+          setLocating("sharpening");
+          void describe(fix);
+        }
+      });
+      show(best);
+      void describe(best);
+    } catch (error) {
+      if (!alive.current) return;
       Alert.alert(
-        "Could not read your location",
-        "Please type your address in below."
+        error instanceof LocationOff ? "Location is switched off" : "Could not read your location",
+        error instanceof LocationOff
+          ? "Turn on location in your phone's settings and try again, or type your address in below."
+          : "Please try again near a window, or type your address in below."
       );
     } finally {
-      setLocating(false);
+      if (alive.current) setLocating("idle");
     }
   };
 
@@ -175,7 +220,13 @@ export default function NewAddressScreen() {
         city: city.trim(),
         state: state.trim(),
         zipCode: zip.trim(),
-        ...(point ? { coordinates: point } : {}),
+        /*
+         * Only a point read here. An address being edited used to send its
+         * old point back with the new street, so the server kept the old
+         * place and the rider was sent there. Left out, the server looks the
+         * new street up, and keeps the point when only the label changed.
+         */
+        ...(point && captured ? { coordinates: point } : {}),
       };
 
       if (editingId) {
@@ -209,11 +260,11 @@ export default function NewAddressScreen() {
         <Card className="mx-4 mt-2 p-3">
           <Pressable
             onPress={useCurrentLocation}
-            disabled={locating}
+            disabled={locating !== "idle"}
             className="flex-row items-center gap-3 active:opacity-70"
           >
             <View className="h-10 w-10 items-center justify-center rounded-full bg-brand-50">
-              {locating ? (
+              {locating !== "idle" ? (
                 <ActivityIndicator size="small" color={colors.brand[600]} />
               ) : (
                 <Ionicons name="locate" size={19} color={colors.brand[600]} />
@@ -221,15 +272,25 @@ export default function NewAddressScreen() {
             </View>
             <View className="min-w-0 flex-1">
               <Txt weight="bold" tone="brand">
-                {locating ? "Finding you…" : "Use my current location"}
+                {locating === "finding"
+                  ? "Finding you…"
+                  : locating === "sharpening"
+                    ? "Found you. Getting your exact spot…"
+                    : captured
+                      ? "Update to my current location"
+                      : "Use my current location"}
               </Txt>
               <Txt size="tiny" tone="muted">
-                {point
-                  ? `Saved: ${point.latitude.toFixed(4)}, ${point.longitude.toFixed(4)}`
-                  : "Fills the address and helps your rider find you"}
+                {captured
+                  ? accuracy != null
+                    ? `Location captured, accurate to about ${Math.max(1, Math.round(accuracy))} m`
+                    : "Location captured"
+                  : point
+                    ? "This address already has a location"
+                    : "Fills the address and helps your rider find you"}
               </Txt>
             </View>
-            {!!point && (
+            {!!point && locating === "idle" && (
               <Ionicons name="checkmark-circle" size={20} color={colors.leaf[600]} />
             )}
           </Pressable>

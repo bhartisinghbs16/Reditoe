@@ -5,6 +5,7 @@ import { useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { IndigoHeader } from "@/components/screen-header";
+import { PaymentStatements } from "@/components/payment-statements";
 import { AreaChart } from "@/components/chart";
 import {
   ActionLink,
@@ -504,6 +505,7 @@ export default function VendorPayments() {
 
         <TodayCard />
         <BalanceTiles />
+        <PaymentStatements />
 
         <Panel
           title="Earnings Overview"

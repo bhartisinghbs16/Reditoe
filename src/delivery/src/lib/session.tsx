@@ -75,6 +75,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
           email: profile?.email ?? "",
           phone: profile?.phone,
           riderId: profile?.riderId,
+          isOnline: Boolean(profile?.isOnline),
         });
       } catch (error) {
         // Expired or revoked — drop it so the app shows Login cleanly.

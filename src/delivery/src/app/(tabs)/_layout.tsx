@@ -1,13 +1,12 @@
 import React from "react";
 import { Tabs } from "expo-router";
-import { Platform, Pressable, Text, View } from "react-native";
+import { Platform, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { colors, shadow } from "@/lib/theme";
+import { colors } from "@/lib/theme";
 import { useStore } from "@/lib/store";
 
 /**
- * The reference's bottom bar: Home, Orders, the raised red Scan button, then
- * Earnings and Profile. The active tab is red and carries a short rule beneath
+ * The bottom bar: Home, Orders, Earnings and Profile. The active tab is red and carries a short rule beneath
  * its label.
  */
 
@@ -37,31 +36,6 @@ function TabLabel({ label, focused }: { label: string; focused: boolean }) {
         />
       )}
     </View>
-  );
-}
-
-/**
- * The Scan control, raised into the tab bar's centre slot as the reference
- * draws it. Confirming a pickup or a handover is the action a rider takes most
- * often, so it gets the largest target on screen.
- */
-function ScanButton({ focused, onPress }: { focused: boolean; onPress?: () => void }) {
-  return (
-    <Pressable
-      onPress={onPress}
-      className="flex-1 items-center justify-start"
-      accessibilityLabel="Scan a QR code"
-    >
-      <View
-        style={{ ...shadow.raised, shadowColor: colors.brand[500], shadowOpacity: 0.35 }}
-        className="-mt-7 h-[54px] w-[54px] items-center justify-center rounded-full border-4 border-white bg-brand-500"
-      >
-        <Ionicons name="scan" size={25} color="#ffffff" />
-      </View>
-      <View className="mt-1">
-        <TabLabel label="Scan" focused={focused} />
-      </View>
-    </Pressable>
   );
 }
 
@@ -106,17 +80,6 @@ export default function TabsLayout() {
               />
               <TabBadge count={counts.New} />
             </View>
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="scan"
-        options={{
-          tabBarButton: (props) => (
-            <ScanButton
-              focused={props.accessibilityState?.selected ?? false}
-              onPress={props.onPress as () => void}
-            />
           ),
         }}
       />

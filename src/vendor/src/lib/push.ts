@@ -18,16 +18,6 @@ import { api } from "@/lib/api";
 /** Remembered so sign-out can withdraw exactly what was registered. */
 let registered: string | null = null;
 
-/** A heads-up banner while the app is open, not just in the tray. */
-Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowBanner: true,
-    shouldShowList: true,
-    shouldPlaySound: true,
-    shouldSetBadge: false,
-  }),
-});
-
 async function deviceToken(): Promise<string | null> {
   // Android delivers through FCM, which needs google-services.json compiled
   // into the build; without it this throws rather than returning nothing.

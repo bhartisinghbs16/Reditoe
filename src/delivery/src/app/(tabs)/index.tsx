@@ -18,9 +18,9 @@ import {
 import { AppBar } from "@/components/screen-header";
 import { PartnerCard } from "@/components/partner-card";
 import { OrderCard } from "@/components/order-card";
-import { ProgressTrack } from "@/components/tracker";
+import { OrderProgress } from "@/components/order-progress";
 import { LinearGradient } from "@/components/photo";
-import { money, time } from "@/lib/format";
+import { money } from "@/lib/format";
 import { greenHeader, tints, type TintName } from "@/lib/theme";
 import { useStore } from "@/lib/store";
 
@@ -162,12 +162,6 @@ export default function Dashboard() {
   ];
   const current = queue[0];
 
-  const stageIndex = current
-    ? ["offered", "accepted", "at_restaurant", "picked_up", "at_customer", "delivered"].indexOf(
-        current.stage
-      )
-    : -1;
-
   return (
     <SafeAreaView edges={["top"]} className="flex-1 bg-surface-sunken">
       <ScrollView showsVerticalScrollIndicator={false} contentContainerClassName="pb-8">
@@ -213,16 +207,7 @@ export default function Dashboard() {
         <View className="mt-3.5 gap-3.5 px-4">
           {current && (
             <Panel title="Order Progress" bodyClassName="px-3 pb-4">
-              {/* An unaccepted offer has reached no stop yet, so nothing is lit. */}
-              <ProgressTrack
-                current={stageIndex - 1}
-                steps={[
-                  { label: "Order Accepted", icon: "bag-handle", at: time(current.placedAt) },
-                  { label: "Picked Up", icon: "storefront" },
-                  { label: "On the Way", icon: "location" },
-                  { label: "Delivered", icon: "checkmark-circle" },
-                ]}
-              />
+              <OrderProgress order={current} />
             </Panel>
           )}
 
