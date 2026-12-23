@@ -1027,9 +1027,23 @@ export const updateSettings = async (req, res) => {
      * from the console failed on every tab for that reason alone.
      */
     const raw = req.body ?? {};
+    /*
+     * The console used to send its edits beside that echoed `settings` key
+     * ({ settings: {...as loaded}, referralSettings: {...edited} }), and the
+     * stale copy inside won, so referral amounts went back to ₹0 on refresh.
+     * A section given at the top level is the edit, so it takes precedence.
+     */
     const body =
       raw.settings && typeof raw.settings === 'object' && !Array.isArray(raw.settings)
-        ? raw.settings
+        ? {
+            ...raw.settings,
+            ...Object.fromEntries(
+              WRITABLE_SECTIONS.filter((section) => raw[section] !== undefined).map((section) => [
+                section,
+                raw[section],
+              ])
+            ),
+          }
         : raw;
 
     const provided = WRITABLE_SECTIONS.filter((section) =>

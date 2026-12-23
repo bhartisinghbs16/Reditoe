@@ -5,6 +5,9 @@ import Order from '../../models/Order.js';
 import { ensureReferralProfile, applyReferralCode, getUserReferralDashboard, createReferralInvite, getUserReferralInvites } from '../../services/referralService.js';
 import mongoose from 'mongoose';
 
+/** What a delivery partner may invite. */
+const RIDER_TARGETS = ['delivery_partner', 'vendor'];
+
 // Validate referral code - GET /api/referral/validate/:code
 export const validateReferralCode = async (req, res) => {
   try {
@@ -341,7 +344,18 @@ export const createMyReferralInvite = async (req, res) => {
     const targetType = String(req.body?.targetType || '').trim();
     if (!userId) return res.status(401).json({ status: 'error', message: 'User authentication required' });
     const user = await User.findById(userId).lean();
-    if (!user || user.role !== 'user') return res.status(403).json({ status: 'error', message: 'Referral invitations are available for user accounts only' });
+    // A delivery partner can bring in other partners and restaurants; both are
+    // rewarded on approval, which pays into their rider wallet. Inviting a
+    // customer stays with customer accounts, whose reward rides on an order.
+    const allowed = RIDER_TARGETS.includes(targetType) && user?.role === 'rider';
+    if (!user || (user.role !== 'user' && !allowed)) {
+      return res.status(403).json({
+        status: 'error',
+        message: user?.role === 'rider'
+          ? 'Delivery partners can invite delivery partners and restaurants.'
+          : 'Referral invitations are available for user accounts only',
+      });
+    }
     const result = await createReferralInvite({ userId, targetType });
     if (!result.ok) return res.status(400).json({ status: 'error', message: result.message });
     return res.status(201).json({ status: 'success', data: { code: result.code, targetType, rewardAmount: result.rewardAmount, link: result.link, status: result.invite.status, createdAt: result.invite.createdAt } });

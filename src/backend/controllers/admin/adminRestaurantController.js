@@ -38,8 +38,18 @@ export const getRestaurants = async (req, res) => {
     const isEnabled = req.query.isEnabled; // optional: true | false
 
     const filter = {};
-    if (status && ['pending', 'approved', 'rejected'].includes(status)) {
+    if (status && ['pending', 'approved', 'rejected', 'correction_requested'].includes(status)) {
       filter.status = status;
+    }
+    // The console's status menu speaks in Active / Suspended / Inactive, which
+    // the model stores as an approved kitchen switched on or off.
+    if (status === 'active') {
+      filter.status = 'approved';
+      filter.isEnabled = true;
+    }
+    if (status === 'suspended' || status === 'inactive') {
+      filter.status = 'approved';
+      filter.isEnabled = false;
     }
     if (kycStatus && ['pending', 'approved', 'rejected'].includes(kycStatus)) {
       filter.kycStatus = kycStatus;
@@ -47,6 +57,36 @@ export const getRestaurants = async (req, res) => {
     if (isEnabled !== undefined) {
       filter.isEnabled = isEnabled === 'true';
     }
+
+    /*
+     * Search, city and cuisine were sent by the console and never read here,
+     * so typing in the search box changed nothing. Search matches the
+     * restaurant's name, phone, outlet id and city, and the owner's name,
+     * email or phone.
+     */
+    const escape = (text) => String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const search = String(req.query.search ?? '').trim().slice(0, 100);
+    if (search) {
+      const pattern = new RegExp(escape(search), 'i');
+      const owners = await User.find({
+        $or: [{ name: pattern }, { email: pattern }, { phone: pattern }],
+      })
+        .select('_id')
+        .limit(500)
+        .lean();
+      filter.$or = [
+        { name: pattern },
+        { phone: pattern },
+        { outletId: pattern },
+        { 'address.city': pattern },
+        { owner: { $in: owners.map((owner) => owner._id) } },
+      ];
+      if (mongoose.isValidObjectId(search)) filter.$or.push({ _id: search });
+    }
+    const city = String(req.query.city ?? '').trim();
+    if (city) filter['address.city'] = new RegExp(`^${escape(city)}$`, 'i');
+    const cuisine = String(req.query.cuisine ?? '').trim();
+    if (cuisine) filter.categories = new RegExp(`^${escape(cuisine)}$`, 'i');
 
     const [restaurants, total] = await Promise.all([
       Restaurant.find(filter)

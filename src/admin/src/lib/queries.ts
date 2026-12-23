@@ -495,7 +495,14 @@ export function useSettings<T = Record<string, unknown>>(
 ) {
   return useQuery<T>({
     queryKey: ["settings"],
-    queryFn: () => api.get<T>("/admin/settings"),
+    // The API answers { settings: {...} }. Reading the outer object made every
+    // section look empty (Referral showed "enabled" and ₹0 whatever was
+    // stored), and edits were saved beside the `settings` key, where the
+    // server ignores them, so they reset on refresh.
+    queryFn: async () => {
+      const body = await api.get<{ settings?: T } & T>("/admin/settings");
+      return (body && typeof body === "object" && body.settings ? body.settings : body) as T;
+    },
     ...options,
   });
 }

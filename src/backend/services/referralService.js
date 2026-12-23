@@ -195,7 +195,27 @@ export const creditReferralInvite = async (inviteId) => {
   const invite = await ReferralInvite.findById(inviteId);
   if (!invite || !['approved', 'registered'].includes(invite.status) || invite.status === 'rewarded') return invite;
   if (invite.rewardAmount <= 0) { invite.status = 'rewarded'; invite.rewardedAt = new Date(); await invite.save(); return invite; }
-  const walletBefore = await User.findById(invite.referrerUserId).select('walletBalance').lean();
+  const walletBefore = await User.findById(invite.referrerUserId).select('walletBalance role').lean();
+
+  // A delivery partner has no customer wallet to spend from: their reward is a
+  // referral bonus in the rider wallet, released by delivering like any other.
+  if (walletBefore?.role === 'rider') {
+    const { creditBonus } = await import('./riderBonusService.js');
+    await creditBonus({
+      riderId: invite.referrerUserId,
+      amount: invite.rewardAmount,
+      type: 'referral_bonus',
+      note: `Referral reward — ${invite.targetType.replace('_', ' ')} ${invite.code}`,
+    });
+    await User.findByIdAndUpdate(invite.referrerUserId, {
+      $inc: { referralEarnings: invite.rewardAmount, totalReferrals: 1 },
+    });
+    invite.status = 'rewarded';
+    invite.rewardedAt = new Date();
+    await invite.save();
+    return invite;
+  }
+
   await User.findByIdAndUpdate(invite.referrerUserId, { $inc: { walletBalance: invite.rewardAmount, referralEarnings: invite.rewardAmount } });
   const wallet = await Wallet.findOneAndUpdate({ userId: invite.referrerUserId }, {
     $inc: { balance: invite.rewardAmount },

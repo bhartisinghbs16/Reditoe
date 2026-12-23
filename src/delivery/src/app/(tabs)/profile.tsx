@@ -235,17 +235,27 @@ export default function Profile() {
             ))}
           </Panel>
 
-          <Card className="flex-row items-center gap-3 p-4">
-            <IconPlate icon="gift-outline" tint="green" size={42} />
-            <View className="min-w-0 flex-1">
-              <Txt weight="bold">Invite &amp; Earn</Txt>
-              <Txt size="tiny" tone="muted" className="mt-0.5">
-                Refer friends and earn exciting rewards
-              </Txt>
-            </View>
-            <Badge label={`Earn up to ${money(500)}`} tone="ok" />
-            <Ionicons name="chevron-forward" size={17} color={colors.ink.faint} />
-          </Card>
+          {/* Was a picture of a card with nothing behind it and a made-up
+              "Earn up to ₹500"; it now opens the referral screen, which shows
+              the amounts set in the admin panel. */}
+          <Pressable
+            onPress={() => router.push("/refer" as never)}
+            accessibilityRole="button"
+            accessibilityLabel="Refer and earn"
+            className="active:opacity-70"
+          >
+            <Card className="flex-row items-center gap-3 p-4">
+              <IconPlate icon="gift-outline" tint="green" size={42} />
+              <View className="min-w-0 flex-1">
+                <Txt weight="bold">Refer &amp; Earn</Txt>
+                <Txt size="tiny" tone="muted" className="mt-0.5">
+                  Invite delivery partners and restaurants, earn when they are approved
+                </Txt>
+              </View>
+              <Badge label="Invite" tone="ok" />
+              <Ionicons name="chevron-forward" size={17} color={colors.ink.faint} />
+            </Card>
+          </Pressable>
 
           <Card>
             <LinkRow

@@ -600,6 +600,37 @@ const invoices = Array.from({ length: 56 }, (_, index) => {
   };
 });
 
+/** What Process Payment issues: vendor statements carry three documents, riders one. */
+const paymentStatements = Array.from({ length: 12 }, (_, index) => {
+  const vendor = index % 3 !== 2;
+  const restaurant = pick(restaurants);
+  const orders = intBetween(4, 40);
+  const gross = intBetween(4000, 60000);
+  const deductions = Math.round(gross * 0.18);
+  const number = `${vendor ? "VPS" : "RPS"}-2026-12-${String(100 + index)}`;
+  const documents = [{ type: "statement", part: 1, title: "Payment statement", detail: number }];
+  if (vendor) {
+    documents.push(
+      { type: "fee_invoice", part: 1, title: "Tax invoice for Reditoe fees", detail: number.replace("VPS", "VTI") },
+      { type: "order_invoices", part: 1, title: "Order invoices", detail: `${orders} orders` }
+    );
+  }
+  return {
+    id: id("ps", index),
+    number,
+    payeeType: vendor ? "vendor" : "rider",
+    payeeName: vendor ? restaurant.name : pick(["Rahul Verma", "Imran Khan", "Suresh Yadav"]),
+    from: "2026-12-14",
+    to: "2026-12-20",
+    orders,
+    gross,
+    deductions,
+    net: gross - deductions,
+    generatedAt: daysAgo(intBetween(0, 3)),
+    documents,
+  };
+});
+
 const refunds = Array.from({ length: 42 }, (_, index) => {
   const order = pick(orders);
   return {
@@ -824,6 +855,7 @@ const COLLECTIONS: Array<[string, Collection]> = [
   ["/admin/rider-withdrawals", { key: "withdrawals", rows: payouts.filter((p) => p.riderId) }],
   ["/admin/payments/wallets", { key: "wallets", rows: wallets }],
   ["/admin/payments", { key: "payments", rows: transactions }],
+  ["/admin/invoices/payment-statements", { key: "statements", rows: paymentStatements }],
   ["/admin/invoices", { key: "invoices", rows: invoices }],
   ["/admin/refunds", { key: "refunds", rows: refunds }],
   ["/admin/rbac/roles", { key: "roles", rows: roles }],
@@ -918,6 +950,8 @@ export function mockResponse(
           email: "asha.menon@example.com",
           phone: "9845012345",
           role: "admin",
+          // Without this every page gated by role answered "no access".
+          permissions: ["*"],
         },
       },
     };
@@ -1044,6 +1078,7 @@ export function mockLogin() {
         email: "asha.menon@example.com",
         phone: "9845012345",
         role: "admin",
+        permissions: ["*"],
       },
     },
   };

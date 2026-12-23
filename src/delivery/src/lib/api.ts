@@ -524,6 +524,21 @@ export const api = {
   unreadCount: () => request<{ unreadCount: number }>("/rider/notifications/unread-count"),
   orders: () => request<{ orders: any[]; count?: number }>("/rider/orders"),
   availableOrders: () => request<any>("/rider/orders/available"),
+
+  /* ── Refer & earn ── */
+  referralConfig: () =>
+    request<{ enabled: boolean }>("/referral/config", { anonymous: true }),
+  referralInvites: () =>
+    request<{
+      invites: Array<{ _id: string; code: string; targetType: string; rewardAmount: number; status: string; createdAt?: string }>;
+      totals: { total: number; earned: number };
+      amounts: Partial<Record<"user" | "vendor" | "delivery_partner", number>>;
+    }>("/referral/invites"),
+  createReferralInvite: (targetType: "delivery_partner" | "vendor") =>
+    request<{ code: string; targetType: string; rewardAmount: number; link: string; status: string }>(
+      "/referral/invites",
+      { method: "POST", body: { targetType } }
+    ),
   documents: () => request<any>("/rider/documents"),
 
   /* ── Verification ──────────────────────────────────────────────────────

@@ -576,7 +576,10 @@ function toOrder(raw: any): Order {
     codAllowed: isCod,
     distanceKm: Number(raw?.deliveryDistanceKm) || 0,
     placedAt: pick(raw?.createdAt, raw?.placedAt, new Date().toISOString()),
-    deliveredAt: times.deliveredAt ?? undefined,
+    // An order delivered before stage times were kept has none; its last
+    // update is when it was closed, which is nearer than when it was placed.
+    deliveredAt:
+      times.deliveredAt ?? (stage === "delivered" ? pick(raw?.updatedAt, raw?.createdAt) : undefined),
   };
 }
 

@@ -17,6 +17,7 @@ import { AppBar } from "@/components/screen-header";
 import { PartnerCard } from "@/components/partner-card";
 import { OrderCard, OrderRow } from "@/components/order-card";
 import { useStore, type Order } from "@/lib/store";
+import { money } from "@/lib/format";
 
 /**
  * Orders, reproduced from the reference: the filter card with its counted
@@ -48,6 +49,112 @@ function Group({
         className="px-4"
       />
       <View className="mt-3 px-4">{children}</View>
+    </View>
+  );
+}
+
+/** Midnight of the day `value` falls on, on the phone's clock. */
+const dayStart = (value: string | number | Date) => {
+  const d = new Date(value);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+};
+
+/** "Today", "Yesterday", then "Mon, 21 Dec 2026". */
+function dayLabel(start: number) {
+  const today = dayStart(Date.now());
+  if (start === today) return "Today";
+  if (start === today - 86_400_000 || Math.round((today - start) / 86_400_000) === 1) return "Yesterday";
+  return new Date(start).toLocaleDateString("en-IN", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}
+
+/** Delivered orders by the day they were delivered, newest day first. */
+function byDay(orders: Order[]) {
+  const days = new Map<number, Order[]>();
+  for (const order of orders) {
+    const at = order.deliveredAt ?? order.placedAt;
+    const key = dayStart(at);
+    if (!days.has(key)) days.set(key, []);
+    days.get(key)!.push(order);
+  }
+  return [...days.entries()]
+    .sort(([a], [b]) => b - a)
+    .map(([start, list]) => ({
+      start,
+      label: dayLabel(start),
+      orders: list.sort(
+        (a, b) =>
+          new Date(b.deliveredAt ?? b.placedAt).getTime() -
+          new Date(a.deliveredAt ?? a.placedAt).getTime()
+      ),
+    }));
+}
+
+/**
+ * Delivery history as folders, one per day. Only the newest day starts open;
+ * the others show their count and earnings until tapped.
+ */
+function HistoryByDay({ orders, onOpen }: { orders: Order[]; onOpen: (order: Order) => void }) {
+  const days = React.useMemo(() => byDay(orders), [orders]);
+  const [open, setOpen] = React.useState<Set<number> | null>(null);
+  // Until the rider taps a folder, the newest day is the open one.
+  const isOpen = (start: number) => (open ? open.has(start) : start === days[0]?.start);
+
+  const toggle = (start: number) =>
+    setOpen((current) => {
+      const next = new Set(current ?? (days[0] ? [days[0].start] : []));
+      if (next.has(start)) next.delete(start);
+      else next.add(start);
+      return next;
+    });
+
+  if (!days.length) return null;
+  return (
+    <View className="mt-5 px-4">
+      <SectionTitle title={`Delivery History (${orders.length})`} dot={colors.green[600]} />
+      <View className="mt-3 gap-2.5">
+        {days.map((day) => {
+          const expanded = isOpen(day.start);
+          const earned = day.orders.reduce((sum, order) => sum + order.payout, 0);
+          return (
+            <Card key={day.start} className="overflow-hidden">
+              <Pressable
+                onPress={() => toggle(day.start)}
+                accessibilityRole="button"
+                accessibilityState={{ expanded }}
+                accessibilityLabel={`${day.label}, ${day.orders.length} deliveries`}
+                className="flex-row items-center gap-3 px-4 py-3.5 active:opacity-70"
+              >
+                <Ionicons
+                  name={expanded ? "folder-open-outline" : "folder-outline"}
+                  size={20}
+                  color={colors.green[600]}
+                />
+                <View className="min-w-0 flex-1">
+                  <Txt weight="bold">{day.label}</Txt>
+                  <Txt size="tiny" tone="muted" className="mt-0.5">
+                    {day.orders.length} {day.orders.length === 1 ? "delivery" : "deliveries"}
+                    {earned > 0 ? ` · ${money(earned)} earned` : ""}
+                  </Txt>
+                </View>
+                <Ionicons
+                  name={expanded ? "chevron-up" : "chevron-down"}
+                  size={18}
+                  color={colors.ink.faint}
+                />
+              </Pressable>
+              {expanded &&
+                day.orders.map((order) => (
+                  <OrderRow key={order.id} order={order} divided onPress={() => onOpen(order)} />
+                ))}
+            </Card>
+          );
+        })}
+      </View>
     </View>
   );
 }
@@ -227,20 +334,7 @@ export default function Orders() {
           </Group>
         )}
 
-        {show.completed && (
-          <Group title="Completed Today" count={done.length} dot={colors.green[600]}>
-            <Card className="overflow-hidden">
-              {done.map((order, index) => (
-                <OrderRow
-                  key={order.id}
-                  order={order}
-                  divided={index > 0}
-                  onPress={() => open(order)}
-                />
-              ))}
-            </Card>
-          </Group>
-        )}
+        {show.completed && <HistoryByDay orders={done} onOpen={open} />}
 
         {(nothing || filter === "cancelled") && (
           <EmptyState
