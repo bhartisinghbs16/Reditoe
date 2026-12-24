@@ -30,10 +30,10 @@ before(async () => {
   mongo = await MongoMemoryServer.create();
   await mongoose.connect(mongo.getUri('reditoe_rider_demo_test'));
   await User.create({
-    name: 'Demo Vendor', email: 'vendor9219583594@example.test', phone: '+919219583594',
+    name: 'Demo Vendor', email: 'vendor9000003594@example.test', phone: '+919000003594',
     password: 'not-used-anywhere-1A!', role: 'vendor', isVerified: true,
   });
-  await seedTestRestaurant({ latitude: 26.91, longitude: 80.942, vendor: '9219583594' }, { apply: true });
+  await seedTestRestaurant({ latitude: 26.91, longitude: 80.942, vendor: '9000003594' }, { apply: true });
   rider = await User.create({
     name: 'Test Delivery Partner', email: 'rider@example.test', phone: '9000002900',
     password: 'not-used-anywhere-1A!', role: 'rider', kycStatus: 'approved', riderId: 'RID-TEST2900',

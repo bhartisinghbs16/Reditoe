@@ -2,8 +2,8 @@
  * Approves a vendor's restaurant so customers can see it - the same change the
  * admin console's "Approve" button makes - without needing the console.
  *
- *   node scripts/approve-vendor.mjs 9219583594            # look only; changes nothing
- *   node scripts/approve-vendor.mjs 9219583594 --apply    # approve it
+ *   node scripts/approve-vendor.mjs 9000003594            # look only; changes nothing
+ *   node scripts/approve-vendor.mjs 9000003594 --apply    # approve it
  *
  * It reads MONGODB_URI from the environment, or from backend/.env. THAT FILE
  * POINTS AT THE LIVE DATABASE, so the default is a dry run: it prints what it
@@ -15,7 +15,7 @@
  * failed to make the restaurant) can be given one with --create. It builds the
  * record the vendor sign-up would have, owned by that account, and approves it:
  *
- *   node scripts/approve-vendor.mjs 9219583594 --create \
+ *   node scripts/approve-vendor.mjs 9000003594 --create \
  *     --name "Hotel Name" --street "Main Road" --city Lucknow --zip 226001 \
  *     --cuisine "North Indian" --lat 26.9124 --lng 80.9462          # dry run
  *   ... the same line plus --apply                                   # creates it

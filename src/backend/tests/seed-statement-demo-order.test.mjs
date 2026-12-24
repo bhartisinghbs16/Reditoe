@@ -26,10 +26,10 @@ before(async () => {
   mongo = await MongoMemoryServer.create();
   await mongoose.connect(mongo.getUri('reditoe_demo_order_test'));
   await User.create({
-    name: 'Demo Vendor', email: 'vendor9219583594@example.test', phone: '+919219583594',
+    name: 'Demo Vendor', email: 'vendor9000003594@example.test', phone: '+919000003594',
     password: 'not-used-anywhere-1A!', role: 'vendor', isVerified: true,
   });
-  await seedTestRestaurant({ latitude: 26.91, longitude: 80.942, vendor: '9219583594' }, { apply: true });
+  await seedTestRestaurant({ latitude: 26.91, longitude: 80.942, vendor: '9000003594' }, { apply: true });
 });
 after(async () => {
   await mongoose.disconnect();
@@ -37,19 +37,19 @@ after(async () => {
 });
 
 test('dry run writes nothing; apply adds one delivered order; remove takes it back', async () => {
-  const restaurant = await Restaurant.findOne({ owner: (await User.findOne({ phone: '+919219583594' }))._id });
+  const restaurant = await Restaurant.findOne({ owner: (await User.findOne({ phone: '+919000003594' }))._id });
   const count = () => Order.countDocuments({ restaurantId: restaurant._id });
 
-  const dry = await seedStatementDemoOrder({ vendor: '9219583594' });
+  const dry = await seedStatementDemoOrder({ vendor: '9000003594' });
   assert.deepEqual(dry.problems, []);
   assert.equal(await count(), 0);
 
-  const done = await seedStatementDemoOrder({ vendor: '9219583594' }, { apply: true });
+  const done = await seedStatementDemoOrder({ vendor: '9000003594' }, { apply: true });
   assert.equal(await count(), 1);
   assert.equal(done.order.status, 'Delivered');
   assert.equal(done.order.notes, DEMO_TAG);
 
-  await seedStatementDemoOrder({ vendor: '9219583594', remove: true }, { apply: true });
+  await seedStatementDemoOrder({ vendor: '9000003594', remove: true }, { apply: true });
   assert.equal(await count(), 0);
 });
 

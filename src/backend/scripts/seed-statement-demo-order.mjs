@@ -2,9 +2,9 @@
  * Adds one delivered order to a vendor's restaurant so the earnings statement
  * has something to show.
  *
- *   node scripts/seed-statement-demo-order.mjs --vendor 9219583594            # dry run: changes nothing
- *   node scripts/seed-statement-demo-order.mjs --vendor 9219583594 --apply    # writes it
- *   node scripts/seed-statement-demo-order.mjs --vendor 9219583594 --remove --apply   # takes it back out
+ *   node scripts/seed-statement-demo-order.mjs --vendor 9000003594            # dry run: changes nothing
+ *   node scripts/seed-statement-demo-order.mjs --vendor 9000003594 --apply    # writes it
+ *   node scripts/seed-statement-demo-order.mjs --vendor 9000003594 --remove --apply   # takes it back out
  *
  * It reads MONGODB_URI from the environment, or from backend/.env. THAT FILE
  * POINTS AT THE LIVE DATABASE, so the default is a dry run. Only --apply writes.
