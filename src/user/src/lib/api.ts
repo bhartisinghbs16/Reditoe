@@ -1444,7 +1444,7 @@ export const api = {
           state: string;
           zipCode: string;
           isDefault: boolean;
-          coordinates?: { latitude: number; longitude: number };
+          coordinates?: { latitude: number; longitude: number; approximate?: boolean };
         }[];
       };
     }>("/addresses", { auth: true });
@@ -1456,6 +1456,8 @@ export const api = {
       ...address,
       latitude: Number.isFinite(coordinates?.latitude) ? coordinates!.latitude : undefined,
       longitude: Number.isFinite(coordinates?.longitude) ? coordinates!.longitude : undefined,
+      /** The point was looked up from the text, so it is near the door, not at it. */
+      approximate: coordinates?.approximate === true,
     }));
   },
 

@@ -1,6 +1,6 @@
 import React from "react";
-import { ActivityIndicator, Alert, Pressable, ScrollView, Share, View } from "react-native";
-import { useRouter } from "expo-router";
+import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, Share, View } from "react-native";
+import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Card, Txt, colors } from "@/components/ui";
@@ -22,11 +22,15 @@ export default function ReferralsScreen() {
   const [invites, setInvites] = React.useState<Partial<Record<Target, Invite>>>({});
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  /** The admin panel's switch. Null until it has been read. */
+  const [enabled, setEnabled] = React.useState<boolean | null>(null);
+  const [refreshing, setRefreshing] = React.useState(false);
 
   const load = React.useCallback(async () => {
     try {
       setError(null);
-      const result = await api.referralStatus();
+      const [config, result] = await Promise.all([api.referralConfig(), api.referralStatus()]);
+      setEnabled(config?.enabled !== false);
       setData(result);
       const latest: Partial<Record<Target, Invite>> = {};
       for (const row of result.invites ?? []) {
@@ -42,7 +46,17 @@ export default function ReferralsScreen() {
     }
   }, []);
 
-  React.useEffect(() => { load(); }, [load]);
+  // Read again every time the screen is opened, so a change in the admin
+  // panel shows without restarting the app.
+  useFocusEffect(React.useCallback(() => { void load(); }, [load]));
+
+  const refresh = async () => {
+    setRefreshing(true);
+    // A link made under the old amounts would still promise them.
+    setInvites({});
+    await load();
+    setRefreshing(false);
+  };
 
   const ensureInvite = React.useCallback(async (target: Target) => {
     if (invites[target]?.code && invites[target]?.link) return invites[target] as Invite;
@@ -64,8 +78,8 @@ export default function ReferralsScreen() {
   // The selected target creates its link automatically. The user only needs
   // to press Share after choosing the target.
   React.useEffect(() => {
-    void ensureInvite(selected);
-  }, [selected]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (enabled && !refreshing) void ensureInvite(selected);
+  }, [selected, enabled, refreshing]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function shareSelected() {
     const invite = await ensureInvite(selected);
@@ -94,7 +108,22 @@ export default function ReferralsScreen() {
         </View>
       </View>
 
-      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
+      <ScrollView
+        contentContainerStyle={{ padding: 16, paddingBottom: 40 }}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}
+      >
+        {enabled === false ? (
+          <Card className="mb-5 flex-row items-center gap-3 p-4">
+            <Ionicons name="pause-circle-outline" size={26} color={colors.ink.muted} />
+            <View className="min-w-0 flex-1">
+              <Txt weight="bold">Refer &amp; Earn is switched off</Txt>
+              <Txt size="tiny" tone="muted">
+                Reditoe has paused it for now. Pull down to check again.
+              </Txt>
+            </View>
+          </Card>
+        ) : null}
+
         <View className="flex-row justify-between gap-2">
           {targets.map((item) => {
             const active = selected === item.key;
@@ -113,6 +142,7 @@ export default function ReferralsScreen() {
           })}
         </View>
 
+        {enabled === false ? null : (
         <Card className="mt-5 p-4">
           <Txt size="tiny" tone="muted">Your referral link</Txt>
           {busy ? (
@@ -128,6 +158,7 @@ export default function ReferralsScreen() {
             <Txt weight="bold" tone="white">Share via WhatsApp / More</Txt>
           </Pressable>
         </Card>
+        )}
 
         <Card className="mt-6 p-4">
           <View className="mb-3 flex-row items-center justify-between">
@@ -135,7 +166,7 @@ export default function ReferralsScreen() {
             <Txt size="tiny" tone="muted">{data?.totals?.total ?? 0} total</Txt>
           </View>
           {(data?.invites ?? []).length === 0 ? (
-            <Txt size="sm" tone="muted">No referrals yet. Select an option above to generate a referral link.</Txt>
+            <Txt size="sm" tone="muted">No referrals yet.</Txt>
           ) : (data.invites as any[]).map((row) => (
             <View key={row._id} className="flex-row items-center border-t border-line py-3">
               <View className="flex-1">

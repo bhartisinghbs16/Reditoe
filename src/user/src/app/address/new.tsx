@@ -7,6 +7,7 @@ import * as Location from "expo-location";
 import { LocationOff, locate, type Fix } from "@/lib/locate";
 import { Card, Txt, colors } from "@/components/ui";
 import { ScreenHeader } from "@/components/screen-header";
+import { PinPicker, canPickOnMap } from "@/components/pin-picker";
 import { api } from "@/lib/api";
 import { useStore } from "@/lib/store";
 import { requestLocationWithDisclosure } from "@/lib/location-permission";
@@ -26,6 +27,9 @@ import { cleanPincode, cleanPlace, firstError, pincodeError, placeError } from "
  */
 
 const LABELS = ["Home", "Office", "Other"] as const;
+
+/** Where the map opens when nothing better is known. */
+const TIRUPATI = { latitude: 13.6288, longitude: 79.4192 };
 
 function Field({
   label,
@@ -75,7 +79,8 @@ export default function NewAddressScreen() {
   const { id } = useLocalSearchParams<{ id?: string }>();
   const editingId = typeof id === "string" && id ? id : null;
   const router = useRouter();
-  const { reloadAuthedData, savedAddresses } = useStore();
+  const { reloadAuthedData, savedAddresses, here } = useStore();
+  const editing = savedAddresses.find((entry) => entry.id === editingId);
 
   const [label, setLabel] = React.useState<(typeof LABELS)[number]>("Home");
   const [street, setStreet] = React.useState("");
@@ -108,9 +113,14 @@ export default function NewAddressScreen() {
    */
   const [locating, setLocating] = React.useState<"idle" | "finding" | "sharpening">("idle");
   const [accuracy, setAccuracy] = React.useState<number | null>(null);
-  /** The point was read from this phone on this visit, not loaded with the address. */
+  /** The point was read from this phone, or put on the map, on this visit. */
   const [captured, setCaptured] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
+  /** The open map: where it starts, and whether Save opened it. */
+  const [picking, setPicking] = React.useState<{
+    start: { latitude: number; longitude: number };
+    saving: boolean;
+  } | null>(null);
 
   /** What was filled in from the map, so a better reading may replace it. */
   const filled = React.useRef({ street: "", city: "", state: "", zip: "" });
@@ -206,12 +216,46 @@ export default function NewAddressScreen() {
   );
   const ready = !problem;
 
+  /**
+   * Opens the map near the address: at the point there is, else where the
+   * written lines lead, else where the phone is.
+   */
+  const openMap = async (whileSaving: boolean) => {
+    let start = captured ? point : null;
+    const line = [street, city, state, zip].map((part) => part.trim()).filter(Boolean).join(", ");
+    if (!start && line) {
+      const [found] = await Location.geocodeAsync(line).catch(() => []);
+      if (found) start = { latitude: found.latitude, longitude: found.longitude };
+    }
+    start ??= point ?? (here ? { latitude: here.latitude, longitude: here.longitude } : TIRUPATI);
+    if (alive.current) setPicking({ start, saving: whileSaving });
+  };
+
   const save = async () => {
     // Says what is wrong rather than leaving a grey button that does nothing.
     if (problem) {
       Alert.alert("Check the address", problem);
       return;
     }
+    /*
+     * Looked up from the text, an address lands on the street or the middle
+     * of the town, and that is where the rider was sent. So a new address, or
+     * one whose lines changed, gets its pin from the customer.
+     */
+    const moved =
+      !editing ||
+      street.trim() !== (editing.street ?? "") ||
+      city.trim() !== (editing.city ?? "") ||
+      state.trim() !== (editing.state ?? "") ||
+      zip.trim() !== (editing.zipCode ?? "");
+    if (canPickOnMap && !captured && (moved || !point || editing?.approximate)) {
+      await openMap(true);
+      return;
+    }
+    await store(captured ? point : null);
+  };
+
+  const store = async (exact: { latitude: number; longitude: number } | null) => {
     setSaving(true);
     try {
       const payload = {
@@ -221,12 +265,12 @@ export default function NewAddressScreen() {
         state: state.trim(),
         zipCode: zip.trim(),
         /*
-         * Only a point read here. An address being edited used to send its
+         * Only a point taken here. An address being edited used to send its
          * old point back with the new street, so the server kept the old
          * place and the rider was sent there. Left out, the server looks the
          * new street up, and keeps the point when only the label changed.
          */
-        ...(point && captured ? { coordinates: point } : {}),
+        ...(exact ? { coordinates: { latitude: exact.latitude, longitude: exact.longitude } } : {}),
       };
 
       if (editingId) {
@@ -296,6 +340,28 @@ export default function NewAddressScreen() {
           </Pressable>
         </Card>
 
+        {canPickOnMap && (
+          <Card className="mx-4 mt-2 p-3">
+            <Pressable
+              onPress={() => void openMap(false)}
+              className="flex-row items-center gap-3 active:opacity-70"
+            >
+              <View className="h-10 w-10 items-center justify-center rounded-full bg-brand-50">
+                <Ionicons name="map-outline" size={19} color={colors.brand[600]} />
+              </View>
+              <View className="min-w-0 flex-1">
+                <Txt weight="bold" tone="brand">
+                  {captured ? "Adjust the pin on the map" : "Set the exact location on the map"}
+                </Txt>
+                <Txt size="tiny" tone="muted">
+                  Your rider is navigated to exactly this point
+                </Txt>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={colors.ink.faint} />
+            </Pressable>
+          </Card>
+        )}
+
         <View className="mx-4 mt-4 flex-row gap-2">
           {LABELS.map((option) => (
             <Pressable
@@ -349,11 +415,34 @@ export default function NewAddressScreen() {
             <Ionicons name="information-circle" size={15} color={colors.ink.muted} />
             <Txt size="tiny" tone="muted" className="flex-1">
               Without your location the rider only has the written address to go
-              on. Tapping the button above helps them find your door.
+              on. {canPickOnMap ? "Setting it on the map" : "Tapping the button above"} helps them find
+              your door.
             </Txt>
           </View>
         )}
       </KeyboardScroll>
+
+      {picking && (
+        <PinPicker
+          start={picking.start}
+          onClose={() => setPicking(null)}
+          onPick={(spot) => {
+            setPicking(null);
+            setPoint(spot);
+            setAccuracy(null);
+            setCaptured(true);
+            if (picking.saving) void store(spot);
+          }}
+          onSkip={
+            picking.saving
+              ? () => {
+                  setPicking(null);
+                  void store(null);
+                }
+              : undefined
+          }
+        />
+      )}
 
       <View className="absolute inset-x-0 bottom-0 border-t border-line bg-surface px-4 pb-6 pt-3">
         <Pressable

@@ -17,6 +17,7 @@ import {
 } from "@/components/ui";
 import { ScreenHeader } from "@/components/screen-header";
 import { PartnerCard } from "@/components/partner-card";
+import { PaymentStatements } from "@/components/payment-statements";
 import { money } from "@/lib/format";
 import { docTone } from "@/lib/theme";
 import { useStore } from "@/lib/store";
@@ -91,6 +92,8 @@ export default function PayoutSummary() {
             <StatCell key={cell.label} {...cell} valueSize="sm" divided={index > 0} />
           ))}
         </Panel>
+
+        <PaymentStatements />
 
         <Panel
           title="Payout History"

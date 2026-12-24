@@ -645,8 +645,10 @@ export const api = {
   paymentStatements: async (): Promise<PaymentStatement[]> =>
     (await request<any>("/rider/payment-statements"))?.statements ?? [],
   /** A link to one of them that the phone's PDF viewer can open for ten minutes. */
-  paymentDocumentLink: async (id: string, type: string, part: number): Promise<string> =>
-    (await request<any>(`/rider/payment-statements/${id}/link?type=${type}&part=${part}`)).url,
+  paymentDocumentLink: async (id: string, type: string, part: number, view = false): Promise<string> => {
+    const { url } = await request<any>(`/rider/payment-statements/${id}/link?type=${type}&part=${part}`);
+    return view ? `${url}?view=1` : url;
+  },
   /** The rider has the customer's cash for a cash order. */
   confirmCod: (orderId: string) =>
     request<any>(`/rider/orders/${orderId}/confirm-cod`, { method: "PATCH" }),

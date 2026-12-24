@@ -3,11 +3,11 @@ import { ActivityIndicator, Alert, Pressable, ScrollView, View } from "react-nat
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
-import * as Location from "expo-location";
 import { Button, Card, Txt, colors } from "@/components/ui";
 import { ScreenHeader } from "@/components/screen-header";
 import { api } from "@/lib/api";
 import { useStore } from "@/lib/store";
+import { LocationOff, locate } from "@/lib/locate";
 import { requestLocationWithDisclosure } from "@/lib/location-permission";
 
 /**
@@ -57,15 +57,22 @@ export default function DeliveryAreaScreen() {
         );
         return;
       }
-      const position = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.Balanced,
-      });
-      setPoint({
-        latitude: position.coords.latitude,
-        longitude: position.coords.longitude,
-      });
-    } catch {
-      Alert.alert("Could not read your location", "Please try again in a moment.");
+      // Riders are navigated to this very point, so it waits for a GPS fix.
+      const { latitude, longitude, accuracy } = await locate();
+      setPoint({ latitude, longitude });
+      if (accuracy !== null && accuracy > 50) {
+        Alert.alert(
+          "Location may be a little off",
+          `It is accurate to about ${Math.round(accuracy)} m. Step outside or near a window and capture it again, so delivery partners reach your door.`
+        );
+      }
+    } catch (reason) {
+      Alert.alert(
+        reason instanceof LocationOff ? "Location is switched off" : "Could not read your location",
+        reason instanceof LocationOff
+          ? "Turn on location in your phone's settings and try again."
+          : "Please try again in a moment."
+      );
     } finally {
       setLocating(false);
     }

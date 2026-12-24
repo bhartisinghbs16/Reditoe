@@ -1,6 +1,6 @@
 import React from "react";
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, Share, View } from "react-native";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Badge, Button, Card, IconPlate, NoteBar, Txt, colors } from "@/components/ui";
@@ -72,9 +72,13 @@ export default function ReferScreen() {
     }
   }, []);
 
-  React.useEffect(() => {
-    void load();
-  }, [load]);
+  // Every time the screen is opened, so an amount changed in the admin panel
+  // shows without restarting the app.
+  useFocusEffect(
+    React.useCallback(() => {
+      void load();
+    }, [load]),
+  );
 
   const amountFor = (target: Target) => Number(status?.amounts?.[target] ?? 0);
 

@@ -9,7 +9,6 @@ import {
   FilterChip,
   SearchField,
   SectionTitle,
-  ToolButton,
   Txt,
   colors,
 } from "@/components/ui";
@@ -249,12 +248,9 @@ export default function Orders() {
 
         <View className="px-4 pt-3.5">
           <Card className="p-4">
-            <View className="flex-row items-center justify-between">
-              <Txt size="lg" weight="bold">
-                My Orders
-              </Txt>
-              <ToolButton label="Filter" icon="options-outline" className="h-10" />
-            </View>
+            <Txt size="lg" weight="bold">
+              My Orders
+            </Txt>
 
             <ScrollView
               horizontal
@@ -304,7 +300,6 @@ export default function Orders() {
                 onChangeText={setQuery}
                 className="flex-1"
               />
-              <ToolButton label="Today" icon="calendar-outline" chevron accent="neutral" />
             </View>
           </Card>
         </View>

@@ -1,11 +1,19 @@
 import React from "react";
-import { AppState, Modal, Text, Vibration, View } from "react-native";
+import {
+  ActivityIndicator,
+  AppState,
+  Modal,
+  Pressable,
+  Text,
+  Vibration,
+  View,
+} from "react-native";
 import { useRouter } from "expo-router";
 import * as Notifications from "expo-notifications";
 import { Ionicons } from "@expo/vector-icons";
 import { Button, NoteBar, Txt, colors } from "@/components/ui";
 import { money } from "@/lib/format";
-import { kmLabel } from "@/lib/directions";
+import { kmBetween } from "@/lib/directions";
 import { ACCEPT, REJECT, clearRequest, ringForRequest } from "@/lib/order-alerts";
 import { useStore, type Order } from "@/lib/store";
 
@@ -28,6 +36,9 @@ export function useSecondsLeft(expiresAt: number | null): number | null {
 
 /** An order offered again in a later round is a new request. */
 const keyOf = (order: Order) => `${order.id}:${order.round}`;
+
+/** Always in kilometres here, so the two legs and their total read alike. */
+const inKm = (km: number) => `${km.toFixed(1)} km`;
 
 /**
  * The order request that floats over whatever screen the rider is on: what it
@@ -106,84 +117,267 @@ function Card({ order, onHide }: { order: Order; onHide: () => void }) {
     }
   };
 
+  const dropKm =
+    order.distanceKm ||
+    (order.restaurant.at && order.customer.at
+      ? kmBetween(order.restaurant.at, order.customer.at)
+      : null);
+  const totalKm = dropKm === null ? null : dropKm + (order.pickupKm ?? 0);
+
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={onHide}>
-      <View className="flex-1 items-center justify-center bg-black/60 px-5">
-        <View className="w-full max-w-[400px] rounded-card bg-white p-6">
-          <Txt size="sm" weight="semibold" tone="brand" className="text-center">
-            {order.assigned ? "Assigned to you by Reditoe" : "New Order Request"}
-          </Txt>
-
-          <Text
-            className="mt-3 text-center font-bold"
-            style={{ fontSize: 52, lineHeight: 64, color: colors.green[700] }}
-            adjustsFontSizeToFit
-            numberOfLines={1}
+    <Modal
+      visible
+      transparent
+      statusBarTranslucent
+      navigationBarTranslucent
+      animationType="fade"
+      onRequestClose={onHide}
+    >
+      {/* A light wash only: the screen the rider was on stays readable behind. */}
+      <View className="flex-1 items-center justify-center bg-black/30 px-8">
+        <View className="w-full max-w-[320px]" style={{ paddingTop: RING / 2 }}>
+          <View
+            className="rounded-[20px] bg-white px-4 pb-4"
+            style={{ paddingTop: RING / 2 + 10, elevation: 16, ...CARD_SHADOW }}
           >
-            {money(order.payout).replace(/\.00$/, "")}
-          </Text>
-          <Txt size="sm" tone="muted" className="text-center">
-            Delivery earning
-          </Txt>
+            <Txt size="xl" weight="bold" className="text-center">
+              {order.assigned ? "Order assigned to you" : "New order request"}
+            </Txt>
 
-          <View className="mt-5 flex-row items-center gap-3 rounded-tile bg-surface-sunken p-4">
-            <Ionicons name="storefront" size={22} color={colors.green[600]} />
-            <View className="min-w-0 flex-1">
-              <Txt size="tiny" tone="muted">
-                Pickup from
-              </Txt>
-              <Txt size="lg" weight="bold" numberOfLines={2}>
-                {order.restaurant.name}
-              </Txt>
-              <Txt size="tiny" tone="muted" numberOfLines={1}>
-                {[
-                  order.pickupKm != null ? `${kmLabel(order.pickupKm)} from you` : null,
-                  order.distanceKm ? `${kmLabel(order.distanceKm)} delivery` : null,
-                ]
-                  .filter(Boolean)
-                  .join(" • ") || order.restaurant.address}
-              </Txt>
+            <Stop
+              icon="storefront"
+              color={colors.green[600]}
+              label="PICKUP"
+              km={order.pickupKm}
+              title={order.restaurant.name}
+              address={order.restaurant.address}
+            />
+            <View className="h-px bg-line" />
+            <Stop
+              icon="location"
+              color={colors.orange.default}
+              label="DROP"
+              km={dropKm}
+              address={order.customer.address}
+            />
+
+            {totalKm !== null && (
+              <View className="border-t border-line pt-3">
+                <Txt className="text-center">
+                  Total distance <Txt weight="bold">{inKm(totalKm)}</Txt>
+                </Txt>
+              </View>
+            )}
+
+            {error && (
+              <View className="mt-3">
+                <NoteBar tone="red" icon="alert-circle" detail={error} />
+              </View>
+            )}
+
+            <View className="mt-3 gap-2">
+              <Choice
+                label="Accept order"
+                color={colors.green[800]}
+                loading={busy === "accept"}
+                disabled={busy !== null}
+                onPress={() => void answer("accept")}
+              />
+              <Choice
+                label="Reject"
+                color={colors.brand[700]}
+                loading={busy === "reject"}
+                disabled={busy !== null}
+                onPress={() => void answer("reject")}
+              />
             </View>
           </View>
 
-          {seconds !== null && (
-            <View className="mt-4 flex-row items-center justify-center gap-2">
-              <Ionicons name="time" size={20} color={colors.brand[500]} />
-              <Txt size="xl" weight="bold" tone="brand">
-                {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}
-              </Txt>
-            </View>
-          )}
-
-          {error && (
-            <View className="mt-4">
-              <NoteBar tone="red" icon="alert-circle" detail={error} />
-            </View>
-          )}
-
-          <View className="mt-5 flex-row gap-3">
-            <Button
-              label="Reject"
-              variant="outline"
-              accent="brand"
-              size="lg"
-              className="flex-1"
-              loading={busy === "reject"}
-              disabled={busy !== null}
-              onPress={() => void answer("reject")}
-            />
-            <Button
-              label="Accept"
-              size="lg"
-              className="flex-[1.35]"
-              loading={busy === "accept"}
-              disabled={busy !== null}
-              onPress={() => void answer("accept")}
-            />
+          <View className="absolute inset-x-0 top-0 items-center" pointerEvents="none">
+            <EarningRing payout={order.payout} seconds={seconds} />
           </View>
+
+          <Pressable
+            onPress={onHide}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel="Close"
+            style={{ top: RING / 2 - 14 }}
+            className="absolute right-1 h-9 w-9 items-center justify-center rounded-full bg-ink active:opacity-70"
+          >
+            <Ionicons name="close" size={20} color="#ffffff" />
+          </Pressable>
         </View>
       </View>
     </Modal>
+  );
+}
+
+const RING = 132;
+const RING_WIDTH = 6;
+/** How long one round lasts on the server. */
+const ROUND_SECONDS = 60;
+const CARD_SHADOW = {
+  shadowColor: "#000000",
+  shadowOpacity: 0.25,
+  shadowRadius: 18,
+  shadowOffset: { width: 0, height: 8 },
+};
+
+/**
+ * What the trip pays, inside a ring that empties as the time runs out.
+ *
+ * The ring is two half circles, each turned out of sight behind its own
+ * window. The app has no drawing library, and adding one needs a new build.
+ */
+function EarningRing({ payout, seconds }: { payout: number; seconds: number | null }) {
+  // The usual dispatch gives longer than a minute; the ring stays full until the last one.
+  const left = seconds === null ? 1 : Math.min(1, seconds / ROUND_SECONDS);
+  const urgent = seconds !== null && seconds <= 10;
+  const color = urgent ? colors.brand[500] : colors.green[600];
+  const right = Math.min(180, left * 360);
+  const rest = Math.max(0, left * 360 - 180);
+
+  const half = (side: "left" | "right", degrees: number) => (
+    <View
+      style={{
+        position: "absolute",
+        top: 0,
+        [side]: 0,
+        width: RING / 2,
+        height: RING,
+        overflow: "hidden",
+      }}
+    >
+      <View
+        style={{
+          position: "absolute",
+          top: 0,
+          [side]: 0,
+          width: RING,
+          height: RING,
+          borderRadius: RING / 2,
+          borderWidth: RING_WIDTH,
+          borderColor: "transparent",
+          // Two neighbouring borders make the half circle on the far side; the
+          // turn brings the wanted part of it into the window.
+          borderTopColor: color,
+          borderLeftColor: color,
+          transform: [{ rotate: `${(side === "right" ? -45 : 135) + degrees}deg` }],
+        }}
+      />
+    </View>
+  );
+
+  return (
+    <View
+      style={{ width: RING, height: RING, borderRadius: RING / 2, elevation: 18, ...CARD_SHADOW }}
+      className="items-center justify-center bg-white"
+      accessibilityLabel={`Rider earnings ${money(payout)}`}
+    >
+      <View
+        style={{
+          position: "absolute",
+          width: RING,
+          height: RING,
+          borderRadius: RING / 2,
+          borderWidth: RING_WIDTH,
+          borderColor: colors.green[100],
+        }}
+      />
+      {half("right", right)}
+      {half("left", rest)}
+
+      <Txt size="micro" weight="bold" className="text-center">
+        {"RIDER\nEARNINGS"}
+      </Txt>
+      <Text
+        className="px-3 text-center font-bold"
+        style={{ fontSize: 28, lineHeight: 34, color: colors.green[700], maxWidth: RING - 14 }}
+        adjustsFontSizeToFit
+        numberOfLines={1}
+      >
+        {money(payout).replace(/\.00$/, "")}
+      </Text>
+      {seconds !== null && (
+        <Txt weight="bold" tone={urgent ? "brand" : undefined}>
+          {String(Math.floor(seconds / 60)).padStart(2, "0")}:{String(seconds % 60).padStart(2, "0")}
+        </Txt>
+      )}
+    </View>
+  );
+}
+
+/** One end of the trip: how far, and where. */
+function Stop({
+  icon,
+  color,
+  label,
+  km,
+  title,
+  address,
+}: {
+  icon: keyof typeof Ionicons.glyphMap;
+  color: string;
+  label: string;
+  km: number | null;
+  title?: string;
+  address: string;
+}) {
+  return (
+    <View className="flex-row items-center gap-3 py-3">
+      <View
+        style={{ backgroundColor: color }}
+        className="h-11 w-11 items-center justify-center rounded-tile"
+      >
+        <Ionicons name={icon} size={22} color="#ffffff" />
+      </View>
+      <View className="min-w-0 flex-1">
+        <Text style={{ color }} className="text-[14px] font-bold">
+          {km === null ? label : `${label} • ${inKm(km)}`}
+        </Text>
+        {title && (
+          <Txt weight="bold" numberOfLines={1}>
+            {title}
+          </Txt>
+        )}
+        <Txt size="sm" tone="soft" numberOfLines={2}>
+          {address}
+        </Txt>
+      </View>
+    </View>
+  );
+}
+
+function Choice({
+  label,
+  color,
+  loading,
+  disabled,
+  onPress,
+}: {
+  label: string;
+  color: string;
+  loading: boolean;
+  disabled: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      accessibilityRole="button"
+      style={{ backgroundColor: color }}
+      className={`h-[50px] items-center justify-center rounded-tile ${
+        disabled && !loading ? "opacity-50" : "active:opacity-80"
+      }`}
+    >
+      {loading ? (
+        <ActivityIndicator color="#ffffff" />
+      ) : (
+        <Text className="text-[17px] font-bold text-white">{label}</Text>
+      )}
+    </Pressable>
   );
 }
 

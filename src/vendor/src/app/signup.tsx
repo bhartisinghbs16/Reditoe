@@ -2,7 +2,6 @@ import React from "react";
 import { Keyboard, Linking, Modal, Pressable, ScrollView, View } from "react-native";
 import { useRouter, useLocalSearchParams } from "expo-router";
 import * as DocumentPicker from "expo-document-picker";
-import * as Location from "expo-location";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { PageBar } from "@/components/screen-header";
@@ -22,6 +21,7 @@ import { registerVendor, uploadKycDocument } from "@/lib/api";
 import { useStore } from "@/lib/store";
 import { VerifiedField } from "@/components/verified-field";
 import { tints, type TintName } from "@/lib/theme";
+import { locate } from "@/lib/locate";
 import { requestLocationWithDisclosure } from "@/lib/location-permission";
 import { KeyboardScroll, type KeyboardScrollRef } from "@/components/keyboard";
 import { shrinkImage } from "@/lib/shrink-image";
@@ -296,11 +296,15 @@ function RestaurantStep({
         );
         return;
       }
-      const position = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.Balanced,
-      });
-      setField("latitude", String(position.coords.latitude));
-      setField("longitude", String(position.coords.longitude));
+      // Riders are navigated to this very point, so it waits for a GPS fix.
+      const { latitude, longitude, accuracy } = await locate();
+      setField("latitude", String(latitude));
+      setField("longitude", String(longitude));
+      if (accuracy !== null && accuracy > 50) {
+        setLocationError(
+          `Accurate to about ${Math.round(accuracy)} m only. Step outside and capture it again so riders reach your door.`
+        );
+      }
     } catch {
       setLocationError("Could not read your location. Try again with GPS switched on.");
     } finally {

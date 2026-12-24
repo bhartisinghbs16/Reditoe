@@ -2,7 +2,7 @@ import React from "react";
 import { ActivityIndicator, Alert, AppState, Linking, Pressable, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
-import { Panel, Txt, colors } from "@/components/ui";
+import { Button, Panel, Txt, colors } from "@/components/ui";
 import { money } from "@/lib/format";
 import { api, type PaymentStatement } from "@/lib/api";
 
@@ -19,8 +19,8 @@ const day = (value: string) =>
  * The invoices and payment statements Reditoe has issued to this partner.
  *
  * They appear as soon as the admin processes a payment, so the list is read
- * again each time the screen is opened or the app comes back to it. A document
- * opens in the phone's own PDF viewer, which is also where it is saved.
+ * again each time the screen is opened or the app comes back to it. View shows
+ * the PDF in the phone's browser; Download saves it to the phone.
  */
 export function PaymentStatements() {
   const [statements, setStatements] = React.useState<PaymentStatement[] | null>(null);
@@ -47,11 +47,15 @@ export function PaymentStatements() {
     }, [load])
   );
 
-  const open = async (statement: PaymentStatement, entry: PaymentStatement["documents"][number]) => {
-    const key = `${statement.id}:${entry.type}:${entry.part}`;
+  const open = async (
+    statement: PaymentStatement,
+    entry: PaymentStatement["documents"][number],
+    view: boolean
+  ) => {
+    const key = `${statement.id}:${entry.type}:${entry.part}:${view ? "view" : "save"}`;
     setOpening(key);
     try {
-      await Linking.openURL(await api.paymentDocumentLink(statement.id, entry.type, entry.part));
+      await Linking.openURL(await api.paymentDocumentLink(statement.id, entry.type, entry.part, view));
     } catch (error) {
       Alert.alert(
         "Couldn't open the document",
@@ -114,29 +118,40 @@ export function PaymentStatements() {
           {statement.documents.map((entry) => {
             const key = `${statement.id}:${entry.type}:${entry.part}`;
             return (
-              <Pressable
-                key={key}
-                onPress={() => void open(statement, entry)}
-                disabled={opening !== null}
-                accessibilityRole="button"
-                accessibilityLabel={`Open ${entry.title}`}
-                className="mt-2 min-h-[44px] flex-row items-center gap-2.5 rounded-tile border border-line px-3 py-2 active:opacity-70"
-              >
-                <Ionicons name="document-text-outline" size={18} color={colors.green[600]} />
-                <View className="min-w-0 flex-1">
-                  <Txt size="sm" weight="semibold" numberOfLines={1}>
-                    {entry.title}
-                  </Txt>
-                  <Txt size="micro" tone="muted" numberOfLines={1}>
-                    {entry.detail}
-                  </Txt>
+              <View key={key} className="mt-2 rounded-tile border border-line px-3 py-2.5">
+                <View className="flex-row items-center gap-2.5">
+                  <Ionicons name="document-text-outline" size={18} color={colors.green[600]} />
+                  <View className="min-w-0 flex-1">
+                    <Txt size="sm" weight="semibold" numberOfLines={2}>
+                      {entry.title}
+                    </Txt>
+                    <Txt size="micro" tone="muted" numberOfLines={1}>
+                      {entry.detail}
+                    </Txt>
+                  </View>
                 </View>
-                {opening === key ? (
-                  <ActivityIndicator size="small" color={colors.green[600]} />
-                ) : (
-                  <Ionicons name="download-outline" size={18} color={colors.green[600]} />
-                )}
-              </Pressable>
+                <View className="mt-2.5 flex-row gap-2">
+                  <Button
+                    label="View"
+                    icon="eye-outline"
+                    variant="outline"
+                    className="flex-1"
+                    loading={opening === `${key}:view`}
+                    disabled={opening !== null}
+                    accessibilityLabel={`View ${entry.title}`}
+                    onPress={() => void open(statement, entry, true)}
+                  />
+                  <Button
+                    label="Download"
+                    icon="download-outline"
+                    className="flex-1"
+                    loading={opening === `${key}:save`}
+                    disabled={opening !== null}
+                    accessibilityLabel={`Download ${entry.title}`}
+                    onPress={() => void open(statement, entry, false)}
+                  />
+                </View>
+              </View>
             );
           })}
         </View>

@@ -349,7 +349,7 @@ interface StoreValue {
   /** Re-reads everything that only exists for a signed-in customer. */
   reloadAuthedData: () => Promise<void>;
 
-  savedAddresses: { id: string; label: string; street: string; city: string;
+  savedAddresses: { approximate?: boolean; id: string; label: string; street: string; city: string;
     state: string; zipCode: string; isDefault: boolean;
     /** Set once the address has been located; the map needs a point. */
     latitude?: number; longitude?: number }[];
