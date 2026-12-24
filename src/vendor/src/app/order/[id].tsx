@@ -70,23 +70,39 @@ function reachedCount(stage: OrderStage): number {
 
 function Timeline({ order }: { order: VendorOrder }) {
   const reached = reachedCount(order.stage);
+  const cancelled = order.stage === "cancelled";
+  // When the server recorded it; no time is shown for one it did not.
+  const happened = (statuses: string[]) =>
+    order.timeline.find((event) => statuses.includes(event.status))?.at;
+
+  const rows = STEPS.map((step, index) => {
+    const at = index === 0 ? order.placedAt : happened(step.statuses);
+    return { ...step, at, done: cancelled ? Boolean(at) : index < reached, bad: false };
+  }).filter((row) => !cancelled || row.done);
+  // Nothing more will happen to a cancelled order, so nothing is "Pending".
+  if (cancelled) {
+    rows.push({
+      label: "Cancelled",
+      icon: "close",
+      statuses: [],
+      at: happened(["Cancelled"]),
+      done: true,
+      bad: true,
+    });
+  }
 
   return (
     <View className="px-4 pb-1">
-      {STEPS.map((step, index) => {
-        const done = index < reached;
-        const last = index === STEPS.length - 1;
-        // When the server recorded it; no time is shown for one it did not.
-        const at =
-          index === 0
-            ? order.placedAt
-            : order.timeline.find((event) => step.statuses.includes(event.status))?.at;
+      {rows.map((step, index) => {
+        const { done, at } = step;
+        const last = index === rows.length - 1;
+        const fill = step.bad ? colors.bad.default : colors.ok.default;
 
         return (
           <View key={step.label} className="flex-row gap-3">
             <View className="items-center">
               <View
-                style={{ backgroundColor: done ? colors.ok.default : "#eef1f6" }}
+                style={{ backgroundColor: done ? fill : "#eef1f6" }}
                 className="h-8 w-8 items-center justify-center rounded-full"
               >
                 <Ionicons
@@ -97,7 +113,7 @@ function Timeline({ order }: { order: VendorOrder }) {
               </View>
               {!last && (
                 <View
-                  style={{ backgroundColor: index + 1 < reached ? colors.ok.default : colors.line.default }}
+                  style={{ backgroundColor: rows[index + 1].done ? colors.ok.default : colors.line.default }}
                   className="w-0.5 flex-1"
                 />
               )}
@@ -107,7 +123,7 @@ function Timeline({ order }: { order: VendorOrder }) {
               <Txt
                 size="sm"
                 weight="semibold"
-                tone={done ? "ok" : "muted"}
+                tone={step.bad ? "bad" : done ? "ok" : "muted"}
                 numberOfLines={1}
               >
                 {step.label}
