@@ -207,33 +207,6 @@ incentiveTemplateSchema.methods.isEligibleForRider = function(riderId, riderData
   return true;
 };
 
-incentiveTemplateSchema.methods.calculateProgress = function(riderData, progressData = {}) {
-  const { type, targetValue } = this;
-  
-  switch (type) {
-    case 'orders_completed':
-      return Math.min(progressData.completedOrders || 0, targetValue);
-    
-    case 'earnings_target':
-      return Math.min(progressData.totalEarnings || 0, targetValue);
-    
-    case 'rating_target':
-      return progressData.currentRating >= targetValue ? targetValue : 0;
-    
-    case 'time_based':
-      return Math.min(progressData.onlineHours || 0, targetValue);
-    
-    case 'area_based':
-      return Math.min(progressData.areaOrders || 0, targetValue);
-    
-    case 'peak_hours':
-      return Math.min(progressData.peakHoursOrders || 0, targetValue);
-    
-    default:
-      return 0;
-  }
-};
-
 // Static methods
 incentiveTemplateSchema.statics.getActiveTemplates = function() {
   return this.find({ isActive: true }).sort({ priority: -1, createdAt: -1 });

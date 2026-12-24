@@ -1,7 +1,13 @@
 /**
- * Rider Earnings model for tracking detailed rider earnings per order
+ * What a rider earned: one row per delivered order, one per claimed incentive
+ * and one per referral reward. An incentive row has `incentiveProgressId`, a
+ * referral row has `referralType`, and neither has an order.
  */
 import mongoose from 'mongoose';
+
+function paysAnOrder() {
+  return !this.incentiveProgressId && !this.referralType;
+}
 
 const riderEarningSchema = new mongoose.Schema({
   riderId: {
@@ -12,12 +18,22 @@ const riderEarningSchema = new mongoose.Schema({
   orderId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Order',
-    required: true,
+    required: paysAnOrder,
   },
   restaurantId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Restaurant',
-    required: true,
+    required: paysAnOrder,
+  },
+  /** The finished incentive this row pays for. */
+  incentiveProgressId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'RiderIncentiveProgress',
+  },
+  /** What this row rewards, when it is a referral. */
+  referralType: {
+    type: String,
+    enum: ['rider_signup', 'vendor_signup', 'rider_first_order', 'vendor_first_order'],
   },
   // Earnings breakdown
   deliveryFee: {
@@ -117,8 +133,26 @@ riderEarningSchema.index({ orderId: 1 });
 riderEarningSchema.index({ status: 1 });
 riderEarningSchema.index({ organizationId: 1 });
 
-// Ensure unique order per rider
-riderEarningSchema.index({ riderId: 1, orderId: 1 }, { unique: true });
+/**
+ * An order is earned once per rider. Only rows that have an order: without the
+ * filter every incentive counts as the same missing order, and a rider could
+ * hold one. Named, so it can be built beside the unfiltered
+ * `riderId_1_orderId_1` it replaces; that one has to be dropped by hand.
+ */
+riderEarningSchema.index(
+  { riderId: 1, orderId: 1 },
+  {
+    name: 'riderId_1_orderId_1_has_order',
+    unique: true,
+    partialFilterExpression: { orderId: { $type: 'objectId' } },
+  }
+);
+
+// An incentive is paid once.
+riderEarningSchema.index(
+  { incentiveProgressId: 1 },
+  { unique: true, partialFilterExpression: { incentiveProgressId: { $type: 'objectId' } } }
+);
 
 const RiderEarning = mongoose.model('RiderEarning', riderEarningSchema);
 

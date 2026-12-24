@@ -89,16 +89,12 @@ export const processRiderEarnings = async (orderId) => {
 
     await earning.save();
 
-    // Update rider wallet
-    let wallet = await RiderWallet.findOne({ riderId: order.riderId });
-    if (!wallet) {
-      wallet = new RiderWallet({ riderId: order.riderId });
-    }
-
-    wallet.balance += netEarning;
-    wallet.totalEarnings += netEarning;
-    wallet.lastEarningDate = new Date();
-    await wallet.save();
+    // Added in one step: an incentive can be credited at the same moment.
+    const wallet = await RiderWallet.findOneAndUpdate(
+      { riderId: order.riderId },
+      { $inc: { balance: netEarning, totalEarnings: netEarning }, $set: { lastEarningDate: new Date() } },
+      { new: true, upsert: true, setDefaultsOnInsert: true }
+    );
 
     /**
      * A completed delivery also releases a slice of the rider's bonus.
@@ -284,6 +280,10 @@ export const getRiderEarningsSummary = async (riderId, startDate, endDate) => {
 
 /**
  * Process referral rewards for riders
+ *
+ * Nothing calls this. Referrals are paid by referralService with the amounts
+ * set in the admin panel, so calling it for those would pay them twice. It
+ * does not check for a repeat; whoever calls it has to.
  */
 export const processRiderReferralReward = async (riderId, referralType) => {
   try {
@@ -311,33 +311,24 @@ export const processRiderReferralReward = async (riderId, referralType) => {
         return { success: false, error: 'Invalid referral type' };
     }
 
-    // Create earning record for referral
-    const earning = new RiderEarning({
-      riderId,
-      orderId: null, // No order associated with referral
-      restaurantId: null,
-      deliveryFee: 0,
-      commission: 0,
-      incentive: rewardAmount,
-      penalty: 0,
-      totalEarning: rewardAmount,
-      distance: 0,
-      deliveryTime: 0,
-      status: 'earned',
+    // The row and the credit together, so neither is left without the other.
+    const { earning, wallet } = await mongoose.connection.transaction(async (session) => {
+      const row = new RiderEarning({
+        riderId,
+        referralType,
+        deliveryFee: 0,
+        incentive: rewardAmount,
+        totalEarning: rewardAmount,
+        status: 'earned',
+      });
+      await row.save({ session });
+      const credited = await RiderWallet.findOneAndUpdate(
+        { riderId },
+        { $inc: { balance: rewardAmount, totalEarnings: rewardAmount }, $set: { lastEarningDate: new Date() } },
+        { new: true, upsert: true, setDefaultsOnInsert: true, session }
+      );
+      return { earning: row, wallet: credited };
     });
-
-    await earning.save();
-
-    // Update rider wallet
-    let wallet = await RiderWallet.findOne({ riderId });
-    if (!wallet) {
-      wallet = new RiderWallet({ riderId });
-    }
-
-    wallet.balance += rewardAmount;
-    wallet.totalEarnings += rewardAmount;
-    wallet.lastEarningDate = new Date();
-    await wallet.save();
 
     console.log(`✅ [processRiderReferralReward] Processed referral reward for rider ${riderId}:`, {
       referralType,

@@ -23,70 +23,82 @@ const getVendorAndRestaurant = async (vendorId) => {
   return { vendor, restaurant };
 };
 
+/**
+ * What a vendor may take out right now, and what it is worked out from.
+ *
+ * One place, because the summary shows this figure and a request is held to
+ * it. The request used not to be checked at all: any amount asked for was sent
+ * straight to the payout provider.
+ */
+const withdrawalBalance = async (vendorId) => {
+  // Get total processed withdrawals
+  const processed = await VendorWithdrawal.aggregate([
+    {
+      $match: {
+        vendorId: new mongoose.Types.ObjectId(vendorId),
+        status: { $in: ['processed'] }
+      }
+    },
+    { $group: { _id: null, total: { $sum: '$amount' } } },
+  ]);
+
+  // Get pending withdrawals
+  const pending = await VendorWithdrawal.aggregate([
+    {
+      $match: {
+        vendorId: new mongoose.Types.ObjectId(vendorId),
+        status: { $in: ['pending', 'approved'] }
+      }
+    },
+    { $group: { _id: null, total: { $sum: '$amount' } } },
+  ]);
+
+  const alreadyWithdrawn = processed[0]?.total || 0;
+  const pendingWithdrawals = pending[0]?.total || 0;
+
+  // Get confirmed earnings from APPROVED (not yet paid) settlements
+  const approvedSettlements = await VendorSettlement.aggregate([
+    {
+      $match: {
+        vendorId: new mongoose.Types.ObjectId(vendorId),
+        status: 'approved'
+      }
+    },
+    {
+      $group: {
+        _id: null,
+        total: { $sum: '$summary.finalAmount' }
+      }
+    }
+  ]);
+
+  const confirmedEarnings = approvedSettlements[0]?.total || 0;
+
+  // withdrawable = confirmedEarnings minus already withdrawn minus pending withdrawals
+  // This accurately subtracts on-demand VendorWithdrawal requests from the approved VendorSettlement pool
+  const withdrawable = Math.max(
+    0,
+    confirmedEarnings - alreadyWithdrawn - pendingWithdrawals
+  );
+
+  return { withdrawable, confirmedEarnings, alreadyWithdrawn, pendingWithdrawals };
+};
+
 export const getVendorWithdrawalSummary = async (req, res) => {
   try {
     const vendorId = req.user.id;
-    console.log('WITHDRAWAL SUMMARY DEBUG:', {
-      vendorId,
-      userId: req.user?.id,
-      userId2: req.user?._id,
-    });
-
-    // Get total processed withdrawals
-    const processed = await VendorWithdrawal.aggregate([
-      {
-        $match: {
-          vendorId: new mongoose.Types.ObjectId(vendorId),
-          status: { $in: ['processed'] }
-        }
-      },
-      { $group: { _id: null, total: { $sum: '$amount' } } },
-    ]);
-
-    // Get pending withdrawals
-    const pending = await VendorWithdrawal.aggregate([
-      {
-        $match: {
-          vendorId: new mongoose.Types.ObjectId(vendorId),
-          status: { $in: ['pending', 'approved'] }
-        }
-      },
-      { $group: { _id: null, total: { $sum: '$amount' } } },
-    ]);
-
-    const alreadyWithdrawn = processed[0]?.total || 0;
-    const pendingWithdrawals = pending[0]?.total || 0;
-
-    // Get confirmed earnings from APPROVED (not yet paid) settlements
-    const approvedSettlements = await VendorSettlement.aggregate([
-      {
-        $match: {
-          vendorId: new mongoose.Types.ObjectId(vendorId),
-          status: 'approved'
-        }
-      },
-      {
-        $group: {
-          _id: null,
-          total: { $sum: '$summary.finalAmount' }
-        }
-      }
-    ]);
-
-    const confirmedEarnings = approvedSettlements[0]?.total || 0;
-    console.log('APPROVED SETTLEMENTS:', approvedSettlements);
-    console.log('CONFIRMED EARNINGS:', confirmedEarnings);
-
-    // withdrawable = confirmedEarnings minus already withdrawn minus pending withdrawals
-    // This accurately subtracts on-demand VendorWithdrawal requests from the approved VendorSettlement pool
-    const withdrawable = Math.max(
-      0,
-      confirmedEarnings - alreadyWithdrawn - pendingWithdrawals
-    );
+    const { withdrawable, confirmedEarnings, alreadyWithdrawn, pendingWithdrawals } =
+      await withdrawalBalance(vendorId);
 
     // Calculate Unsettled Earnings
     // 1. Get all order IDs that have already been included in any settlement
-    const allSettlements = await VendorSettlement.find({ vendorId }).select('items.orderId');
+    const allSettlements = await VendorSettlement.find({ vendorId }).select(
+      'items.orderId status summary.finalAmount'
+    );
+    // Everything ever settled to them, paid out or not.
+    const settledEarnings = allSettlements
+      .filter((entry) => !['failed', 'cancelled'].includes(entry.status))
+      .reduce((sum, entry) => sum + (entry.summary?.finalAmount || 0), 0);
     const settledOrderIds = allSettlements.flatMap(s => s.items.map(item => item.orderId));
 
     // 2. Find Delivered orders not yet in any settlement
@@ -114,14 +126,6 @@ export const getVendorWithdrawalSummary = async (req, res) => {
       });
     }
 
-    console.log('WITHDRAWAL SUMMARY RESPONSE:', JSON.stringify({
-      withdrawable,
-      confirmedEarnings,
-      alreadyWithdrawn,
-      pendingWithdrawals,
-      unsettledEarnings,
-    }));
-
     return res.status(200).json({
       status: 'success',
       data: {
@@ -130,6 +134,7 @@ export const getVendorWithdrawalSummary = async (req, res) => {
         alreadyWithdrawn,
         pendingWithdrawals,
         unsettledEarnings,
+        lifetimeEarnings: settledEarnings + unsettledEarnings,
       },
     });
   } catch (error) {
@@ -192,6 +197,14 @@ export const createVendorWithdrawalRequest = async (req, res) => {
       return res.status(400).json({
         status: 'error',
         message: 'You already have a pending withdrawal request',
+      });
+    }
+
+    const { withdrawable } = await withdrawalBalance(vendorId);
+    if (amount > withdrawable) {
+      return res.status(400).json({
+        status: 'error',
+        message: `You can withdraw up to ₹${withdrawable} right now`,
       });
     }
 

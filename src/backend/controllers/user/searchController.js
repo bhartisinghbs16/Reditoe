@@ -3,6 +3,9 @@ import FoodItem from '../../models/FoodItem.js';
 import mongoose from 'mongoose';
 import { checkFully } from '../../services/serviceabilityService.js';
 
+/** A customer's search text is not a pattern; "(" on its own used to fail the search. */
+const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 // Search restaurants and food items - GET /api/search
 export const search = async (req, res) => {
   try {
@@ -33,7 +36,7 @@ export const search = async (req, res) => {
     }
     
     // Create search regex for text search
-    const searchRegex = new RegExp(query, 'i');
+    const searchRegex = new RegExp(escapeRegex(query), 'i');
     
     let restaurants = [];
     let foodItems = [];
@@ -215,7 +218,7 @@ export const getSearchSuggestions = async (req, res) => {
       });
     }
     
-    const searchRegex = new RegExp(`^${query}`, 'i');
+    const searchRegex = new RegExp(`^${escapeRegex(query)}`, 'i');
     
     // Get restaurant name suggestions
     const restaurantSuggestions = await Restaurant.find({

@@ -18,6 +18,8 @@ import { announceCancelled, pushOrderUpdate } from '../services/riderPushService
 import notificationService from '../services/notificationService.js';
 import websocketService from '../services/websocketService.js';
 import { closeOrderCommunicationIfNeeded } from '../services/orderCommunicationLifecycleService.js';
+import { awaitingAnswer } from '../services/riderStageService.js';
+import Review from '../models/Review.js';
 
 // Generate 6-digit OTP
 const generateOTP = () => {
@@ -223,6 +225,12 @@ export const getVendorRestaurant = async (req, res) => {
       });
     }
 
+    const [owner, reviewCount] = await Promise.all([
+      User.findById(userId).select('email bankDetails').lean(),
+      Review.countDocuments({ restaurantId: restaurant._id, status: 'approved' }),
+    ]);
+    const bank = owner?.bankDetails || {};
+
     res.status(200).json({
       status: 'success',
       data: {
@@ -246,6 +254,25 @@ export const getVendorRestaurant = async (req, res) => {
           status: restaurant.status,
           isOpen: restaurant.isOpen,
           kycDocuments: restaurant.kycDocuments || {},
+
+          /*
+           * Asked for by the app's profile, delivery-area and bank screens,
+           * and never sent - so the cuisine read as a dash, the radius always
+           * as "Not set" and the bank account as missing.
+           */
+          email: owner?.email || '',
+          cuisine: restaurant.categories || [],
+          deliveryRadius: restaurant.deliveryRadius,
+          reviewCount,
+          /** The payout account. The number is cut to its last four digits. */
+          bankDetails: bank.accountNumber
+            ? {
+                accountHolderName: bank.accountHolderName || '',
+                bankName: bank.bankName || '',
+                accountNumber: String(bank.accountNumber).slice(-4),
+                ifsc: bank.ifsc || '',
+              }
+            : null,
 
           /*
            * The reference every screen should print for this outlet. The app
@@ -903,11 +930,9 @@ export const getVendorOrders = async (req, res) => {
     // Fetch orders for this restaurant
     const orders = await Order.find(query)
       .populate('userId', 'name email phone')
-      .populate('items.foodItemId', 'name image price')
+      .populate('items.foodItemId', 'name image price foodType preparationTime')
+      .populate('riderId', 'name phone vehicleType vehicleName vehicleNumber')
       .sort({ createdAt: -1 });
-
-    console.log('Orders found:', orders.length);
-    console.log('Order statuses:', orders.map(o => ({ _id: o._id, status: o.status, restaurantId: o.restaurantId })));
 
     // Get counts for each tab
     const receivedCount = await Order.countDocuments({
@@ -958,6 +983,25 @@ export const getVendorOrders = async (req, res) => {
             paymentMethod: order.paymentMethod,
             paymentStatus: order.paymentStatus,
             notes: order.notes,
+            packagingFee: order.packagingFee || 0,
+            tip: order.tip || 0,
+            discount: order.discount || 0,
+            couponCode: order.couponCode || '',
+            cancellationReason: order.cancellationReason || '',
+            /** Who is collecting it - once they have said yes to it. */
+            rider:
+              order.riderId?.name && !awaitingAnswer(order)
+                ? {
+                    name: order.riderId.name,
+                    phone: order.riderId.phone || '',
+                    vehicle: [
+                      order.riderId.vehicleName || order.riderId.vehicleType,
+                      order.riderId.vehicleNumber,
+                    ]
+                      .filter(Boolean)
+                      .join(' · '),
+                  }
+                : null,
             createdAt: order.createdAt,
             updatedAt: order.updatedAt,
           };
@@ -1272,6 +1316,8 @@ export const getVendorMenu = async (req, res) => {
           availableFrom: item.availableFrom || '',
           availableTo: item.availableTo || '',
           availableDays: item.availableDays || [],
+          tags: item.tags || [],
+          spiceLevel: item.spiceLevel || '',
           discountValue: item.discountValue || 0,
           effectivePrice: item.effectivePrice ?? item.price,
           addons: item.addons || [],
@@ -1307,6 +1353,8 @@ export const addFoodItem = async (req, res) => {
       availableFrom,
       availableTo,
       availableDays,
+      tags,
+      spiceLevel,
       preparationTime,
       isAvailable = true,
       foodType = 'veg',
@@ -1359,6 +1407,8 @@ export const addFoodItem = async (req, res) => {
       availableFrom: availableFrom || '',
       availableTo: availableTo || '',
       availableDays: normalizeAvailableDays(availableDays),
+      tags: normalizeTags(tags),
+      spiceLevel: String(spiceLevel || '').trim(),
       modifierGroups: normalizedModifierGroups,
       preparationTime: preparationTime || 0,
       isAvailable: isAvailable !== undefined ? isAvailable : true,
@@ -1392,6 +1442,8 @@ export const addFoodItem = async (req, res) => {
           availableFrom: foodItem.availableFrom || '',
           availableTo: foodItem.availableTo || '',
           availableDays: foodItem.availableDays || [],
+          tags: foodItem.tags || [],
+          spiceLevel: foodItem.spiceLevel || '',
           discountValue: foodItem.discountValue || 0,
           effectivePrice: foodItem.effectivePrice ?? foodItem.price,
           addons: foodItem.addons,
@@ -1429,6 +1481,8 @@ export const updateFoodItem = async (req, res) => {
       availableFrom,
       availableTo,
       availableDays,
+      tags,
+      spiceLevel,
       preparationTime,
       isAvailable,
       foodType,
@@ -1493,6 +1547,8 @@ export const updateFoodItem = async (req, res) => {
     if (availableDays !== undefined) {
       foodItem.availableDays = normalizeAvailableDays(availableDays);
     }
+    if (tags !== undefined) foodItem.tags = normalizeTags(tags);
+    if (spiceLevel !== undefined) foodItem.spiceLevel = String(spiceLevel || '').trim();
     if (modifierGroups !== undefined) {
       foodItem.modifierGroups = normalizeAndValidateModifierGroups(modifierGroups);
     }
@@ -1523,6 +1579,8 @@ export const updateFoodItem = async (req, res) => {
           availableFrom: foodItem.availableFrom || '',
           availableTo: foodItem.availableTo || '',
           availableDays: foodItem.availableDays || [],
+          tags: foodItem.tags || [],
+          spiceLevel: foodItem.spiceLevel || '',
           discountValue: foodItem.discountValue || 0,
           effectivePrice: foodItem.effectivePrice ?? foodItem.price,
           addons: foodItem.addons,
@@ -2448,6 +2506,15 @@ const normalizeAvailableDays = (days) => {
   // so the same day cannot be stored twice.
   return WEEKDAYS.filter((day) => list.includes(day));
 };
+
+/** Short, trimmed, each once. Free text, so the app can add a tag on its own. */
+const normalizeTags = (tags) => [
+  ...new Set(
+    (Array.isArray(tags) ? tags : [])
+      .map((tag) => String(tag || '').trim().slice(0, 30))
+      .filter(Boolean)
+  ),
+].slice(0, 10);
 
 const normalizeAndValidateModifierGroups = (modifierGroups) => {
   const groups = Array.isArray(modifierGroups) ? modifierGroups : [];

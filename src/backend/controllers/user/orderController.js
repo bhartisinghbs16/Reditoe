@@ -22,6 +22,8 @@ import notificationService from '../../services/notificationService.js';
 import websocketService from '../../services/websocketService.js';
 import { couponIsForUser } from '../../services/couponAssignment.js';
 import { applyWalletUse, planWalletUse, returnWalletUse } from '../../services/walletBuckets.js';
+import { capturedPaymentFor } from './razorpayController.js';
+import { settleOrderPayment } from '../../utils/razorpaySettlement.js';
 
 const toRad = (deg) => (deg * Math.PI) / 180;
 const haversineKm = (a, b) => {
@@ -163,6 +165,11 @@ const buildPricedOrderItems = async ({ restaurant, items = [] }) => {
           isAvailable: combo.isAvailable,
           restaurantId: combo.restaurantId,
           image: combo.image || '',
+          addons: (combo.addons || []).map((addon) => ({
+            name: addon.name,
+            price: addon.price,
+            isAvailable: addon.available,
+          })),
         };
       }
     }
@@ -293,10 +300,30 @@ const buildPricedOrderItems = async ({ restaurant, items = [] }) => {
       });
     }
 
-    const addonsTotal = (item.selectedAddons || []).reduce(
-      (sum, addon) => sum + Number(addon.price || 0),
-      0
+    /*
+     * Extras are priced from the menu, never from the request. The price the
+     * app sent used to be added as it came, so an edited request could name
+     * its own price for an extra - a negative one included - and take money
+     * off the bill with it.
+     */
+    const selectedAddons = (Array.isArray(item.selectedAddons) ? item.selectedAddons : []).map(
+      (chosen) => {
+        const name = String(chosen?.name ?? '').trim();
+        const onMenu = (foodItem.addons || []).find(
+          (addon) => String(addon.name).trim() === name && addon.isAvailable !== false
+        );
+        if (!onMenu) {
+          const err = new Error(
+            `"${name || 'An extra'}" is no longer available with ${foodItem.name}. Please remove the dish and add it again.`
+          );
+          err.statusCode = 400;
+          err.code = 'ADDON_UNAVAILABLE';
+          throw err;
+        }
+        return { name: onMenu.name, price: Number(onMenu.price || 0) };
+      }
     );
+    const addonsTotal = selectedAddons.reduce((sum, addon) => sum + addon.price, 0);
     const itemPrice = (absoluteBase ?? Number(foodItem.price || 0)) + modifiersTotal + addonsTotal;
     const itemTotal = itemPrice * qty;
     subtotal += itemTotal;
@@ -304,7 +331,7 @@ const buildPricedOrderItems = async ({ restaurant, items = [] }) => {
     orderItems.push({
       foodItemId: foodItem._id,
       quantity: qty,
-      selectedAddons: item.selectedAddons || [],
+      selectedAddons,
       selectedModifiers: isCombo ? [] : selectedModifiers,
       modifiersTotal: isCombo ? 0 : modifiersTotal,
       price: itemPrice,
@@ -1013,12 +1040,27 @@ export const createOrder = async (req, res) => {
         if (plan.total !== walletUsed) {
           console.warn('[OrderCreate] wallet changed while pricing', { planned: walletUsed, now: plan.total });
         }
+        const balanceBefore = Number(walletDoc.balance || 0);
         applyWalletUse(walletDoc, plan);
         await walletDoc.save();
         user.walletBalance = walletDoc.balance;
         await user.save();
         order.walletBreakdown = { fromUser: plan.fromUser, fromAdmin: plan.fromAdmin, lots: plan.lots };
         await order.save();
+        // The customer's wallet history. Without this row the balance went
+        // down with nothing on the screen to say why.
+        await WalletTransaction.create({
+          userId: user._id,
+          type: 'debit',
+          amount: plan.total,
+          description: `Paid for order ${order.orderNumber || ''}`.trim(),
+          status: 'completed',
+          category: 'order_payment',
+          balanceBefore,
+          balanceAfter: walletDoc.balance,
+          orderId: order._id,
+          metadata: { source: 'order_created' },
+        });
       } catch (walletErr) {
         console.log('Wallet collection update error:', walletErr.message);
       }
@@ -1114,7 +1156,13 @@ export const createOrder = async (req, res) => {
  * every abandoned payment, which is noise about something that never happened.
  * So it is removed outright, and the coupon it consumed is handed back - the
  * redemption was counted at creation, and a coupon burnt on an order that was
- * never placed would quietly use up a one-per-customer offer.
+ * never placed would quietly use up a one-per-customer offer. Reditoe Money it
+ * used goes back the same way.
+ *
+ * Unless the money did arrive. A customer can pay in their UPI app and then
+ * press back on the payment page, or lose signal before the receipt reaches
+ * us; deleting the order then would keep their money and serve no food. So
+ * Razorpay is asked first, and a captured payment places the order instead.
  *
  * Deliberately narrow: only the order's owner, only while still unpaid, and
  * only from "Payment Pending". Anything that reached a restaurant goes through
@@ -1139,17 +1187,58 @@ export const abandonPendingOrder = async (req, res) => {
       });
     }
 
-    if (order.couponCode) {
+    const captured = await capturedPaymentFor(order);
+    if (captured) {
+      await settleOrderPayment({
+        razorpayOrderId: order.razorpayOrderId,
+        razorpayPaymentId: captured.id,
+        source: 'abandon_check',
+      });
+      return res.json({
+        status: 'success',
+        message: 'Your payment was received and the order is placed.',
+        data: { paid: true, orderId: String(order._id) },
+      });
+    }
+
+    // Only while it is still unpaid: a payment reported in this same moment
+    // wins, and two withdrawals cannot both hand the money back.
+    const removed = await Order.findOneAndDelete({
+      _id: order._id,
+      status: 'Payment Pending',
+      paymentStatus: { $ne: 'paid' },
+    });
+    if (!removed) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'This order has already been placed and cannot be withdrawn here.',
+      });
+    }
+
+    if (removed.couponCode) {
       await Coupon.updateOne(
-        { code: order.couponCode },
+        { code: removed.couponCode },
         {
           $inc: { usedCount: -1 },
-          $pull: { redemptionHistory: { orderId: order._id } },
+          $pull: { redemptionHistory: { orderId: removed._id } },
         }
       );
     }
 
-    await Order.deleteOne({ _id: order._id });
+    if (Number(removed.walletUsed) > 0) {
+      const walletDoc =
+        (await Wallet.findOne({ userId: removed.userId })) ||
+        new Wallet({ userId: removed.userId, balance: 0 });
+      returnWalletUse(walletDoc, removed.walletBreakdown, removed.walletUsed);
+      await walletDoc.save();
+      await User.updateOne({ _id: removed.userId }, { $set: { walletBalance: walletDoc.balance } });
+      // The order never happened, so neither did the payment towards it.
+      await WalletTransaction.deleteOne({
+        orderId: removed._id,
+        type: 'debit',
+        'metadata.source': 'order_created',
+      });
+    }
 
     return res.json({ status: 'success', message: 'Pending order withdrawn' });
   } catch (error) {

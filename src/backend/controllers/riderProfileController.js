@@ -48,9 +48,12 @@ export const getRiderProfile = async (req, res) => {
           phone: rider.phone,
           riderId: rider.riderId || `RID-${rider._id.toString().slice(-6)}`,
           isOnline: Boolean(rider.isOnline),
+          createdAt: rider.createdAt,
+          isBlocked: Boolean(rider.isBlocked),
           
           // Personal Details
           dateOfBirth: rider.dateOfBirth,
+          bloodGroup: rider.bloodGroup || null,
           gender: rider.gender ? rider.gender.charAt(0).toUpperCase() + rider.gender.slice(1) : null,
           emergencyContactName: rider.emergencyContactName,
           emergencyRelationship: rider.emergencyRelationship,
@@ -71,6 +74,8 @@ export const getRiderProfile = async (req, res) => {
           vehicleBrand: rider.vehicleBrand || null,
           vehicleModel: rider.vehicleModel || null,
           insuranceNumber: rider.insuranceNumber || null,
+          insuranceValidTill:
+            rider.documentRecords?.get('insurance')?.expiryDate || rider.insuranceExpiry || null,
 
           // Where they live, and where post should go.
           address: rider.address || null,

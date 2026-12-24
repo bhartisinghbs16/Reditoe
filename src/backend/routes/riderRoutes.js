@@ -5,7 +5,7 @@ import {
   linkRiderDocument, listRiderStatements, openPaymentDocument,
 } from '../controllers/paymentStatementController.js';
 import { riderAuth } from '../middleware/riderAuth.js';
-import { getMyApplication } from '../controllers/rider/applicationController.js';
+import { getMyApplication, resubmitMyApplication } from '../controllers/rider/applicationController.js';
 import { uploadToS3 } from '../config/s3Upload.js';
 import {
   getAvailableOrders,
@@ -96,6 +96,7 @@ router.patch('/notifications/:id/read', markRiderNotificationRead);
  * an unapproved rider is shown instead of the dashboard.
  */
 router.get('/application', getMyApplication);
+router.post('/application/resubmit', resubmitMyApplication);
 
 router.get('/orders/available', getAvailableOrders);
 router.get('/orders/available/count', getAvailableOrdersCount);

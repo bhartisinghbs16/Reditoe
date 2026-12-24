@@ -14,6 +14,20 @@ import {
 } from '../../services/contactVerificationService.js';
 import { getKycDisplayStatus } from '../../utils/kycStatus.js';
 
+/**
+ * Pay whoever referred this partner, now that the partner is approved. Safe to
+ * call twice: only an invite still waiting for approval is rewarded. A
+ * rejection leaves the invite waiting, since the partner can apply again.
+ */
+export async function rewardRiderReferral(riderId) {
+  try {
+    const { approveReferralInvite } = await import('../../services/referralService.js');
+    await approveReferralInvite({ entityId: riderId, targetType: 'delivery_partner', approved: true });
+  } catch (error) {
+    console.warn('Rider referral reward update skipped:', error.message);
+  }
+}
+
 const VEHICLE_TYPES = ['Bike', 'Scooter', 'Car', 'Cycle'];
 
 /**
@@ -642,11 +656,6 @@ export const updateRiderStatus = async (req, res) => {
       });
     }
 
-    try {
-      const { approveReferralInvite } = await import('../../services/referralService.js');
-      await approveReferralInvite({ entityId: user._id, targetType: 'delivery_partner', approved: kycStatus === 'approved' });
-    } catch (referralError) { console.warn('Rider referral reward update skipped:', referralError.message); }
-
     res.status(200).json({
       status: 'success',
       data: { rider: formatRider(user) },
@@ -696,6 +705,8 @@ export const updateRiderKycStatus = async (req, res) => {
         message: 'Rider not found',
       });
     }
+
+    if (kycStatus === 'approved') await rewardRiderReferral(user._id);
 
     res.status(200).json({
       status: 'success',
