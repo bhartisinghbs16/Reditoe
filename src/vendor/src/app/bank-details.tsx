@@ -1,8 +1,7 @@
 import React from "react";
 import { ScrollView, View } from "react-native";
-import { useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Button, Card, Divider, Txt } from "@/components/ui";
+import { Card, Divider, Txt } from "@/components/ui";
 import { ScreenHeader } from "@/components/screen-header";
 import { useStore } from "@/lib/store";
 
@@ -21,7 +20,7 @@ function Row({ label, value }: { label: string; value?: string }) {
       <Txt size="sm" tone="muted">
         {label}
       </Txt>
-      <Txt size="sm" weight="semibold" className="ml-3 shrink text-right">
+      <Txt size="sm" weight="semibold">
         {value?.trim() && value !== "—" ? value : "Not provided"}
       </Txt>
     </View>
@@ -29,35 +28,25 @@ function Row({ label, value }: { label: string; value?: string }) {
 }
 
 export default function BankDetails() {
-  const router = useRouter();
-  const { bank } = useStore().vendor;
+  const { payments } = useStore();
+  const { bank } = payments;
 
   return (
     <SafeAreaView edges={["top"]} className="flex-1 bg-surface">
       <ScreenHeader title="Bank Details" />
       <ScrollView contentContainerClassName="pb-10">
         <Card className="mx-4 mt-3 overflow-hidden">
-          <Row label="Account holder" value={bank?.holder} />
+          <Row label="Bank" value={bank.name} />
           <Divider />
-          <Row label="Bank" value={bank?.name} />
+          <Row label="Account" value={bank.account} />
           <Divider />
-          <Row label="Account" value={bank?.account} />
-          <Divider />
-          <Row label="IFSC" value={bank?.ifsc} />
+          <Row label="IFSC" value={bank.ifsc} />
         </Card>
 
         <Txt size="tiny" tone="muted" className="mx-4 mt-3">
           Payouts are settled to this account. To change it, contact Reditoe
           support — bank details are not editable in the app.
         </Txt>
-        <Button
-          label="Contact support"
-          icon="headset-outline"
-          variant="outline"
-          accent="indigo"
-          className="mx-4 mt-3"
-          onPress={() => router.push("/support")}
-        />
       </ScrollView>
     </SafeAreaView>
   );

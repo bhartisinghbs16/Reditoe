@@ -1,9 +1,8 @@
 import React from "react";
-import { Image, Pressable, Share, Text, View } from "react-native";
+import { Image, Pressable, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { Photo } from "@/components/photo";
 import { CountDot, Txt, colors } from "@/components/ui";
-import { AppMenu } from "@/components/app-menu";
 
 /**
  * The Reditoe lockup that opens the Dashboard in the reference: a red chef's
@@ -112,7 +111,6 @@ export function AppBar({
   onNotifications?: () => void;
   onProfile?: () => void;
 }) {
-  const [menuOpen, setMenuOpen] = React.useState(false);
   return (
     /*
      * The bar is blue and carries the logo alone.
@@ -132,13 +130,7 @@ export function AppBar({
       style={{ backgroundColor: "#0045b8" }}
       className="relative flex-row items-center gap-3 px-4 py-2.5"
     >
-      <Pressable
-        onPress={onMenu ?? (() => setMenuOpen(true))}
-        hitSlop={8}
-        accessibilityRole="button"
-        accessibilityLabel="Open menu"
-        className="active:opacity-60"
-      >
+      <Pressable onPress={onMenu} hitSlop={8} accessibilityLabel="Open menu">
         <Ionicons name="menu" size={26} color="#ffffff" />
       </Pressable>
 
@@ -175,9 +167,8 @@ export function AppBar({
         className="flex-row items-center gap-0.5 active:opacity-70"
       >
         <Photo uri={photoUri} width={34} height={34} radius={17} />
-        <Ionicons name="chevron-down" size={14} color="#ffffff" />
+        <Ionicons name="chevron-down" size={14} color={colors.ink.soft} />
       </Pressable>
-      {menuOpen && <AppMenu open onClose={() => setMenuOpen(false)} />}
     </View>
   );
 }
@@ -192,19 +183,10 @@ export function OutletLine({ id, verified }: { id: string; verified?: boolean })
           <Text className="text-[11px] font-semibold text-ok">Verified</Text>
         </View>
       )}
-      <Pressable
-        // The share sheet has Copy on it, and needs nothing new in the build.
-        onPress={() => void Share.share({ message: id }).catch(() => {})}
-        hitSlop={8}
-        accessibilityRole="button"
-        accessibilityLabel={`Copy or share outlet ID ${id}`}
-        className="min-w-0 shrink flex-row items-center gap-1.5 active:opacity-60"
-      >
-        <Txt size="tiny" tone="muted" className="shrink" numberOfLines={1}>
-          Outlet ID: {id}
-        </Txt>
-        <Ionicons name="share-social-outline" size={13} color={colors.ink.faint} />
-      </Pressable>
+      <Txt size="tiny" tone="muted">
+        Outlet ID: {id}
+      </Txt>
+      <Ionicons name="copy-outline" size={13} color={colors.ink.faint} />
     </View>
   );
 }

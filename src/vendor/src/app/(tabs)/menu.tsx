@@ -1,12 +1,10 @@
 import React from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { Alert, Platform, Pressable, ScrollView, View } from "react-native";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import * as DocumentPicker from "expo-document-picker";
 import { PageBar } from "@/components/screen-header";
-import { SyncNote, usePullRefresh } from "@/components/sync";
-import { Alert } from "@/lib/alert";
 import { Photo } from "@/components/photo";
 import {
   Badge,
@@ -47,7 +45,7 @@ const tagStyle: Record<ItemTag, { tone: Tone; icon: keyof typeof Ionicons.glyphM
 /* ── Counts strip ───────────────────────────────────────────────────────── */
 
 function CountsStrip() {
-  const { menu } = useStore();
+  const { menu, refresh } = useStore();
   const active = menu.filter((m) => m.available).length;
   const out = menu.filter((m) => !m.inStock).length;
   const categories = new Set(menu.map((m) => m.category)).size;
@@ -94,6 +92,7 @@ function CountsStrip() {
 function ItemRow({ item, index }: { item: MenuItem; index: number }) {
   const { toggleAvailability, deleteItem } = useStore();
   const router = useRouter();
+  const tag = item.tag ? tagStyle[item.tag] : null;
   const open = () => router.push(`/item/${item.id}`);
 
   /** Removing a dish is not recoverable, so it asks first. */
@@ -101,6 +100,12 @@ function ItemRow({ item, index }: { item: MenuItem; index: number }) {
     const remove = () => {
       void deleteItem(item.id).catch(() => {});
     };
+
+    if (Platform.OS === "web") {
+      // React Native Web has no Alert with buttons.
+      if (window.confirm(`Delete ${item.name}? Customers will no longer see it.`)) remove();
+      return;
+    }
 
     Alert.alert(
       `Delete ${item.name}?`,
@@ -144,14 +149,7 @@ function ItemRow({ item, index }: { item: MenuItem; index: number }) {
         </Txt>
 
         <View className="mt-1.5 flex-row flex-wrap items-center gap-1.5">
-          {item.tags.slice(0, 2).map((label) => (
-            <Badge
-              key={label}
-              label={label}
-              tone={tagStyle[label]?.tone ?? "neutral"}
-              icon={tagStyle[label]?.icon}
-            />
-          ))}
+          {item.tag && tag && <Badge label={item.tag} tone={tag.tone} icon={tag.icon} />}
           <Badge
             label={item.inStock ? "In Stock" : "Out of Stock"}
             tone={item.inStock ? "ok" : "bad"}
@@ -279,9 +277,8 @@ const SORTS: Record<
 };
 
 export default function VendorMenu() {
-  const { menu, refresh, notifications } = useStore();
+  const { menu, refresh } = useStore();
   const router = useRouter();
-  const pull = usePullRefresh();
   const [tab, setTab] = React.useState<Tab>("all");
   const [query, setQuery] = React.useState("");
   const [sort, setSort] = React.useState<SortKey>("name");
@@ -296,7 +293,6 @@ export default function VendorMenu() {
    * a vendor cannot import a menu into somebody else's kitchen.
    */
   const importMenuSheet = async () => {
-    if (importing) return;
     try {
       const picked = await DocumentPicker.getDocumentAsync({
         type: [
@@ -326,25 +322,16 @@ export default function VendorMenu() {
       const result: any = await uploadMenuSheet(body);
       await refresh();
 
-      const { created = 0, updated = 0 } = result?.data ?? {};
-      const count = (n: number) => `${n} ${n === 1 ? "item" : "items"}`;
+      const created = result?.data?.created ?? result?.created ?? 0;
+      const problems: string[] = result?.data?.problems ?? result?.problems ?? [];
       Alert.alert(
-        "Menu imported",
-        updated > 0
-          ? `${count(created)} added and ${count(updated)} updated.`
-          : `${count(created)} added to your menu.`
+        problems.length > 0 ? "Imported with problems" : "Menu imported",
+        problems.length > 0
+          ? `${created} item(s) added. ${problems.slice(0, 3).join(" ")}`
+          : `${created} item(s) added to your menu.`
       );
     } catch (reason: any) {
-      // Row numbers as the spreadsheet shows them, so they can be found and fixed.
-      const rejected: { row: number; problems: string[] }[] = reason?.data?.rejected ?? [];
-      const rows = rejected
-        .slice(0, 5)
-        .map((entry) => `Row ${entry.row}: ${entry.problems.join(", ")}.`);
-      if (rejected.length > 5) rows.push(`And ${rejected.length - 5} more.`);
-      Alert.alert(
-        "Could not import",
-        [reason?.message ?? "Please check the file and try again.", ...rows].join("\n")
-      );
+      Alert.alert("Could not import", reason?.message ?? "Please check the file and try again.");
     } finally {
       setImporting(false);
     }
@@ -352,7 +339,7 @@ export default function VendorMenu() {
 
   const matches = (item: MenuItem, id: Tab) => {
     if (id === "all") return true;
-    if (id === "bestsellers") return item.tags.includes("Bestseller");
+    if (id === "bestsellers") return item.tag === "Bestseller";
     if (id === "veg") return item.veg;
     if (id === "nonveg") return !item.veg;
     return !item.inStock;
@@ -372,7 +359,7 @@ export default function VendorMenu() {
 
   const tabs: { id: Tab; label: string; icon?: keyof typeof Ionicons.glyphMap }[] = [
     { id: "all", label: `All Items (${menu.length})` },
-    { id: "bestsellers", label: `Bestsellers (${menu.filter((m) => m.tags.includes("Bestseller")).length})` },
+    { id: "bestsellers", label: `Bestsellers (${menu.filter((m) => m.tag === "Bestseller").length})` },
     { id: "veg", label: `Veg (${menu.filter((m) => m.veg).length})`, icon: "ellipse" },
     { id: "nonveg", label: `Non-Veg (${menu.filter((m) => !m.veg).length})`, icon: "triangle" },
     { id: "out", label: `Out of Stock (${menu.filter((m) => !m.inStock).length})` },
@@ -384,27 +371,16 @@ export default function VendorMenu() {
         <PageBar
           title="Menu Management"
           subtitle="Add, edit and manage your restaurant menu"
-          notifications={notifications}
         />
         <View className="flex-row gap-2.5 px-4 pb-3">
           <Button
             label={importing ? "Importing…" : "Excel Upload"}
             icon="document-text-outline"
-            disabled={importing}
             variant="outline"
             accent="ok"
             size="sm"
             className="flex-1"
-            onPress={() =>
-              Alert.alert(
-                "Upload your menu from Excel",
-                "The first row names the columns. Name and price are needed. Description, category, food type (veg, non-veg or egg), preparation time and available (yes or no) are optional.\n\nA dish already on your menu is updated, not added twice.",
-                [
-                  { text: "Cancel", style: "cancel" },
-                  { text: "Choose file", onPress: () => void importMenuSheet() },
-                ]
-              )
-            }
+            onPress={importMenuSheet}
           />
           <Button
             label="Add Item"
@@ -416,12 +392,7 @@ export default function VendorMenu() {
         </View>
       </View>
 
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerClassName="pb-6"
-        refreshControl={pull}
-      >
-        <SyncNote />
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerClassName="pb-6">
         <CountsStrip />
 
         <View className="flex-row gap-2.5 px-4 pt-3">

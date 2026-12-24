@@ -1,5 +1,4 @@
-import { Platform } from "react-native";
-import { Alert } from "@/lib/alert";
+import { Alert, Platform } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Location from "expo-location";
 import * as TaskManager from "expo-task-manager";

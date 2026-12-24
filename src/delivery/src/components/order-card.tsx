@@ -107,7 +107,7 @@ export function OrderCard({
         )}
       </Pressable>
 
-      <Pressable onPress={onPress} disabled={!onPress} className="mt-3 flex-row gap-3">
+      <View className="mt-3 flex-row gap-3">
         <Photo uri={img(order.photo, 220)} width={72} height={72} radius={10} />
 
         <View className="min-w-0 flex-1">
@@ -131,7 +131,7 @@ export function OrderCard({
         </View>
 
         <AmountColumn order={order} />
-      </Pressable>
+      </View>
 
       {NEXT_STAGE[order.stage] && (
         <View className="mt-3.5">

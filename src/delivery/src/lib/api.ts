@@ -504,15 +504,13 @@ export const api = {
     unwrapTicket(
       await request<any>("/support/tickets", { method: "POST", body: input })
     ),
-  replyToSupportTicket: async (id: string, message: string): Promise<SupportTicket> => {
-    // Answered with the one message stored, not the request. Showing that as
-    // the request crashed the screen, so the thread is read again.
-    await request<any>(`/support/tickets/${id}/message`, {
-      method: "POST",
-      body: { message },
-    });
-    return unwrapTicket(await request<any>(`/support/tickets/${id}`));
-  },
+  replyToSupportTicket: async (id: string, message: string): Promise<SupportTicket> =>
+    unwrapTicket(
+      await request<any>(`/support/tickets/${id}/message`, {
+        method: "POST",
+        body: { message },
+      })
+    ),
 
   profile: () => request<{ profile: any; stats: any }>("/rider/profile"),
 
@@ -576,12 +574,6 @@ export const api = {
     request<{ message?: string }>(`/rider/documents/${documentType}`, { method: "DELETE" }),
 
   bankDetails: () => request<any>("/rider/bank-details"),
-  updateBankDetails: (body: {
-    accountHolderName: string;
-    bankName: string;
-    accountNumber: string;
-    ifsc: string;
-  }) => request<any>("/rider/bank-details", { method: "PUT", body }),
   withdrawals: () => request<any>("/rider/withdrawals"),
   incentives: () => request<any>("/rider/incentives"),
   notifications: () =>

@@ -1,7 +1,6 @@
 import React from "react";
-import { Pressable, ScrollView, View } from "react-native";
-import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
-import { Alert } from "@/lib/alert";
+import { Alert, Pressable, ScrollView, View } from "react-native";
+import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
@@ -19,7 +18,6 @@ import { Photo } from "@/components/photo";
 import { photoUri } from "@/lib/images";
 import { accents, categoryTint } from "@/lib/theme";
 import { refundReasons } from "@/lib/data";
-import { date } from "@/lib/format";
 import { useStore } from "@/lib/store";
 
 /**
@@ -35,22 +33,11 @@ const STATUS_TONE = {
 } as const;
 
 export default function RefundsScreen() {
-  const { restaurantById, refundRequests, refundSummary, orders, reloadAuthedData, requestRefund } =
+  const { restaurantById, refundRequests, refundSummary, orders, requestRefund } =
     useStore();
   const router = useRouter();
-  // Opened from an order, it arrives with that order and problem chosen.
-  const params = useLocalSearchParams<{ orderId?: string; reason?: string }>();
-  const [reason, setReason] = React.useState<string | null>(
-    params.reason ?? (params.orderId ? "rr5" : null)
-  );
-  const [orderId, setOrderId] = React.useState<string | null>(params.orderId ?? null);
-
-  // A decision made in the office since the app was opened.
-  useFocusEffect(
-    React.useCallback(() => {
-      void reloadAuthedData();
-    }, [reloadAuthedData])
-  );
+  const [reason, setReason] = React.useState<string | null>(null);
+  const [orderId, setOrderId] = React.useState<string | null>(null);
   const [sending, setSending] = React.useState(false);
 
   /*
@@ -67,12 +54,7 @@ export default function RefundsScreen() {
   const submit = async () => {
     if (!orderId || !reason) return;
     setSending(true);
-    // In words: the office reads what is sent, and "rr3" said nothing.
-    const chosen = refundReasons.find((entry) => entry.id === reason);
-    const result = await requestRefund({
-      orderId,
-      reason: chosen ? chosen.label.replace(/\s+/g, " ") : reason,
-    });
+    const result = await requestRefund({ orderId, reason });
     setSending(false);
     Alert.alert(result.ok ? "Request raised" : "Could not raise the request", result.message);
     if (result.ok) {
@@ -101,9 +83,7 @@ export default function RefundsScreen() {
       <ScreenHeader
         title="Returns & Refunds"
         subtitle="Easy returns, quick refunds"
-        right={
-          <HeaderAction icon="headset-outline" label="Help" onPress={() => router.push("/support")} />
-        }
+        right={<HeaderAction icon="headset-outline" label="Help" />}
       />
 
       <ScrollView showsVerticalScrollIndicator={false} contentContainerClassName="pb-10">
@@ -135,8 +115,9 @@ export default function RefundsScreen() {
           <Note
             icon="shield-checkmark"
             tone="ok"
-            title="Every request is reviewed"
-            detail="Tell us what went wrong and our team checks it. You can follow it here."
+            title="100% Refund Assurance"
+            detail="If your issue is valid, we ensure 100% refund"
+            action="Know More"
           />
         </View>
 
@@ -207,7 +188,7 @@ export default function RefundsScreen() {
                     >
                       <View className="min-w-0 flex-1">
                         <Txt size="sm" weight="semibold" numberOfLines={1}>
-                          {restaurantById(order.restaurantId)?.name || order.restaurantInfo?.name || "Order"}
+                          {restaurantById(order.restaurantId)?.name ?? "Order"}
                         </Txt>
                         <Txt size="tiny" tone="muted" numberOfLines={1}>
                           {order.code} · ₹{order.totals.toPay.toFixed(2)}
@@ -241,7 +222,9 @@ export default function RefundsScreen() {
         {/* Recent requests */}
         <Card className="mx-4 mt-4 overflow-hidden">
           <SectionHead
-            title="Your Requests"
+            title="Your Recent Requests"
+            action="View All"
+            onAction={() => router.push("/orders")}
             className="px-3 pb-1 pt-3"
           />
 
@@ -254,9 +237,7 @@ export default function RefundsScreen() {
           )}
 
           {refundRequests.map((request, index) => {
-            const restaurant = restaurantById(
-              orders.find((order) => order.id === request.orderId)?.restaurantId ?? ""
-            );
+            const restaurant = restaurantById(request.orderId);
             const tone =
               STATUS_TONE[request.statusLabel as keyof typeof STATUS_TONE] ??
               STATUS_TONE["Request Received"];
@@ -285,7 +266,7 @@ export default function RefundsScreen() {
                         {request.restaurantName ?? restaurant?.name ?? ""}
                       </Txt>
                       <Txt size="tiny" tone="muted" numberOfLines={1}>
-                        {date(request.requestedAt)}
+                        {new Date(request.requestedAt).toLocaleDateString()}
                       </Txt>
                     </View>
 
@@ -332,7 +313,6 @@ export default function RefundsScreen() {
             title="How Refunds Work?"
             detail="We review your request and process the refund to your original payment method or Reditoe Wallet."
             action="Learn More"
-            onAction={() => router.push("/support")}
           />
         </View>
 

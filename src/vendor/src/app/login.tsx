@@ -38,13 +38,13 @@ const DEFAULT_RESEND_SECONDS = 30;
 
 export default function Login() {
   const router = useRouter();
-  const { requestOtp, verifyOtp, cancelSignUp, sessionNotice } = useStore();
+  const { requestOtp, verifyOtp, cancelSignUp } = useStore();
 
   const [phone, setPhone] = React.useState("");
   const [otp, setOtp] = React.useState("");
   const [otpSent, setOtpSent] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
-  const [problem, setError] = React.useState<string | null>(null);
+  const [error, setError] = React.useState<string | null>(null);
   const [notice, setNotice] = React.useState<string | null>(null);
   /** Seconds until another code can be asked for; the server sets the cooldown. */
   const [resendIn, setResendIn] = React.useState(0);
@@ -62,8 +62,6 @@ export default function Login() {
   }, [resendIn]);
 
   const validNumber = INDIAN_MOBILE.test(tenDigits(phone));
-  // Why they are here at all, until they start signing in again.
-  const error = problem ?? (otpSent ? null : sessionNotice);
 
   /** Back to the number, discarding a code that was meant for another one. */
   const changeNumber = (next: string) => {

@@ -1,6 +1,5 @@
 import React from "react";
-import { Linking, Pressable, ScrollView, View } from "react-native";
-import { Alert } from "@/lib/alert";
+import { Alert, Linking, Pressable, ScrollView, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
@@ -8,7 +7,6 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { IndigoHeader } from "@/components/screen-header";
 import { PaymentStatements } from "@/components/payment-statements";
 import { AreaChart } from "@/components/chart";
-import { SyncNote, usePullRefresh } from "@/components/sync";
 import {
   ActionLink,
   Badge,
@@ -19,15 +17,13 @@ import {
   PromoBanner,
   SelectButton,
   StatTile,
+  ToolButton,
   Txt,
   colors,
 } from "@/components/ui";
 import { money } from "@/lib/format";
-import { useStore, type Payments } from "@/lib/store";
+import { useStore } from "@/lib/store";
 import { api } from "@/lib/api";
-
-/** The smallest payout the server will raise. */
-const MIN_PAYOUT = 100;
 
 /**
  * Payments — a copy of the reference earnings screen. Indigo header carrying
@@ -86,14 +82,6 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "requests", label: "Payout Requests" },
 ];
 
-const STATUS_TONE = {
-  Completed: "ok",
-  Paid: "ok",
-  Processing: "info",
-  Pending: "warn",
-  Rejected: "bad",
-} as const;
-
 /** The balance shown in the header. It was pressable with no handler. */
 function WalletChip({ balance }: { balance: number }) {
   return (
@@ -111,18 +99,25 @@ function WalletChip({ balance }: { balance: number }) {
   );
 }
 
-/**
- * Ask for the available balance to be paid out.
- *
- * The amount is the balance the server says is available - not a figure typed
- * here - and the server checks it again. Asked before it is sent: it moves
- * money, and one tap used to be enough.
- */
-function useRequestPayout() {
+function TodayCard() {
+  const router = useRouter();
   const { payments, refresh } = useStore();
   const [requesting, setRequesting] = React.useState(false);
 
-  const send = async (amount: number) => {
+  /**
+   * Ask for the available balance to be paid out.
+   *
+   * The button had no handler at all, though the withdrawal endpoint has
+   * existed the whole time. The amount is the balance the server says is
+   * available - not a figure typed here - and the server checks it again and
+   * applies its own minimum.
+   */
+  const requestPayout = async () => {
+    const amount = Math.floor(payments.availableBalance || 0);
+    if (amount <= 0) {
+      Alert.alert("Nothing to pay out", "You have no settled balance waiting.");
+      return;
+    }
     setRequesting(true);
     try {
       await api.post("/vendor/withdrawals", { amount });
@@ -138,45 +133,28 @@ function useRequestPayout() {
     }
   };
 
-  const request = () => {
-    if (requesting) return;
-    const amount = Math.floor(payments.availableBalance || 0);
-    if (amount < MIN_PAYOUT) {
-      Alert.alert(
-        "Not enough to pay out yet",
-        `You can ask for a payout once ${money(MIN_PAYOUT)} or more is settled and available.`
-      );
-      return;
-    }
-    Alert.alert(
-      "Request a payout?",
-      payments.bank
-        ? `${money(amount)} will be sent to ${payments.bank.name}, ${payments.bank.account}.`
-        : `${money(amount)} will be sent to the bank account on file.`,
-      [
-        { text: "Not now", style: "cancel" },
-        { text: "Request payout", onPress: () => void send(amount) },
-      ]
-    );
-  };
-
-  return { requesting, request };
-}
-
-type Payout = ReturnType<typeof useRequestPayout>;
-
-function TodayCard({ payout }: { payout: Payout }) {
-  const router = useRouter();
-  const { payments } = useStore();
-
   return (
     <Card className="mx-4 -mt-8 p-4" raised>
       <Txt size="tiny" tone="muted">
-        Delivered Today
+        Today&apos;s Sales
       </Txt>
       <Txt size="3xl" weight="bold" className="mt-0.5">
         {money(payments.today.earnings)}
       </Txt>
+
+      {/* The API reports today's total, not a comparison, so the delta chip
+          only appears when there is a real figure behind it. */}
+      {payments.today.deltaPct !== 0 && (
+        <View className="mt-2 flex-row items-center gap-2">
+          <Badge
+            label={`${payments.today.deltaPct > 0 ? "↑" : "↓"} ${Math.abs(payments.today.deltaPct)}%`}
+            tone={payments.today.deltaPct > 0 ? "ok" : "bad"}
+          />
+          <Txt size="tiny" tone="muted">
+            vs Yesterday
+          </Txt>
+        </View>
+      )}
 
       <View className="mt-1.5 flex-row items-center gap-2">
         <Ionicons name="bag-handle-outline" size={13} color={colors.ink.muted} />
@@ -202,12 +180,10 @@ function TodayCard({ payout }: { payout: Payout }) {
       */}
       <View className="mt-3">
         <Button
-          label={payout.requesting ? "Requesting…" : "Request Payout"}
+          label={requesting ? "Requesting…" : "Request Payout"}
           icon="business-outline"
           accent="indigo"
-          loading={payout.requesting}
-          disabled={payout.requesting}
-          onPress={payout.request}
+          onPress={requestPayout}
         />
       </View>
 
@@ -218,15 +194,13 @@ function TodayCard({ payout }: { payout: Payout }) {
         accessibilityLabel="Payout account"
         className="flex-row items-center gap-2 active:opacity-70"
       >
-        <Ionicons name="card-outline" size={16} color={colors.indigo[600]} />
+        <Ionicons name="calendar-outline" size={16} color={colors.indigo[600]} />
         <View className="min-w-0 flex-1">
           <Txt size="tiny" tone="muted">
-            Payouts go to
+            Next Payout Date
           </Txt>
-          <Txt size="sm" weight="bold" tone="indigo" numberOfLines={1}>
-            {payments.bank
-              ? `${payments.bank.name} · ${payments.bank.account}`
-              : "No bank account on file"}
+          <Txt size="sm" weight="bold" tone="indigo">
+            {payments.nextPayoutDate}
           </Txt>
         </View>
         <Ionicons name="chevron-forward" size={16} color={colors.ink.faint} />
@@ -235,35 +209,28 @@ function TodayCard({ payout }: { payout: Payout }) {
   );
 }
 
-function BalanceTiles({ payout }: { payout: Payout }) {
+function BalanceTiles() {
   const { payments } = useStore();
 
   return (
     <View className="mt-3 flex-row flex-wrap gap-2.5 px-4">
-      <Pressable
-        onPress={payout.request}
-        accessibilityRole="button"
-        accessibilityLabel="Withdraw the available balance"
-        className="min-w-[46%] flex-1 active:opacity-70"
-      >
-        <StatTile
-          icon="wallet-outline"
-          tint="violet"
-          label="Available Balance"
-          value={money(payments.availableBalance)}
-          footnote="Withdraw Now ›"
-          footnoteTone="indigo"
-          filled
-          className="flex-1"
-        />
-      </Pressable>
+      <StatTile
+        icon="wallet-outline"
+        tint="violet"
+        label="Available Balance"
+        value={money(payments.availableBalance)}
+        footnote="Withdraw Now ›"
+        footnoteTone="indigo"
+        filled
+        className="min-w-[46%] flex-1"
+      />
       {/* Week and month come from the sales endpoint, so they are gross.
           Total is what the payout system recognises as the vendor's own,
           net of commission — labelling both "Earnings" would misread. */}
       <StatTile
         icon="albums-outline"
         tint="green"
-        label="Last 7 Days Sales"
+        label="This Week Sales"
         value={money(payments.week.earnings)}
         footnote={`${payments.week.orders} Orders`}
         filled
@@ -322,40 +289,6 @@ function Breakup() {
   );
 }
 
-/** How many rows are drawn before asking for more. */
-const PAGE = 20;
-
-function LedgerRow({ entry }: { entry: Payments["transactions"][number] }) {
-  const outgoing = entry.amount < 0;
-  return (
-    <View className="flex-row items-center gap-3 border-t border-line px-3.5 py-3">
-      <View className="min-w-0 flex-1">
-        <Txt size="sm" weight="bold" numberOfLines={1}>
-          {entry.ref}
-        </Txt>
-        <Txt size="micro" tone="muted" numberOfLines={1}>
-          {entry.type} • {entry.sub}
-        </Txt>
-        <Txt size="micro" tone="faint" numberOfLines={1}>
-          {entry.at.replace("\n", ", ")}
-        </Txt>
-        {entry.detail && (
-          <Txt size="micro" tone={entry.status === "Rejected" ? "bad" : "muted"}>
-            {entry.detail}
-          </Txt>
-        )}
-      </View>
-      <View className="items-end gap-1">
-        <Txt size="sm" weight="bold" tone={outgoing ? "bad" : "default"}>
-          {outgoing ? "- " : ""}
-          {money(Math.abs(entry.amount))}
-        </Txt>
-        <Badge label={entry.status} tone={STATUS_TONE[entry.status]} />
-      </View>
-    </View>
-  );
-}
-
 function Ledger() {
   const { payments } = useStore();
   const [tab, setTab] = React.useState<Tab>("transactions");
@@ -363,8 +296,6 @@ function Ledger() {
   const [kind, setKind] = React.useState<string>("all");
   const [pickerOpen, setPickerOpen] = React.useState<null | "period" | "kind">(null);
   const [opening, setOpening] = React.useState(false);
-  const [limit, setLimit] = React.useState(PAGE);
-  React.useEffect(() => setLimit(PAGE), [tab, period, kind]);
 
   const openStatement = async () => {
     setOpening(true);
@@ -381,13 +312,14 @@ function Ledger() {
   const shown = React.useMemo(() => {
     const since = PERIODS[period].since();
     return payments.transactions.filter((entry) => {
-      // History is what has been paid; Requests is what has been asked for.
-      if (tab === "history" && (entry.type !== "Payout" || entry.status !== "Paid")) return false;
-      if (tab === "requests" && (entry.type !== "Payout" || entry.status === "Paid")) return false;
-      if (tab === "transactions" && kind !== "all" && entry.type !== kind) return false;
-      return !since || entry.when >= since;
+      if (kind !== "all" && entry.type !== kind) return false;
+      if (!since) return true;
+      const at = new Date(entry.at).getTime();
+      // A row whose date cannot be read is kept rather than silently dropped;
+      // hiding a payout because its timestamp is odd is the worse mistake.
+      return Number.isFinite(at) ? at >= since : true;
     });
-  }, [payments.transactions, period, kind, tab]);
+  }, [payments.transactions, period, kind]);
 
   return (
     <Card className="mx-4 mt-3 overflow-hidden">
@@ -428,13 +360,11 @@ function Ledger() {
           className="flex-[1.4]"
           onPress={() => setPickerOpen((open) => (open === "period" ? null : "period"))}
         />
-        {tab === "transactions" && (
-          <SelectButton
-            label={kind === "all" ? "All Types" : kind}
-            className="flex-1"
-            onPress={() => setPickerOpen((open) => (open === "kind" ? null : "kind"))}
-          />
-        )}
+        <SelectButton
+          label={kind === "all" ? "All Types" : kind}
+          className="flex-1"
+          onPress={() => setPickerOpen((open) => (open === "kind" ? null : "kind"))}
+        />
       </View>
 
       <Pressable
@@ -473,7 +403,7 @@ function Ledger() {
         </View>
       )}
 
-      {pickerOpen === "kind" && tab === "transactions" && (
+      {pickerOpen === "kind" && (
         <View className="mx-3 mb-2 overflow-hidden rounded-card border border-line">
           {kinds.map((option, index) => (
             <Pressable
@@ -497,34 +427,58 @@ function Ledger() {
         </View>
       )}
 
-      {shown.length === 0 ? (
+      {tab === "transactions" ? (
+        <>
+          {shown.length === 0 && (
+            <Txt size="sm" tone="muted" className="border-t border-line px-3.5 py-6 text-center">
+              Nothing in this period.
+            </Txt>
+          )}
+          {shown.map((entry) => {
+            const outgoing = entry.amount < 0;
+            return (
+              <View
+                key={entry.id}
+                className="flex-row items-center gap-3 border-t border-line px-3.5 py-3"
+              >
+                <View className="min-w-0 flex-1">
+                  <Txt size="sm" weight="bold" numberOfLines={1}>
+                    {entry.ref}
+                  </Txt>
+                  <Txt size="micro" tone="muted" numberOfLines={1}>
+                    {entry.type} • {entry.sub}
+                  </Txt>
+                  <Txt size="micro" tone="faint" numberOfLines={1}>
+                    {entry.at.replace("\n", ", ")}
+                  </Txt>
+                </View>
+                <View className="items-end gap-1">
+                  <Txt size="sm" weight="bold" tone={outgoing ? "bad" : "default"}>
+                    {outgoing ? "- " : ""}
+                    {money(Math.abs(entry.amount))}
+                  </Txt>
+                  <Badge
+                    label={entry.status}
+                    tone={entry.status === "Completed" ? "ok" : "info"}
+                  />
+                </View>
+              </View>
+            );
+          })}
+
+        </>
+      ) : (
         <View className="items-center gap-1 border-t border-line px-6 py-10">
           <Ionicons name="time-outline" size={26} color={colors.ink.faint} />
           <Txt weight="semibold" className="mt-1">
-            Nothing in this period
+            Nothing yet
           </Txt>
           <Txt size="tiny" tone="muted" className="text-center">
             {tab === "history"
-              ? "Payouts that have reached your bank are listed here."
-              : tab === "requests"
-                ? "Payouts you have asked for, and any that were refused, are listed here."
-                : "Delivered orders and payouts are listed here."}
+              ? "Settled payouts will be listed here."
+              : "Payout requests you raise will appear here."}
           </Txt>
         </View>
-      ) : (
-        shown.slice(0, limit).map((entry) => <LedgerRow key={entry.id} entry={entry} />)
-      )}
-
-      {shown.length > limit && (
-        <Pressable
-          onPress={() => setLimit((current) => current + PAGE)}
-          accessibilityRole="button"
-          className="items-center border-t border-line py-3 active:opacity-70"
-        >
-          <Txt size="sm" weight="semibold" tone="indigo">
-            Show more ({shown.length - limit})
-          </Txt>
-        </Pressable>
       )}
     </Card>
   );
@@ -532,8 +486,6 @@ function Ledger() {
 
 export default function VendorPayments() {
   const { payments } = useStore();
-  const pull = usePullRefresh();
-  const payout = useRequestPayout();
 
   return (
     <SafeAreaView edges={["top"]} className="flex-1 bg-indigo-900">
@@ -542,7 +494,6 @@ export default function VendorPayments() {
         className="flex-1 bg-surface-sunken"
         showsVerticalScrollIndicator={false}
         contentContainerClassName="pb-6"
-        refreshControl={pull}
       >
         <IndigoHeader
           title="Payments"
@@ -552,15 +503,14 @@ export default function VendorPayments() {
           overlap={26}
         />
 
-        <TodayCard payout={payout} />
-        <SyncNote />
-        <BalanceTiles payout={payout} />
+        <TodayCard />
+        <BalanceTiles />
         <PaymentStatements />
 
         <Panel
           title="Earnings Overview"
           accent="indigo"
-          right={<Badge label="Last 7 Days" tone="info" />}
+          right={<Badge label="This Week" tone="info" />}
           className="mx-4 mt-3"
         >
           <View className="px-4 pb-4">
@@ -572,7 +522,7 @@ export default function VendorPayments() {
             </View>
             <View className="mt-3 items-center">
               <ActionLink
-                label="Download 7-day report"
+                label="View Full Report"
                 accent="indigo"
                 onPress={() => void openStatementFor("7d")}
               />
@@ -593,7 +543,7 @@ export default function VendorPayments() {
               "Accept orders quickly - slow acceptance loses customers.",
               "Add photos and descriptions to your best sellers.",
               "Run an offer on quiet days.",
-            ].join("\n\n")
+            ].join(" ")
             )
           }
           accent="indigo"

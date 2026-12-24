@@ -1,8 +1,7 @@
 import React from "react";
-import { Pressable, View } from "react-native";
-import { Alert } from "@/lib/alert";
+import { Alert, Pressable, View } from "react-native";
 import * as DocumentPicker from "expo-document-picker";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import {
   Badge,
@@ -21,7 +20,6 @@ import { ScreenHeader } from "@/components/screen-header";
 import { PartnerCard } from "@/components/partner-card";
 import { docTone, type TintName } from "@/lib/theme";
 import { uploadForm } from "@/lib/api";
-import type { RiderDocument } from "@/lib/adapt";
 import { shrinkImage } from "@/lib/shrink-image";
 import { useStore } from "@/lib/store";
 
@@ -40,28 +38,14 @@ const UPLOADABLE = [
   { type: "drivingLicense", label: "Driving licence" },
   { type: "vehicleRC", label: "Vehicle RC" },
   { type: "vehiclePhoto", label: "Vehicle photo" },
-  { type: "vehicleInsurance", label: "Insurance" },
   { type: "passbookCancelledCheque", label: "Passbook" },
 ];
-
-/** The line under each document on the Verification Status tab. */
-function statusLine(doc: RiderDocument) {
-  if (doc.status === "Rejected") return doc.note || "Rejected. Please upload it again.";
-  if (doc.verifiedOn !== "—") return `Verified on ${doc.verifiedOn}`;
-  if (doc.status === "Verified") return "Verified";
-  if (doc.status === "Expired") return "Expired. Please upload the new one.";
-  return doc.uploadedOn === "—" ? "Waiting to be checked" : `Uploaded on ${doc.uploadedOn}, waiting to be checked`;
-}
 
 export default function Documents() {
   const router = useRouter();
   const { documents, refresh } = useStore();
   const [tab, setTab] = React.useState<Tab>("mine");
-  /** Set by "Replace" on a document, so the right one is already chosen. */
-  const { replace } = useLocalSearchParams<{ replace?: string }>();
-  const [kind, setKind] = React.useState(
-    UPLOADABLE.find((doc) => doc.type === replace)?.type ?? UPLOADABLE[0].type
-  );
+  const [kind, setKind] = React.useState(UPLOADABLE[0].type);
   const [busy, setBusy] = React.useState(false);
 
   /**
@@ -140,13 +124,7 @@ export default function Documents() {
             <EmptyState
               icon="checkmark-done-outline"
               title="Nothing has expired"
-              detail="None of the documents on file is past its expiry date."
-            />
-          ) : list.length === 0 ? (
-            <EmptyState
-              icon="document-outline"
-              title="No documents yet"
-              detail="Choose a document below to upload it."
+              detail="Every document on file is current. We will warn you a month before one runs out."
             />
           ) : (
             list.map((doc, index) => (
@@ -168,17 +146,15 @@ export default function Documents() {
                     {doc.title}
                   </Txt>
                   <Txt size="tiny" tone="muted" numberOfLines={2}>
-                    {tab === "status" ? statusLine(doc) : doc.purpose}
+                    {tab === "status" ? `Verified on ${doc.verifiedOn}` : doc.purpose}
                   </Txt>
                 </View>
 
                 <View className="items-end gap-1">
-                  <Badge label={doc.status} tone={docTone[doc.status] ?? "neutral"} />
-                  {doc.expiry !== "—" && (
-                    <Txt size="micro" tone="muted">
-                      Expiry: {doc.expiry}
-                    </Txt>
-                  )}
+                  <Badge label={doc.status} tone={docTone[doc.status] ?? "neutral"} icon="checkmark" />
+                  <Txt size="micro" tone="muted">
+                    {doc.expiry.startsWith("Updated") ? doc.expiry : `Expiry: ${doc.expiry}`}
+                  </Txt>
                 </View>
 
                 <Ionicons name="chevron-forward" size={16} color={colors.ink.faint} />
@@ -217,7 +193,7 @@ export default function Documents() {
             accent="green"
             dashed={false}
             action="Choose File"
-            onPress={busy ? undefined : pickAndUpload}
+            onPress={pickAndUpload}
           />
         </Panel>
 

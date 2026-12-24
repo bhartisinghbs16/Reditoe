@@ -65,14 +65,12 @@ function AuthGate({ children }: { children: React.ReactNode }) {
   const router = useRouter();
 
   const inAuthFlow = segments[0] === "(auth)";
-  // "Need Help?" on the sign-in screen; the inbox behind it needs an account.
-  const isHelp = segments[0] === "support" && (segments as string[]).length === 1;
 
   useEffect(() => {
     if (restoring) return;
-    if (!user && !inAuthFlow && !isHelp) router.replace("/login");
+    if (!user && !inAuthFlow) router.replace("/login");
     else if (user && inAuthFlow) router.replace("/(tabs)");
-  }, [user, restoring, inAuthFlow, isHelp, router]);
+  }, [user, restoring, inAuthFlow, router]);
 
   if (restoring) {
     return (

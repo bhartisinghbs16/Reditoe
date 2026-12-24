@@ -1,10 +1,10 @@
 import React from "react";
-import { Platform, ScrollView, Switch, View } from "react-native";
-import { Alert } from "@/lib/alert";
+import { Alert, Pressable, ScrollView, Switch, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Card, Divider, Note, Txt, colors } from "@/components/ui";
 import { ScreenHeader } from "@/components/screen-header";
-import { pushSwitchedOn, registerForPush, rememberPushSwitch, unregisterForPush } from "@/lib/push";
+import { registerForPush, unregisterForPush } from "@/lib/push";
 
 /**
  * Notification preferences.
@@ -18,29 +18,27 @@ import { pushSwitchedOn, registerForPush, rememberPushSwitch, unregisterForPush 
  * phone rather than about the account: the same customer may want alerts on
  * their own handset and not on a shared one.
  */
+const KEY = "reditoe.notifications.enabled";
+
 export default function NotificationsScreen() {
   const [enabled, setEnabled] = React.useState(true);
   const [busy, setBusy] = React.useState(false);
 
   React.useEffect(() => {
-    void pushSwitchedOn().then((on) => setEnabled(on && Platform.OS !== "web"));
+    AsyncStorage.getItem(KEY)
+      .then((stored) => setEnabled(stored !== "off"))
+      .catch(() => {
+        /* Never read: leave the default on, which is what a fresh app does. */
+      });
   }, []);
 
   const toggle = async (next: boolean) => {
     setBusy(true);
     setEnabled(next);
     try {
-      if (next && !(await registerForPush())) {
-        // It used to stay on with nothing able to arrive.
-        setEnabled(false);
-        Alert.alert(
-          "Notifications are blocked",
-          "Allow notifications for Reditoe in your phone's settings, then switch this on again."
-        );
-        return;
-      }
-      if (!next) await unregisterForPush();
-      await rememberPushSwitch(next);
+      if (next) await registerForPush();
+      else await unregisterForPush();
+      await AsyncStorage.setItem(KEY, next ? "on" : "off");
     } catch (error) {
       // Put the switch back rather than showing a setting that did not take.
       setEnabled(!next);
@@ -69,7 +67,7 @@ export default function NotificationsScreen() {
             <Switch
               value={enabled}
               onValueChange={toggle}
-              disabled={busy || Platform.OS === "web"}
+              disabled={busy}
               accessibilityLabel="Order update notifications"
               trackColor={{ true: colors.brand[600], false: colors.line.strong }}
             />
@@ -79,9 +77,7 @@ export default function NotificationsScreen() {
 
           <View className="px-3 py-3.5">
             <Txt size="tiny" tone="muted">
-              {Platform.OS === "web"
-                ? "Order updates are sent to the phone app, not the browser."
-                : enabled
+              {enabled
                 ? "This phone will receive order updates."
                 : "This phone will not receive any notifications."}
             </Txt>

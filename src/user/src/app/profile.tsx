@@ -1,9 +1,9 @@
 import React from "react";
-import { Pressable, TextInput, View } from "react-native";
-import { Alert } from "@/lib/alert";
+import { Alert, Pressable, ScrollView, TextInput, View } from "react-native";
+import { useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Card, Txt, colors } from "@/components/ui";
-import { ScreenHeader, useGoBack } from "@/components/screen-header";
+import { ScreenHeader } from "@/components/screen-header";
 import { useStore } from "@/lib/store";
 import { api } from "@/lib/api";
 import { KeyboardScroll } from "@/components/keyboard";
@@ -62,7 +62,7 @@ function Field({
 }
 
 export default function ProfileScreen() {
-  const goBack = useGoBack();
+  const router = useRouter();
   const { customer, authUser, reloadAuthedData } = useStore();
 
   // The account's own name, not the display one: an account without a usable
@@ -95,7 +95,7 @@ export default function ProfileScreen() {
       await api.updateProfile({ name: name.trim() });
       await reloadAuthedData();
       Alert.alert("Saved", "Your details have been updated.");
-      goBack();
+      router.back();
     } catch (error) {
       Alert.alert(
         "Couldn't save",

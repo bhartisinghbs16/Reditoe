@@ -1,7 +1,5 @@
 import React from "react";
-import { View } from "react-native";
-import { Alert } from "@/lib/alert";
-import { date } from "@/lib/format";
+import { Alert, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import {
   Badge,
@@ -106,7 +104,7 @@ function Editor({
   const [tried, setTried] = React.useState(false);
   const problem = firstError(...fields.map((field) => field.check?.(draft[field.key] ?? "")));
   return (
-    <View className="gap-2 px-4 pb-3">
+    <View className="gap-2 pb-3">
       {fields.map((field) => (
         <Field
           key={field.key}
@@ -256,13 +254,14 @@ export default function PersonalInformation() {
             tint="green"
             rows={[
               { icon: "person-outline", label: "Full Name", value: rider.name },
-              { icon: "calendar-outline", label: "Date of Birth", value: personal.dob ? date(personal.dob) : "" },
+              { icon: "calendar-outline", label: "Date of Birth", value: personal.dob },
               { icon: "male-female-outline", label: "Gender", value: personal.gender },
               { icon: "call-outline", label: "Mobile Number", value: personal.phone },
               { icon: "mail-outline", label: "Email Address", value: personal.email },
               { icon: "home-outline", label: "Address", value: personal.address },
               { icon: "location-outline", label: "Current City", value: personal.city },
               { icon: "globe-outline", label: "State", value: personal.state },
+              { icon: "shield-outline", label: "Nationality", value: personal.nationality },
               { icon: "water-outline", label: "Blood Group", value: personal.bloodGroup },
             ]}
           />
@@ -307,7 +306,7 @@ export default function PersonalInformation() {
               {
                 icon: "id-card-outline",
                 label: "Account Status",
-                node: <Badge label={account.status} tone={account.status === "Active" ? "ok" : "bad"} />,
+                node: <Badge label={account.status} tone="ok" />,
               },
             ]}
           />

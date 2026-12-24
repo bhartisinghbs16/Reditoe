@@ -113,8 +113,6 @@ export class ApiError extends Error {
   status: number;
   /** True when the session is gone and the user has to sign in again. */
   unauthorized: boolean;
-  /** What came with a refusal, such as which rows of a sheet were wrong. */
-  data?: any;
 
   constructor(message: string, status: number) {
     super(message);
@@ -380,10 +378,11 @@ export async function replyToSupportTicket(
   id: string,
   message: string
 ): Promise<SupportTicket> {
-  // Answered with the one message stored, not the request. Showing that as the
-  // request crashed the screen on every reply, so the thread is read again.
-  await request(`/support/tickets/${id}/message`, { method: "POST", body: { message } });
-  return supportTicket(id);
+  const body = await request<{ ticket?: SupportTicket } & SupportTicket>(
+    `/support/tickets/${id}/message`,
+    { method: "POST", body: { message } }
+  );
+  return body.ticket ?? body;
 }
 
 /** The part of a response an upload reads; all `sendForm` needs from either transport. */
@@ -503,12 +502,10 @@ async function sendForm(path: string, form: FormData, failure: string): Promise<
   }
 
   if (!response.ok) {
-    const refusal = new ApiError(
+    throw new ApiError(
       payload?.message ?? payload?.error ?? `${failure} (${response.status})`,
       response.status
     );
-    refusal.data = payload?.data;
-    throw refusal;
   }
   return payload;
 }

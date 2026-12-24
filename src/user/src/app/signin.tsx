@@ -236,15 +236,6 @@ export default function SignInScreen() {
           </Card>
 
           <Pressable
-            onPress={leave}
-            className="mt-4 h-12 items-center justify-center rounded-tile bg-brand-600 active:opacity-90"
-          >
-            <Txt weight="bold" tone="white">
-              Continue to Reditoe
-            </Txt>
-          </Pressable>
-
-          <Pressable
             onPress={() => {
               signOut();
               // Straight to the gate, which is what "signed out" now means.

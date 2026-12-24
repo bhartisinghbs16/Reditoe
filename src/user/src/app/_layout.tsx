@@ -7,7 +7,6 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
-import { NotificationTaps } from "@/components/notification-taps";
 import { UpdatePrompt } from "@/components/update-prompt";
 import { StoreProvider, useStore } from "@/lib/store";
 import { colors } from "@/lib/theme";
@@ -58,7 +57,6 @@ export default function RootLayout() {
             <Stack.Screen name="signin" options={{ animation: "slide_from_bottom" }} />
             <Stack.Screen name="signup" />
           </Stack>
-          <NotificationTaps />
           <UpdatePrompt />
         </StoreProvider>
       </SafeAreaProvider>

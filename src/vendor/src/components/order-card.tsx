@@ -5,9 +5,10 @@ import { Ionicons } from "@expo/vector-icons";
 import { Badge, Button, Card, Divider, Txt, colors } from "@/components/ui";
 import { Photo } from "@/components/photo";
 import { PickupDoneButton, confirmReject } from "@/components/pickup-done";
-import { ago, friendlyDateTime, minutesSince, money } from "@/lib/format";
+import { ago, minutesSince, money, time } from "@/lib/format";
+import { img } from "@/lib/images";
 import { categoryTint, stageStyle, tints } from "@/lib/theme";
-import { NEXT_STAGE, orderTotals, paymentLabel, useStore, type VendorOrder } from "@/lib/store";
+import { NEXT_STAGE, orderTotals, useStore, type VendorOrder } from "@/lib/store";
 
 /**
  * The order card of the reference Orders screen.
@@ -79,8 +80,8 @@ function ItemsBlock({ order }: { order: VendorOrder }) {
               {line.name}
             </Txt>
             {line.note && (
-              <Txt size="micro" tone="warn" numberOfLines={2}>
-                {line.note}
+              <Txt size="micro" tone="warn" numberOfLines={1}>
+                Note: {line.note}
               </Txt>
             )}
           </View>
@@ -111,7 +112,7 @@ function ItemsBlock({ order }: { order: VendorOrder }) {
       </View>
       <View className="flex-row items-center justify-between py-0.5">
         <Txt size="sm" weight="bold">
-          Food total
+          Total
         </Txt>
         <Txt size="sm" weight="bold">
           {money(subtotal + order.foodGst)}
@@ -122,7 +123,7 @@ function ItemsBlock({ order }: { order: VendorOrder }) {
           Payment
         </Txt>
         <Txt size="tiny" weight="bold" tone={cod ? "info" : "ok"}>
-          {paymentLabel(order)}
+          {cod ? "COD" : order.paid ? "Prepaid" : "Online (unpaid)"}
         </Txt>
       </View>
     </View>
@@ -157,9 +158,7 @@ function StageNote({ order }: { order: VendorOrder }) {
           </Txt>
         </View>
         <Txt size="tiny" tone="muted" className="mt-0.5">
-          {order.rider
-            ? `${order.rider.name} is coming to collect it`
-            : "Waiting for the delivery partner"}
+          Waiting for the delivery partner
         </Txt>
       </View>
     );
@@ -216,14 +215,9 @@ function MoneyBlock({ order }: { order: VendorOrder }) {
   return (
     <View className="gap-2.5 p-3.5">
       {/* The grand total, so the card and the detail screen agree. */}
-      <View>
-        <Txt size="micro" tone="muted">
-          Customer pays, with delivery and charges
-        </Txt>
-        <Txt size="lg" weight="bold">
-          {money(orderTotals(order).total)}
-        </Txt>
-      </View>
+      <Txt size="lg" weight="bold">
+        {money(orderTotals(order).total)}
+      </Txt>
 
       <View className="flex-row items-center gap-1.5">
         <Ionicons
@@ -315,20 +309,19 @@ export function OrderCard({ order, className = "" }: { order: VendorOrder; class
             because the action buttons inside it have their own handlers. */}
         <Pressable
           onPress={() => router.push(`/order/${order.id}`)}
-          accessibilityLabel={`Open order ${order.reference}`}
+          accessibilityLabel={`Open order ${order.id}`}
           className="flex-row items-center gap-2 px-3.5 py-3 active:opacity-70"
         >
           <Badge label={stage.short} tone={badgeTone(order.stage)} />
-          {/* The number on its own line: on a phone it was cut to "#RI-2612-2…",
-              the same for every order of the month. */}
-          <View className="min-w-0 flex-1">
-            <Txt size="base" weight="bold" numberOfLines={1}>
-              #{order.reference}
-            </Txt>
-            <Txt size="micro" tone="muted" numberOfLines={1}>
-              {friendlyDateTime(order.placedAt)} · {ago(order.placedAt)}
-            </Txt>
-          </View>
+          <Txt size="micro" tone="muted">
+            {ago(order.placedAt)}
+          </Txt>
+          <Txt size="base" weight="bold" numberOfLines={1} className="flex-1">
+            #{order.reference}
+          </Txt>
+          <Txt size="micro" tone="muted">
+            Today, {time(order.placedAt)}
+          </Txt>
           <Ionicons name="chevron-forward" size={14} color={colors.ink.faint} />
         </Pressable>
 

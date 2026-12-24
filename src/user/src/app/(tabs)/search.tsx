@@ -22,40 +22,23 @@ const SORTS = [
   { id: "relevance", label: "Relevance" },
   { id: "rating", label: "Top rated" },
   { id: "eta", label: "Fastest" },
-  { id: "near", label: "Nearest" },
   { id: "price", label: "Cost: low to high" },
 ] as const;
 
 export default function SearchScreen() {
+  const params = useLocalSearchParams<{ category?: string }>();
   const router = useRouter();
-  const params = useLocalSearchParams<{ category?: string; show?: string }>();
   const [query, setQuery] = React.useState("");
   const [tab, setTab] = React.useState<(typeof TABS)[number]>("Restaurants");
   const [sort, setSort] = React.useState<(typeof SORTS)[number]["id"]>("relevance");
   const [vegOnly, setVegOnly] = React.useState(false);
   const [category, setCategory] = React.useState<string | undefined>(params.category);
-  const [favouritesOnly, setFavouritesOnly] = React.useState(params.show === "favourites");
 
-  // The tab stays alive between visits, so a poster pressed later has to be
-  // taken up here; only the first one ever was.
-  React.useEffect(() => {
-    if (params.category) setCategory(params.category);
-    if (params.show === "favourites") {
-      setFavouritesOnly(true);
-      setTab("Restaurants");
-    }
-    // Taken up, so pressing the same poster or link again counts as new.
-    if (params.category || params.show) router.setParams({ category: "", show: "" });
-  }, [params.category, params.show, router]);
-
-  const { addresses, selectedAddressId, dishes, itemCount, favourites, restaurantById, restaurants, destination, dataSource } = useStore();
+  const { dishes, itemCount, restaurantById, restaurants, destination } = useStore();
   const [focused, setFocused] = React.useState(false);
   const [remoteRestaurants, setRemoteRestaurants] = React.useState<typeof restaurants | null>(null);
   const [notServiceable, setNotServiceable] = React.useState<{ name: string; distanceKm: number | null; message: string }[]>([]);
-  // Posters send the category's name; the app's own list goes by id.
-  const categoryName = category
-    ? (categories.find((c) => c.id === category)?.name ?? category)
-    : undefined;
+  const categoryName = categories.find((c) => c.id === category)?.name;
 
   React.useEffect(() => {
     const needle = query.trim();
@@ -80,9 +63,8 @@ export default function SearchScreen() {
           setNotServiceable(result.notServiceableRestaurants);
         })
         .catch(() => {
-          // No answer is not "nothing found": what is on the phone is searched.
           if (!cancelled) {
-            setRemoteRestaurants(null);
+            setRemoteRestaurants([]);
             setNotServiceable([]);
           }
         });
@@ -91,59 +73,34 @@ export default function SearchScreen() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [query, destination.city, destination.latitude, destination.longitude]);
+  }, [query, destination.city]);
 
   const matchedRestaurants = React.useMemo(() => {
     const needle = query.trim().toLowerCase();
-    const kind = categoryName?.trim().toLowerCase();
-    const found = new Set(needle ? (remoteRestaurants ?? []).map((entry) => entry.id) : []);
-    // The server's answer is a bare row; the catalogue's copy of the same
-    // restaurant has its hours, distance and menu.
-    const known = new Set(restaurants.map((entry) => entry.id));
-    const source = [
-      ...restaurants,
-      ...(needle ? (remoteRestaurants ?? []) : []).filter((entry) => !known.has(entry.id)),
-    ];
+    const source = query.trim() && remoteRestaurants !== null ? remoteRestaurants : restaurants;
     let list = source.filter((restaurant) => {
-      if (favouritesOnly && !favourites.includes(restaurant.id)) return false;
-      const menu = dishes.filter((dish) => dish.restaurantId === restaurant.id);
-      // "Veg only" keeps places with something vegetarian to order.
-      if (vegOnly && !menu.some((dish) => dish.veg)) return false;
-      if (
-        kind &&
-        !restaurant.cuisines.some((c) => c.toLowerCase().includes(kind)) &&
-        !menu.some(
-          (dish) => dish.category.toLowerCase() === kind || dish.name.toLowerCase().includes(kind)
-        )
-      )
+      if (vegOnly && !restaurant.veg) return false;
+      if (categoryName && !restaurant.cuisines.some((c) => c.includes(categoryName)))
         return false;
-      if (!needle || found.has(restaurant.id)) return true;
+      if (!needle) return true;
       return (
         restaurant.name.toLowerCase().includes(needle) ||
         restaurant.cuisines.some((c) => c.toLowerCase().includes(needle)) ||
-        menu.some((dish) => dish.name.toLowerCase().includes(needle))
+        restaurant.area.toLowerCase().includes(needle)
       );
     });
 
     if (sort === "rating") list = [...list].sort((a, b) => b.rating - a.rating);
     if (sort === "eta") list = [...list].sort((a, b) => a.etaMinutes[0] - b.etaMinutes[0]);
-    // Unknown distances and prices go last, not first as the smallest number.
-    const orLast = (value: number) => (value > 0 ? value : Number.MAX_SAFE_INTEGER);
-    if (sort === "near")
-      list = [...list].sort((a, b) => orLast(a.distanceKm) - orLast(b.distanceKm));
-    if (sort === "price")
-      list = [...list].sort((a, b) => orLast(a.priceForTwo) - orLast(b.priceForTwo));
+    if (sort === "price") list = [...list].sort((a, b) => a.priceForTwo - b.priceForTwo);
     return list;
-  }, [query, vegOnly, favouritesOnly, favourites, categoryName, sort, restaurants, dishes, remoteRestaurants]);
+  }, [query, vegOnly, categoryName, sort, restaurants, remoteRestaurants]);
 
   const matchedDishes = React.useMemo(() => {
     const needle = query.trim().toLowerCase();
-    const kind = categoryName?.trim().toLowerCase();
     let list = dishes.filter((dish) => {
       if (vegOnly && !dish.veg) return false;
-      if (favouritesOnly && !favourites.includes(dish.restaurantId)) return false;
-      if (kind && dish.category.toLowerCase() !== kind && !dish.name.toLowerCase().includes(kind))
-        return false;
+      if (categoryName && dish.category !== categoryName) return false;
       if (!needle) return true;
       return (
         dish.name.toLowerCase().includes(needle) ||
@@ -151,17 +108,10 @@ export default function SearchScreen() {
         dish.category.toLowerCase().includes(needle)
       );
     });
-    // Dishes have no rating or time of their own: their restaurant's counts.
-    const from = (dish: (typeof dishes)[number]) => restaurantById(dish.restaurantId);
-    if (sort === "rating")
-      list = [...list].sort((a, b) => (from(b)?.rating ?? 0) - (from(a)?.rating ?? 0));
-    if (sort === "eta")
-      list = [...list].sort(
-        (a, b) => (from(a)?.etaMinutes[0] ?? 999) - (from(b)?.etaMinutes[0] ?? 999)
-      );
+    if (sort === "rating") list = [...list].sort((a, b) => b.rating - a.rating);
     if (sort === "price") list = [...list].sort((a, b) => a.price - b.price);
     return list;
-  }, [query, vegOnly, favouritesOnly, favourites, categoryName, sort, dishes, restaurantById]);
+  }, [query, vegOnly, categoryName, sort]);
 
   const results =
     tab === "Restaurants" ? matchedRestaurants.length : matchedDishes.length;
@@ -169,7 +119,6 @@ export default function SearchScreen() {
   const clearAll = () => {
     setQuery("");
     setVegOnly(false);
-    setFavouritesOnly(false);
     setCategory(undefined);
     setSort("relevance");
   };
@@ -202,10 +151,13 @@ export default function SearchScreen() {
               onBlur={() => setFocused(false)}
             />
             {query.length > 0 && (
-              <Pressable onPress={() => setQuery("")} hitSlop={8} accessibilityLabel="Clear search">
+              <Pressable onPress={() => setQuery("")} hitSlop={8}>
                 <Ionicons name="close-circle" size={18} color={colors.ink.faint} />
               </Pressable>
             )}
+          </View>
+          <View className="h-12 w-12 items-center justify-center rounded-xl border border-brand-200">
+            <Ionicons name="options-outline" size={21} color={colors.brand[600]} />
           </View>
         </View>
       </View>
@@ -223,12 +175,6 @@ export default function SearchScreen() {
             icon="leaf-outline"
             active={vegOnly}
             onPress={() => setVegOnly((v) => !v)}
-          />
-          <Chip
-            label="Favourites"
-            icon="heart-outline"
-            active={favouritesOnly}
-            onPress={() => setFavouritesOnly((v) => !v)}
           />
           {categoryName && (
             <Chip
@@ -255,7 +201,7 @@ export default function SearchScreen() {
         contentContainerClassName={itemCount > 0 ? "pb-28 pt-3" : "pb-6 pt-3"}
       >
         {/* Explore shortcuts, so an empty search isn't a dead end. */}
-        {!query && !categoryName && !favouritesOnly && (
+        {!query && !categoryName && (
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
@@ -264,12 +210,7 @@ export default function SearchScreen() {
             {exploreTiles.map((tile) => (
               <Pressable
                 key={tile.id}
-                onPress={() => {
-                  if (tile.id === "x1") setSort("rating");
-                  if (tile.id === "x2") setVegOnly(true);
-                  if (tile.id === "x3") setSort("near");
-                  if (tile.id === "x4") setFavouritesOnly(true);
-                }}
+                onPress={() => tile.id === "x2" && setVegOnly(true)}
                 style={{ width: 176 }}
                 className="flex-row items-center gap-2.5 rounded-card bg-surface-sunken p-3 active:opacity-80"
               >
@@ -297,36 +238,14 @@ export default function SearchScreen() {
           found
         </Txt>
 
-        {results === 0 && dataSource === "api" && destination.latitude == null ? (
-          <EmptyState
-            icon="location-outline"
-            title={addresses.length > 0 ? "We can't place this address" : "Where should we deliver?"}
-            detail={
-              addresses.length > 0
-                ? "Set its location to see the restaurants that deliver to you."
-                : "Add your address to see the restaurants that deliver to you."
-            }
-            action={addresses.length > 0 ? "Set location" : "Add delivery address"}
-            onAction={() => router.push(addresses.length > 0 ? `/address/new?id=${selectedAddressId}` : "/address/new")}
-          />
-        ) : results === 0 ? (
+        {results === 0 ? (
           <EmptyState
             icon="search-outline"
-            title={
-              dataSource !== "api"
-                ? "Loading restaurants…"
-                : notServiceable.length > 0
-                  ? "Not serviceable"
-                  : favouritesOnly && favourites.length === 0
-                    ? "No favourites yet"
-                    : "Nothing matched"
-            }
+            title={notServiceable.length > 0 ? "Not serviceable" : "Nothing matched"}
             detail={
               notServiceable.length > 0
                 ? `${notServiceable[0].name} is more than 10 km from your delivery location.`
-                : favouritesOnly && favourites.length === 0
-                  ? "Press the heart on a restaurant and it will be kept here."
-                  : "This restaurant or dish is not available in your delivery area. Try a different search."
+                : "This restaurant or dish is not available in your delivery area. Try a different search."
             }
             action="Clear filters"
             onAction={clearAll}

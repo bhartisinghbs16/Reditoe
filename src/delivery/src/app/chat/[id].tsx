@@ -7,7 +7,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { useLocalSearchParams } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Txt, colors } from "@/components/ui";
@@ -31,6 +31,7 @@ const POLL_MS = 6_000;
 
 export default function OrderChatScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const router = useRouter();
 
   const [chat, setChat] = React.useState<OrderChat | null>(null);
   const [draft, setDraft] = React.useState("");
@@ -79,6 +80,7 @@ export default function OrderChatScreen() {
       <ScreenHeader
         title="Customer"
         trailing="none"
+        onBack={() => router.back()}
       />
 
       <KeyboardAvoider

@@ -1,7 +1,5 @@
 import React from "react";
-import { Pressable, TextInput, View } from "react-native";
-import { Alert } from "@/lib/alert";
-import { WhenLoaded } from "@/components/sync";
+import { Alert, Pressable, ScrollView, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Button, Card, Divider, Toggle, Txt, colors } from "@/components/ui";
@@ -92,28 +90,8 @@ function TimeBox({
   );
 }
 
-/** The next service of the day: it starts where the last one ended. */
-function nextSlot(slots: Slot[]): Slot {
-  if (!slots.length) return { ...NEW_SLOT };
-  const last = [...slots].sort((a, b) => a.closesAt.localeCompare(b.closesAt)).at(-1)!.closesAt;
-  // Too late in the day, or half typed: left for the vendor to fill in.
-  if (!isTime(last) || last >= "23:00") return { opensAt: "", closesAt: "" };
-  return { opensAt: last, closesAt: "23:59" };
-}
-
 export default function WorkingHours() {
-  return (
-    <SafeAreaView edges={["top"]} className="flex-1 bg-surface">
-      <ScreenHeader title="Working Hours" />
-      <WhenLoaded>{() => <HoursForm />}</WhenLoaded>
-    </SafeAreaView>
-  );
-}
-
-function HoursForm() {
   const { vendor, refresh } = useStore();
-  /** Never filled in: every day would otherwise read as closed. */
-  const unset = !vendor.workingHours?.length;
   const [saving, setSaving] = React.useState(false);
 
   /** Every day present, so the list is not missing the ones never filled in. */
@@ -122,12 +100,8 @@ function HoursForm() {
       const stored = vendor.workingHours?.find((entry) => entry.day === key);
       return {
         day: key,
-        closed: stored?.closed ?? !unset,
-        slots: stored?.slots?.length
-          ? stored.slots.map((s) => ({ ...s }))
-          : unset
-            ? [{ ...NEW_SLOT }]
-            : [],
+        closed: stored?.closed ?? !stored,
+        slots: stored?.slots?.length ? stored.slots.map((s) => ({ ...s })) : [],
       };
     })
   );
@@ -141,7 +115,7 @@ function HoursForm() {
     editDay(day, (entry) => ({
       ...entry,
       closed: false,
-      slots: [...entry.slots, nextSlot(entry.slots)],
+      slots: [...entry.slots, { ...NEW_SLOT }],
     }));
 
   const removeSlot = (day: string, index: number) =>
@@ -214,12 +188,12 @@ function HoursForm() {
   };
 
   return (
-    <View className="flex-1">
+    <SafeAreaView edges={["top"]} className="flex-1 bg-surface">
+      <ScreenHeader title="Working Hours" />
+
       <KeyboardScroll contentContainerClassName="pb-28">
         <Txt size="tiny" tone="muted" className="px-4 pb-1 pt-3">
-          {unset
-            ? "You have not set your hours yet. Change these to yours, then save."
-            : "Add a slot for each service. Switch a day off to stay closed."}
+          Add a slot for each service. A day with no slots is closed.
         </Txt>
 
         {week.map((entry) => {
@@ -246,7 +220,6 @@ function HoursForm() {
                             : current.slots,
                       }))
                     }
-                    accessibilityLabel={`Open on ${label}`}
                   />
                 </View>
               </View>
@@ -271,8 +244,6 @@ function HoursForm() {
                         <Pressable
                           onPress={() => removeSlot(entry.day, index)}
                           hitSlop={8}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Remove slot ${index + 1} on ${label}`}
                           className="pb-6 pl-1 active:opacity-70"
                         >
                           <Ionicons name="trash-outline" size={18} color={colors.nonveg} />
@@ -306,6 +277,6 @@ function HoursForm() {
       <View className="absolute inset-x-0 bottom-0 border-t border-line bg-surface px-4 pb-6 pt-3">
         <Button label={saving ? "Saving…" : "Save working hours"} onPress={save} disabled={saving} />
       </View>
-    </View>
+    </SafeAreaView>
   );
 }

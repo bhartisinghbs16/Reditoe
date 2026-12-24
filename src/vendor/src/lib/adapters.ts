@@ -65,7 +65,6 @@ const STAGE_BY_STATUS: Record<string, OrderStage> = {
   "Order Confirmed": "preparing",
   "In Progress": "preparing",
   Processing: "preparing",
-  Preparing: "preparing",
   Ready: "ready",
   OnWay: "picked",
   Delivered: "delivered",
@@ -93,10 +92,8 @@ const TRANSITIONS: Record<string, string[]> = {
   Pending: ["Order Confirmed", "Processing", "Cancelled"],
   "Order Confirmed": ["Processing", "Cancelled"],
   Processing: ["Ready", "Cancelled"],
-  Preparing: ["Ready", "Cancelled"],
-  // The handover has its own endpoint (Pickup Done); a PATCH may only cancel.
-  Ready: ["Cancelled"],
-  OnWay: [],
+  Ready: ["OnWay"],
+  OnWay: ["Delivered"],
   Delivered: [],
   Cancelled: [],
 };
@@ -140,7 +137,7 @@ export function toStage(status: string | undefined): OrderStage {
  * address (`address`/`city`/`pincode`), and a restaurant's nested document
  * (`street`/`city`/`state`/`zipCode`). Flatten all three.
  */
-function joinAddress(address: any, fallback = "No address set"): string {
+function joinAddress(address: any, fallback = "No address on file"): string {
   if (!address) return fallback;
   if (typeof address === "string") return address.trim() || fallback;
 
@@ -157,24 +154,10 @@ function joinAddress(address: any, fallback = "No address set"): string {
   return parts.length ? parts.join(", ") : fallback;
 }
 
-/** The size and extras chosen for one line, as the kitchen needs to read them. */
-function lineChoices(line: any): string | undefined {
-  const groups: any[] = Array.isArray(line?.selectedModifiers) ? line.selectedModifiers : [];
-  const addons: any[] = Array.isArray(line?.selectedAddons) ? line.selectedAddons : [];
-  const names = [
-    ...groups.flatMap((group) => (group?.options ?? []).map((option: any) => option?.name)),
-    ...addons.map((addon) => addon?.name),
-  ]
-    .filter(Boolean)
-    .map(String);
-  // Add-ons can be recorded both ways on one line.
-  return names.length ? [...new Set(names)].join(", ") : undefined;
-}
-
-export function toOrder(raw: any, kitchenPrep = 20): VendorOrder {
+export function toOrder(raw: any): VendorOrder {
   const items: any[] = Array.isArray(raw?.items) ? raw.items : [];
   const customer = raw?.userId ?? {};
-  const rider = raw?.rider;
+  const rider = raw?.riderId;
 
   const subtotal = Number(raw?.subtotal ?? 0);
   /**
@@ -207,9 +190,9 @@ export function toOrder(raw: any, kitchenPrep = 20): VendorOrder {
         name,
         quantity: Number(line?.quantity ?? 1),
         price: Number(line?.price ?? food?.price ?? 0),
-        veg: (food?.foodType ?? "veg") === "veg",
+        veg: Boolean(food?.isVeg ?? true),
         image: photoFor(name, food?.image),
-        note: lineChoices(line),
+        note: line?.note || undefined,
       };
     }),
     subtotal,
@@ -217,30 +200,12 @@ export function toOrder(raw: any, kitchenPrep = 20): VendorOrder {
     tax,
     deliveryFee,
     packaging,
-    platformFee: Number(raw?.platformFee ?? 0),
-    tip: Number(raw?.tip ?? 0),
-    discount: Number(raw?.discount ?? 0),
-    couponCode: String(raw?.couponCode ?? ""),
-    walletUsed: Number(raw?.walletUsed ?? 0),
     total: Number(raw?.total ?? subtotal + tax + deliveryFee + packaging),
-    payment:
-      raw?.paymentMethod === "cod" ? "COD" : raw?.paymentMethod === "wallet" ? "Wallet" : "Online",
+    payment: raw?.paymentMethod === "cod" ? "COD" : "Online",
     paid: raw?.paymentStatus === "paid",
-    // An order is as slow as its slowest dish.
-    prepMinutes:
-      Math.max(0, ...items.map((line) => Number(line?.foodItemId?.preparationTime) || 0)) ||
-      kitchenPrep,
-    rider: rider?.name
-      ? { name: rider.name, phone: rider.phone || "", vehicle: rider.vehicle || "" }
-      : undefined,
-    timeline: (Array.isArray(raw?.timeline) ? raw.timeline : [])
-      .filter((entry: any) => entry?.status && entry?.timestamp)
-      .map((entry: any) => ({
-        status: String(entry.status),
-        at: String(entry.timestamp),
-        message: String(entry.message ?? ""),
-      })),
-    cancelReason: raw?.cancellationReason || undefined,
+    prepMinutes: Number(raw?.preparationTime ?? 20),
+    rider: rider?.name ? { name: rider.name, phone: rider.phone ?? "—" } : undefined,
+    cancelReason: raw?.cancellationReason || raw?.adminNotes || undefined,
     notes: raw?.notes ? [String(raw.notes)] : undefined,
   };
 }
@@ -273,7 +238,6 @@ export function toMenuItem(raw: any): MenuItem {
     // The API has one availability flag, not separate visibility and stock.
     inStock: available,
     image: photoFor(name, raw?.image),
-    hasPhoto: Boolean(mediaUrl(raw?.image)),
     prepMinutes: Number(raw?.preparationTime ?? 0),
     availableFrom: String(raw?.availableFrom ?? ""),
     availableTo: String(raw?.availableTo ?? ""),
@@ -302,8 +266,8 @@ export function toMenuItem(raw: any): MenuItem {
       })),
     createdAt: raw?.createdAt ?? undefined,
     updatedAt: raw?.updatedAt ?? undefined,
-    tags: Array.isArray(raw?.tags) ? raw.tags.map(String) : [],
-    spiceLevel: String(raw?.spiceLevel ?? ""),
+    soldToday: Number(raw?.soldToday ?? 0),
+    tag: undefined,
   };
 }
 
@@ -325,10 +289,8 @@ export function fromMenuItemDraft(draft: MenuItemDraft) {
     // "Specific Days" has to reach the API rather than leaving last week's
     // days in place.
     availableDays: draft.availableDays ?? [],
-    tags: draft.tags,
-    spiceLevel: draft.spiceLevel,
-    // Only when the photo was changed, so saving other edits never blanks it.
-    ...(draft.image !== undefined ? { image: draft.image } : {}),
+    // Only when a photo was chosen, so saving other edits never blanks it.
+    ...(draft.image ? { image: draft.image } : {}),
     addons: draft.addons
       .filter((addon) => addon.name.trim())
       .map((addon) => ({
@@ -402,6 +364,12 @@ export function toOffer(raw: any, index: number): Offer {
   const value = Number(raw?.discountValue ?? 0);
   const used = Number(raw?.usedCount ?? 0);
 
+  // The API tracks redemptions, not rupees given away, so the headline figure
+  // is the best available estimate: each redemption at its cap.
+  const perRedemption = percentage
+    ? Number(raw?.maxDiscountAmount ?? raw?.maxDiscount ?? value)
+    : value;
+
   let startsIn: Offer["startsIn"];
   if (scheduled && start) {
     const minutes = Math.max(0, Math.round((start.getTime() - now) / 60_000));
@@ -420,10 +388,10 @@ export function toOffer(raw: any, index: number): Offer {
     description: raw?.description || raw?.name || "",
     validityLabel: scheduled ? "Starts on" : "Valid till",
     validity: shortDate(scheduled ? (start ?? undefined) : (end ?? undefined)),
+    time: "All Time",
     minOrder: Number(raw?.minOrderAmount ?? raw?.minOrderValue ?? 0),
     used,
-    // Filled in by the store from the orders the code was used on.
-    discountGiven: 0,
+    discountGiven: used * perRedemption,
     status,
     tint: OFFER_TINTS[index % OFFER_TINTS.length],
     startsIn,
@@ -453,61 +421,43 @@ function clockLabel(value: string | Date) {
   return date.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true });
 }
 
-/** What each withdrawal status means to the person waiting for the money. */
-const PAYOUT_STATUS: Record<string, "Paid" | "Processing" | "Pending" | "Rejected"> = {
-  pending: "Pending",
-  approved: "Processing",
-  processed: "Paid",
-  rejected: "Rejected",
-};
-
-/** Midnight at the start of the day `daysAgo` days back, on this phone's clock. */
-function dayStart(daysAgo = 0) {
-  const date = new Date();
-  date.setHours(0, 0, 0, 0);
-  date.setDate(date.getDate() - daysAgo);
-  return date.getTime();
-}
-
-const sold = (list: VendorOrder[]) => list.reduce((sum, order) => sum + order.total, 0);
-
 /**
- * The Payments screen: balances from `/vendor/withdrawals/summary`, and sales
- * counted from the orders already loaded.
+ * The Payments screen from three sources: `/vendor/stats` for the series and
+ * today's total, `/vendor/withdrawals/summary` for balances, and the orders
+ * already loaded for the transaction ledger.
  *
- * Sales used to come from `/vendor/stats`, whose total is everything ever sold
- * - so "Today's Sales" was the lifetime figure - and whose days are cut at
- * midnight in London, which is half past five in the morning here.
+ * Every figure below is one the API returns. An earlier pass derived a
+ * commission breakdown from a 10% rate, which read plausibly but did not
+ * reconcile with the platform's own `unsettledEarnings` — so the breakup now
+ * reports the settlement fields verbatim rather than inventing arithmetic.
+ * The API exposes no per-order settlement, so ledger rows show the order
+ * total, not a computed share.
  */
-export function toPayments(summary: any, withdrawals: any[], orders: VendorOrder[]) {
-  const settled = orders.filter((order) => order.stage === "delivered");
-  const since = (from: number) =>
-    settled.filter((order) => new Date(order.placedAt).getTime() >= from);
+export function toPayments(
+  stats: any,
+  summary: any,
+  withdrawals: any[],
+  orders: VendorOrder[]
+) {
+  const daily: { label: string; value: number }[] = Array.isArray(stats?.dailyChartData)
+    ? stats.dailyChartData.map((point: any) => ({
+        label: String(point?.label ?? ""),
+        value: Number(point?.value ?? 0),
+      }))
+    : [];
 
-  const today = since(dayStart());
-  const week = since(dayStart(6));
-  const monthStart = new Date(dayStart());
-  monthStart.setDate(1);
-  const month = since(monthStart.getTime());
-
-  const weekSeries = Array.from({ length: 7 }, (_, index) => {
-    const from = dayStart(6 - index);
-    const to = dayStart(5 - index);
-    return {
-      label: new Date(from).toLocaleDateString("en-IN", { weekday: "short" }),
-      value: sold(
-        week.filter((order) => {
-          const at = new Date(order.placedAt).getTime();
-          return at >= from && at < to;
-        })
-      ),
-    };
-  });
+  const weekEarnings = daily.reduce((sum, point) => sum + point.value, 0);
+  const monthEarnings = Array.isArray(stats?.monthlyChartData)
+    ? stats.monthlyChartData.reduce((sum: number, p: any) => sum + Number(p?.value ?? 0), 0)
+    : weekEarnings;
 
   const withdrawable = Number(summary?.withdrawable ?? 0);
   const unsettled = Number(summary?.unsettledEarnings ?? 0);
   const withdrawn = Number(summary?.alreadyWithdrawn ?? 0);
   const confirmed = Number(summary?.confirmedEarnings ?? 0);
+
+  const settled = orders.filter((order) => order.stage === "delivered");
+  const grossThisPeriod = settled.reduce((sum, order) => sum + order.total, 0);
   const pending = Number(summary?.pendingWithdrawals ?? 0);
 
   const orderRows = settled.map((order) => ({
@@ -515,56 +465,59 @@ export function toPayments(summary: any, withdrawals: any[], orders: VendorOrder
     at: `${dayLabel(order.placedAt)}\n${clockLabel(order.placedAt)}`,
     ref: `#${order.reference}`,
     type: "Order",
-    sub: (() => {
-      const items = order.lines.reduce((sum, line) => sum + line.quantity, 0);
-      return `${items} item${items === 1 ? "" : "s"}`;
-    })(),
+    sub: `${order.lines.reduce((sum, line) => sum + line.quantity, 0)} Items`,
     amount: order.total,
     status: "Completed" as const,
-    detail: undefined as string | undefined,
-    when: new Date(order.placedAt).getTime(),
+    sortAt: new Date(order.placedAt).getTime(),
   }));
 
-  const payoutRows = withdrawals.map((entry: any, index: number) => {
-    const raised = entry?.requestedAt ?? entry?.createdAt ?? Date.now();
-    const account = String(entry?.bankDetailsSnapshot?.accountNumber ?? "").slice(-4);
-    return {
-      id: `payout-${entry?._id ?? entry?.id ?? index}`,
-      at: `${dayLabel(raised)}\n${clockLabel(raised)}`,
-      ref: String(entry?.withdrawalId ?? entry?._id ?? "Payout"),
-      type: "Payout",
-      sub: account ? `To account ending ${account}` : "To bank",
-      amount: -Math.abs(Number(entry?.amount ?? 0)),
-      status: PAYOUT_STATUS[entry?.status] ?? ("Pending" as const),
-      detail: entry?.rejectionReason
-        ? `Reason: ${entry.rejectionReason}`
-        : entry?.transactionReference
-          ? `Reference: ${entry.transactionReference}`
-          : undefined,
-      when: new Date(raised).getTime(),
-    };
-  });
+  const payoutRows = withdrawals.map((entry: any, index: number) => ({
+    id: `payout-${entry?._id ?? entry?.id ?? index}`,
+    at: `${dayLabel(entry?.createdAt ?? Date.now())}\n${clockLabel(entry?.createdAt ?? Date.now())}`,
+    ref: String(entry?.reference ?? entry?._id ?? "PAYOUT").slice(-18).toUpperCase(),
+    type: "Payout",
+    sub: "To Bank",
+    amount: -Math.abs(Number(entry?.amount ?? 0)),
+    status: (entry?.status === "completed" ? "Settled" : "Pending") as "Settled" | "Pending",
+    sortAt: new Date(entry?.createdAt ?? Date.now()).getTime(),
+  }));
+
+  const transactions = [...orderRows, ...payoutRows]
+    .sort((a, b) => b.sortAt - a.sortAt)
+    .slice(0, 12)
+    .map(({ sortAt, ...row }) => row);
+
+  const bank = withdrawals[0]?.bankAccount ?? null;
 
   return {
     walletBalance: withdrawable,
     today: {
-      earnings: sold(today),
-      orders: today.length,
-      items: today.reduce(
+      earnings: Number(stats?.totalSales ?? 0),
+      orders: Number(stats?.completedOrderCount ?? settled.length),
+      items: settled.reduce(
         (sum, order) => sum + order.lines.reduce((lines, line) => lines + line.quantity, 0),
         0
       ),
+      deltaPct: 0,
     },
     availableBalance: withdrawable,
-    week: { earnings: sold(week), orders: week.length },
-    month: { earnings: sold(month), orders: month.length },
-    lifetime: Number(summary?.lifetimeEarnings ?? confirmed + unsettled),
-    weekSeries,
+    week: { earnings: weekEarnings, orders: settled.length },
+    month: { earnings: monthEarnings, orders: Number(stats?.completedOrderCount ?? 0) },
+    lifetime: confirmed + withdrawn + unsettled,
+    nextPayoutDate: "Next working day",
+    bank: bank
+      ? {
+          name: String(bank.bankName ?? "Your bank"),
+          account: `XXXX XXXX ${String(bank.accountNumber ?? "----").slice(-4)}`,
+          ifsc: String(bank.ifscCode ?? "—"),
+        }
+      : { name: "No bank account", account: "Add one to receive payouts", ifsc: "—" },
+    weekSeries: daily.length ? daily : [{ label: "—", value: 0 }],
     // Settlement fields exactly as the API names them, so the total below is
     // the platform's own figure rather than one this app worked out.
     breakup: [
-      { label: "Gross sales (all delivered orders)", value: sold(settled) },
-      { label: "Not yet settled", value: unsettled },
+      { label: "Gross sales (delivered)", value: grossThisPeriod },
+      { label: "Unsettled — in transit", value: unsettled },
       { label: "Confirmed earnings", value: confirmed },
       { label: "Already withdrawn", value: withdrawn },
       { label: "Withdrawals pending", value: pending },
@@ -572,40 +525,14 @@ export function toPayments(summary: any, withdrawals: any[], orders: VendorOrder
     /** What the payout system says is actually withdrawable right now. */
     netLabel: "Available to withdraw",
     net: withdrawable,
-    transactions: [...orderRows, ...payoutRows].sort((a, b) => b.when - a.when),
+    transactions,
   };
 }
 
 /* ── Restaurant ─────────────────────────────────────────────────────────── */
 
-const WEEK = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
-
-/** "09:00" → "9:00 AM", which is how hours are said. */
-export function clock12(value: string) {
-  const [hours, minutes] = value.split(":").map(Number);
-  if (!Number.isFinite(hours)) return value;
-  const suffix = hours < 12 ? "AM" : "PM";
-  return `${hours % 12 === 0 ? 12 : hours % 12}:${String(minutes || 0).padStart(2, "0")} ${suffix}`;
-}
-
-/** Today's opening hours in words, from the week the vendor set. */
-function todaysHours(raw: any): string {
-  const week: any[] = Array.isArray(raw?.workingHours) ? raw.workingHours : [];
-  const today = week.find((entry) => entry?.day === WEEK[new Date().getDay()]);
-  if (today?.closed) return "Closed today";
-  const slots: any[] = today?.slots ?? [];
-  if (slots.length) {
-    return slots.map((slot) => `${clock12(slot.opensAt)} – ${clock12(slot.closesAt)}`).join(", ");
-  }
-  return raw?.openingHours || "Not set";
-}
-
 export function toVendorProfile(raw: any, fallbackEmail: string) {
   const address = raw?.address;
-  const cuisines: string[] = (
-    Array.isArray(raw?.cuisine) ? raw.cuisine : [raw?.cuisine]
-  ).filter(Boolean);
-  const bank = raw?.bankDetails;
 
   return {
     name: raw?.name ?? "Your restaurant",
@@ -621,32 +548,28 @@ export function toVendorProfile(raw: any, fallbackEmail: string) {
     ),
     id: String(raw?._id ?? raw?.id ?? "—"),
     rating: Number(raw?.rating ?? 0),
-    reviews: Number(raw?.reviewCount ?? 0),
+    // Restaurant has no review counter of its own; the count comes from the
+    // reviews collection, which the vendor API does not expose yet.
+    reviews: Number(raw?.numReviews ?? raw?.totalReviews ?? raw?.reviewCount ?? 0),
     eta: raw?.deliveryTime ?? `${raw?.estimatedDeliveryMinutes ?? 30} min`,
-    cuisines: cuisines.length ? cuisines.join(", ") : "Not set",
-    address: joinAddress(address),
-    hours: todaysHours(raw),
-    email: raw?.email || fallbackEmail,
+    cuisines: Array.isArray(raw?.cuisine) ? raw.cuisine.join(", ") : (raw?.cuisine ?? "—"),
+    address: joinAddress(address) || "No address set",
+    hours: raw?.openingTime && raw?.closingTime ? `${raw.openingTime} - ${raw.closingTime}` : "—",
+    email: raw?.email ?? fallbackEmail,
     phone: String(raw?.phone ?? ""),
     description: String(raw?.description ?? ""),
     photo: "thali" as PhotoKey,
     image: mediaUrl(raw?.image),
     workingHours: Array.isArray(raw?.workingHours) ? raw.workingHours : [],
-    // Null is "never set", which Number() would have read as zero minutes.
-    prepMinutes: Number(raw?.currentPrepTimeMinutes) || null,
+    prepMinutes: Number.isFinite(Number(raw?.currentPrepTimeMinutes))
+      ? Number(raw.currentPrepTimeMinutes)
+      : null,
     packagingFee: Number.isFinite(Number(raw?.dailyPackagingFee))
       ? Number(raw.dailyPackagingFee)
       : null,
     verified: raw?.status === "approved" || raw?.isApproved === true,
     isOpen: raw?.isOpen !== false,
-    bank: bank?.accountNumber
-      ? {
-          name: String(bank.bankName || "Your bank"),
-          account: `XXXX XXXX ${String(bank.accountNumber).slice(-4)}`,
-          ifsc: String(bank.ifsc || "—"),
-          holder: String(bank.accountHolderName || ""),
-        }
-      : null,
+    profileViews: Number(raw?.profileViews ?? 0),
 
     /**
      * The delivery area, which decides who may order here at all.

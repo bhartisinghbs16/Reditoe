@@ -31,14 +31,11 @@ function Group({
   title,
   count,
   dot,
-  onViewAll,
   children,
 }: {
   title: string;
   count: number;
   dot: string;
-  /** Left out once the list is already filtered to this group. */
-  onViewAll?: () => void;
   children: React.ReactNode;
 }) {
   if (count === 0) return null;
@@ -47,8 +44,7 @@ function Group({
       <SectionTitle
         title={`${title} (${count})`}
         dot={dot}
-        action={onViewAll ? "View All" : undefined}
-        onAction={onViewAll}
+        action="View All"
         className="px-4"
       />
       <View className="mt-3 px-4">{children}</View>
@@ -164,7 +160,7 @@ function HistoryByDay({ orders, onOpen }: { orders: Order[]; onOpen: (order: Ord
 
 export default function Orders() {
   const router = useRouter();
-  const { orders, history, cancelled, counts, unread, run } = useStore();
+  const { orders, history, counts, unread, run } = useStore();
   const [filter, setFilter] = React.useState<Filter>("all");
   const [query, setQuery] = React.useState("");
 
@@ -183,20 +179,17 @@ export default function Orders() {
   const fresh = orders.filter((o) => o.stage === "offered").filter(matches);
   const active = orders.filter((o) => o.stage !== "offered").filter(matches);
   const done = history.filter(matches);
-  const dropped = cancelled.filter(matches);
 
   const show = {
     new: filter === "all" || filter === "new",
     progress: filter === "all" || filter === "progress",
     completed: filter === "all" || filter === "completed",
-    cancelled: filter === "all" || filter === "cancelled",
   };
 
   const nothing =
     (!show.new || fresh.length === 0) &&
     (!show.progress || active.length === 0) &&
-    (!show.completed || done.length === 0) &&
-    (!show.cancelled || dropped.length === 0);
+    (!show.completed || done.length === 0);
 
   return (
     <SafeAreaView edges={["top"]} className="flex-1 bg-surface-sunken">
@@ -312,12 +305,7 @@ export default function Orders() {
         </View>
 
         {show.new && (
-          <Group
-            title="New Orders"
-            count={fresh.length}
-            dot={colors.orange.default}
-            onViewAll={filter === "all" ? () => setFilter("new") : undefined}
-          >
+          <Group title="New Orders" count={fresh.length} dot={colors.orange.default}>
             <View className="gap-3">
               {fresh.map((order) => (
                 <OrderCard key={order.id} order={order} onPress={() => open(order)} />
@@ -327,12 +315,7 @@ export default function Orders() {
         )}
 
         {show.progress && (
-          <Group
-            title="In Progress"
-            count={active.length}
-            dot={colors.info.default}
-            onViewAll={filter === "all" ? () => setFilter("progress") : undefined}
-          >
+          <Group title="In Progress" count={active.length} dot={colors.info.default}>
             <Card className="overflow-hidden">
               {active.map((order, index) => (
                 <OrderRow
@@ -348,33 +331,13 @@ export default function Orders() {
 
         {show.completed && <HistoryByDay orders={done} onOpen={open} />}
 
-        {show.cancelled && (
-          <Group
-            title="Cancelled"
-            count={dropped.length}
-            dot={colors.bad.default}
-            onViewAll={filter === "all" ? () => setFilter("cancelled") : undefined}
-          >
-            <Card className="overflow-hidden">
-              {dropped.map((order, index) => (
-                <OrderRow
-                  key={order.id}
-                  order={order}
-                  divided={index > 0}
-                  onPress={() => open(order)}
-                />
-              ))}
-            </Card>
-          </Group>
-        )}
-
-        {nothing && (
+        {(nothing || filter === "cancelled") && (
           <EmptyState
             icon="bag-handle-outline"
             title={filter === "cancelled" ? "No cancelled orders" : "Nothing here yet"}
             detail={
               filter === "cancelled"
-                ? "Orders cancelled after you accepted them will appear here."
+                ? "You have not cancelled an order today — keep it up."
                 : "Orders matching this filter will appear here."
             }
           />

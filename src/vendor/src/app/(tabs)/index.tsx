@@ -5,13 +5,11 @@ import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { AppBar, OutletLine } from "@/components/brand";
 import { Photo } from "@/components/photo";
-import { PickupDoneButton } from "@/components/pickup-done";
-import { SyncNote, usePullRefresh } from "@/components/sync";
 import { Badge, Button, Card, IconPlate, Panel, Toggle, Txt, colors } from "@/components/ui";
 import { money, time } from "@/lib/format";
 import { hero, img } from "@/lib/images";
 import { stageStyle, tints } from "@/lib/theme";
-import { itemCount, orderTotals, paymentLabel, useStore, type VendorOrder } from "@/lib/store";
+import { orderTotals, useStore, type VendorOrder } from "@/lib/store";
 
 /**
  * Vendor dashboard — a copy of the reference home screen.
@@ -39,7 +37,7 @@ function StoreCard() {
   return (
     <Card className="mx-4 mt-3 p-3.5">
       <View className="flex-row gap-3">
-        <Photo uri={vendor.image ?? hero(vendor.photo, 320)} width={96} height={96} radius={12}>
+        <Photo uri={hero(vendor.photo, 320)} width={96} height={96} radius={12}>
           <View
             style={{ backgroundColor: storeOpen ? colors.ok.default : colors.bad.default }}
             className="absolute bottom-1.5 left-1.5 rounded-chip px-2 py-0.5"
@@ -130,7 +128,7 @@ function StoreCard() {
         icon="settings-outline"
         variant="outline"
         className="mt-2.5"
-        onPress={() => router.push("/order-settings")}
+        onPress={() => router.push("/more")}
       />
 
       <Modal
@@ -324,7 +322,7 @@ function TotalOrderItems() {
 
 function TodayOverview() {
   const router = useRouter();
-  const { today } = useStore();
+  const { today, vendor } = useStore();
 
   return (
     <Panel
@@ -346,9 +344,9 @@ function TodayOverview() {
         <OverviewTile
           icon="cash-outline"
           tint="amber"
-          label="Total Sales"
+          label="Total Earnings"
           value={money(today.earnings)}
-          link="View Payments"
+          link="View Earnings"
           onPress={() => router.push("/earnings")}
         />
         <OverviewTile
@@ -356,16 +354,16 @@ function TodayOverview() {
           tint="red"
           label="Average Order Value"
           value={money(today.averageOrder)}
-          link="View Trend"
+          link="View Analytics"
           onPress={() => router.push("/earnings")}
         />
         <OverviewTile
-          icon="fast-food-outline"
+          icon="eye-outline"
           tint="violet"
-          label="Items Sold"
-          value={String(today.itemsSold)}
-          link="View Menu"
-          onPress={() => router.push("/menu")}
+          label="Profile Views"
+          value={String(vendor.profileViews)}
+          link="View Profile"
+          onPress={() => router.push("/more")}
         />
       </View>
     </Panel>
@@ -390,7 +388,7 @@ function QuickActions() {
     { label: "Add Item", icon: "add-circle-outline", href: "/item/new" },
     { label: "Offers & Coupons", icon: "pricetag-outline", href: "/offers" },
     { label: "Payouts", icon: "wallet-outline", href: "/earnings" },
-    { label: "Business Profile", icon: "storefront-outline", href: "/restaurant-info" },
+    { label: "Business Profile", icon: "storefront-outline", href: "/more" },
   ];
 
   return (
@@ -431,13 +429,15 @@ function IncomingRow({ order, last }: { order: VendorOrder; last?: boolean }) {
   const { advance } = useStore();
   const router = useRouter();
   const stage = stageStyle[order.stage];
-  const items = itemCount(order);
+  const items = order.lines.reduce((sum, line) => sum + line.quantity, 0);
   const cod = order.payment === "COD";
 
   const action =
     order.stage === "new"
       ? { label: "Accept", to: "preparing" as const }
-      : { label: "Ready", to: "ready" as const };
+      : order.stage === "preparing"
+        ? { label: "Ready", to: "ready" as const }
+        : { label: "Picked Up", to: "picked" as const };
 
   return (
     <View className={`flex-row items-center gap-3 px-3.5 py-3 ${last ? "" : "border-b border-line"}`}>
@@ -458,7 +458,7 @@ function IncomingRow({ order, last }: { order: VendorOrder; last?: boolean }) {
 
       <Pressable
         onPress={() => router.push(`/order/${order.id}`)}
-        accessibilityLabel={`Open order ${order.reference}`}
+        accessibilityLabel={`Open order ${order.id}`}
         className="min-w-0 flex-1 active:opacity-70"
       >
         <Txt size="sm" weight="bold" numberOfLines={1}>
@@ -471,34 +471,27 @@ function IncomingRow({ order, last }: { order: VendorOrder; last?: boolean }) {
           {order.customer}
         </Txt>
         <Txt size="micro" tone="muted">
-          {items} {items === 1 ? "Item" : "Items"} • {money(orderTotals(order).total)}
+          {items} Items • {money(orderTotals(order).total)}
         </Txt>
         <Txt size="micro" weight="semibold" tone={cod ? "warn" : "ok"}>
-          Payment: {paymentLabel(order)}
+          Payment: {cod ? "COD" : "Online"}
         </Txt>
       </Pressable>
 
       <View className="items-end gap-1.5">
         <Txt size="micro" tone="muted">
-          {order.stage === "ready"
-            ? order.rider
-              ? "Rider coming"
-              : "Finding a rider"
-            : `${order.prepMinutes}–${order.prepMinutes + 5} mins`}
+          {order.prepMinutes}–{order.prepMinutes + 5} mins
         </Txt>
-        {/* The handover is its own step on the server, with its own button.
-            "Picked Up" asked for something the server always refused. */}
-        {order.stage === "ready" ? (
-          <PickupDoneButton orderId={order.id} />
-        ) : (
-          <Button
-            label={action.label}
-            iconRight="chevron-forward"
-            variant="outline"
-            size="sm"
-            onPress={() => advance(order.id, action.to)}
-          />
-        )}
+        <Txt size="micro" tone="muted">
+          {order.paid ? "Paid" : "Collect on delivery"}
+        </Txt>
+        <Button
+          label={action.label}
+          iconRight="chevron-forward"
+          variant="outline"
+          size="sm"
+          onPress={() => advance(order.id, action.to)}
+        />
       </View>
     </View>
   );
@@ -557,7 +550,7 @@ function GrowBanner() {
           iconRight="chevron-forward"
           size="sm"
           className="mt-3 self-start px-4"
-          onPress={() => router.push("/offer/new")}
+          onPress={() => router.push("/offers")}
         />
       </View>
 
@@ -584,7 +577,7 @@ function BusinessPerformance() {
   return (
     <Panel
       title="Business Performance"
-      subtitle="Last 7 days"
+      subtitle="Current period"
       action="View Report"
       onAction={() => router.push("/earnings")}
       className="mx-4 mt-4"
@@ -617,7 +610,6 @@ function BusinessPerformance() {
 export default function VendorHome() {
   const router = useRouter();
   const { vendor, notifications } = useStore();
-  const pull = usePullRefresh();
 
   return (
     <SafeAreaView edges={["top"]} className="flex-1 bg-surface-sunken">
@@ -631,19 +623,15 @@ export default function VendorHome() {
         <AppBar
           photoUri={vendor.image ?? img(vendor.photo, 120)}
           notifications={notifications}
-          onNotifications={() => router.push("/notifications")}
+          onMenu={() => router.push("/(tabs)/more")}
+          onNotifications={() => router.push("/(tabs)/orders")}
           /* The restaurant's own record, not the settings menu. "Profile"
              opened More, which is where every other setting lives. */
           onProfile={() => router.push("/restaurant-info")}
         />
       </View>
 
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerClassName="pb-6"
-        refreshControl={pull}
-      >
-        <SyncNote />
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerClassName="pb-6">
         {/*
           No logo block here. The wordmark belongs in the top bar, which is
           where the client's reference shows it - a second copy of it below

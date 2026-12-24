@@ -88,7 +88,7 @@ export default function RiderSupportInbox() {
 
   return (
     <SafeAreaView edges={["top"]} className="flex-1 bg-surface-sunken">
-      <ScreenHeader title="Message Support" trailing="none" />
+      <ScreenHeader title="Message Support" trailing="none" onBack={() => router.back()} />
 
       <View className="flex-1">
         <KeyboardScroll

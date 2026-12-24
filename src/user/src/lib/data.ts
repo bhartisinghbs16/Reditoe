@@ -81,17 +81,6 @@ export interface Extra {
   price: number;
   /** Set when the extra is a modifier option rather than a plain add-on. */
   groupId?: string;
-  /** The option the vendor marked as the usual one in its group. */
-  isDefault?: boolean;
-}
-
-/** A set of extras with the vendor's own rules: "choose one", "up to three". */
-export interface ExtraGroup {
-  id: string;
-  name: string;
-  min: number;
-  /** Null when any number may be taken. */
-  max: number | null;
 }
 
 export interface Dish {
@@ -118,7 +107,6 @@ export interface Dish {
   emoji?: string;
   portions?: Portion[];
   extras?: Extra[];
-  extraGroups?: ExtraGroup[];
   pairsWith?: string[];
 }
 
@@ -1195,7 +1183,7 @@ export const exploreTiles = [
   { id: "x1", title: "Top Rated", detail: "Best of the Best", icon: "trophy", accent: "amber" },
   { id: "x2", title: "Pure Veg", detail: "100% Veg Options", icon: "leaf", accent: "green" },
   { id: "x3", title: "Near Me", detail: "Restaurants near you", icon: "location", accent: "blue" },
-  { id: "x4", title: "Favourites", detail: "Restaurants you saved", icon: "heart", accent: "red" },
+  { id: "x4", title: "Newly Added", detail: "New on Reditoe", icon: "sparkles", accent: "orange" },
 ] as const;
 
 /* ── Lookups ────────────────────────────────────────────────────────────── */

@@ -18,8 +18,6 @@ import {
 import { Badge, Button, Card, IconPlate, Txt, colors } from "@/components/ui";
 import { friendlyDateTime } from "@/lib/format";
 import { registerVendor, uploadKycDocument } from "@/lib/api";
-import { Alert } from "@/lib/alert";
-import { askForHelp } from "@/lib/contact";
 import { useStore } from "@/lib/store";
 import { VerifiedField } from "@/components/verified-field";
 import { tints, type TintName } from "@/lib/theme";
@@ -168,8 +166,8 @@ const DOCUMENTS: {
   {
     type: "menu",
     label: "Menu Upload (Optional)",
-    detail: "Upload a photo or PDF of your menu",
-    formats: "JPG, PNG or PDF – Max 5MB",
+    detail: "Upload your menu in Excel or PDF",
+    formats: "XLSX, PDF – Max 10MB",
     tint: "red",
     icon: "book-outline",
   },
@@ -562,11 +560,7 @@ function DocumentsStep({
     setError(null);
     try {
       const picked = await DocumentPicker.getDocumentAsync({
-        // The server takes these and nothing else; a photo cannot be a PDF.
-        type:
-          doc.type === "restaurantPhoto"
-            ? ["image/jpeg", "image/png"]
-            : ["image/jpeg", "image/png", "application/pdf"],
+        type: ["image/*", "application/pdf"],
         copyToCacheDirectory: true,
       });
       if (picked.canceled || !picked.assets?.[0]) return;
@@ -1049,6 +1043,10 @@ function ReviewStep({
         })}
       </ReviewSection>
 
+      {/* Documents and bank details are collected on steps 2 and 3, but
+          `/vendor/register` accepts neither — they go through the KYC and
+          bank endpoints once the account exists. Saying so beats listing
+          values that were never sent. */}
       <ReviewSection
         title="Bank Details"
         icon="business-outline"
@@ -1089,12 +1087,7 @@ function ReviewStep({
             ["Terms & Conditions", "https://www.reditoe.com/terms.html"],
             ["Privacy Policy", "https://www.reditoe.com/privacy.html"],
           ].map(([label, url]) => (
-            <Pressable
-              key={url}
-              hitSlop={6}
-              accessibilityRole="link"
-              onPress={() => void Linking.openURL(url).catch(() => {})}
-            >
+            <Pressable key={url} hitSlop={6} onPress={() => void Linking.openURL(url)}>
               <Txt size="sm" weight="semibold" tone="brand">
                 {label}
               </Txt>
@@ -1198,7 +1191,7 @@ function CompleteStep({
         title="Important Information"
         bullets={[
           "You will receive an email and SMS once your account is verified.",
-          "Open this app at any time to see how your application is doing.",
+          "You can log in to the vendor app after verification.",
           "For any help, contact our support team.",
         ]}
       />
@@ -1221,10 +1214,9 @@ function CompleteStep({
 export default function VendorSignUp() {
   const router = useRouter();
   const params = useLocalSearchParams<{ ref?: string }>();
-  const { pendingSignup, cancelSignUp, adoptSession } = useStore();
-  const [leaving, setLeaving] = React.useState(false);
+  const { pendingSignup, cancelSignUp } = useStore();
   const [step, setStep] = React.useState(0);
-  const [cuisines, setCuisines] = React.useState<string[]>([]);
+  const [cuisines, setCuisines] = React.useState<string[]>(["North Indian"]);
   const [confirmed, setConfirmed] = React.useState(false);
   const [agreed, setAgreed] = React.useState(false);
   /** documentType -> the files chosen for it, held until the account exists. */
@@ -1263,11 +1255,8 @@ export default function VendorSignUp() {
     referralCode: "",
   });
 
-  const setField = (key: keyof Form, value: string) => {
-    // What was wrong may just have been put right; Continue checks again.
-    setError(null);
+  const setField = (key: keyof Form, value: string) =>
     setForm((current) => ({ ...current, [key]: value }));
-  };
 
   /*
    * The number comes from the verification that brought the vendor here, and the
@@ -1373,35 +1362,6 @@ export default function VendorSignUp() {
   const leaveSignUp = () => {
     cancelSignUp();
     router.replace("/login");
-  };
-
-  /**
-   * Into the app with the account just made. Registering hands over a session,
-   * which nothing used to pick up: both buttons here led to the sign-in screen
-   * and another code.
-   */
-  const finish = async () => {
-    if (leaving) return;
-    setLeaving(true);
-    try {
-      router.replace((await adoptSession()) ? "/" : "/login");
-    } catch {
-      router.replace("/login");
-    } finally {
-      setLeaving(false);
-    }
-  };
-
-  /** One step back, and out of sign-up only from the first - once that is sure. */
-  const goBack = () => {
-    if (busy) return;
-    if (step === 4) return void finish();
-    if (step > 0) return goto(step - 1);
-    if (!form.restaurantName && !form.contactPersonName && !form.street) return leaveSignUp();
-    Alert.alert("Leave sign up?", "What you have filled in so far will be lost.", [
-      { text: "Stay", style: "cancel" },
-      { text: "Leave", style: "destructive", onPress: leaveSignUp },
-    ]);
   };
 
   const complete = step === 4;
@@ -1547,20 +1507,14 @@ export default function VendorSignUp() {
         <PageBar
           title="Vendor Sign Up"
           leading="back"
-          onLeading={goBack}
+          onLeading={leaveSignUp}
           right={
-            <Pressable
-              onPress={askForHelp}
-              hitSlop={10}
-              accessibilityRole="button"
-              accessibilityLabel="Help"
-              className="flex-row items-center gap-1 active:opacity-60"
-            >
+            <View className="flex-row items-center gap-1">
               <Ionicons name="headset-outline" size={18} color={colors.brand[600]} />
               <Txt size="sm" weight="bold" tone="brand">
                 Help
               </Txt>
-            </Pressable>
+            </View>
           }
         />
         {/* Back to an earlier step only: jumping ahead skipped its checks. */}
@@ -1652,14 +1606,25 @@ export default function VendorSignUp() {
 
       <View className="flex-row gap-2.5 border-t border-line bg-surface px-4 pb-6 pt-3">
         {complete ? (
-          <Button
-            label="See application status"
-            iconRight="chevron-forward"
-            className="flex-1"
-            loading={leaving}
-            disabled={leaving}
-            onPress={() => void finish()}
-          />
+          <>
+            {/*
+              Two buttons that went to the same place. Whichever a vendor
+              pressed they landed identically, so the choice was decoration.
+            */}
+            <Button
+              label="Go to Home"
+              icon="home-outline"
+              variant="plain"
+              className="flex-1"
+              onPress={() => router.replace("/(tabs)")}
+            />
+            <Button
+              label="Go to Login"
+              iconRight="chevron-forward"
+              className="flex-[1.2]"
+              onPress={() => router.replace("/login")}
+            />
+          </>
         ) : (
           <>
             {step > 0 && (

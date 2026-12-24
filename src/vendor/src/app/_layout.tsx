@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { ActivityIndicator, View } from "react-native";
-import { Stack, useRouter, useSegments, type ErrorBoundaryProps } from "expo-router";
+import { Stack, useRouter, useSegments } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useFonts } from "expo-font";
 import * as SplashScreen from "expo-splash-screen";
@@ -9,31 +9,12 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { StoreProvider, useStore } from "@/lib/store";
-import { AlertHost } from "@/components/alert-host";
 import { ApplicationGate } from "@/components/application-gate";
-import { NotificationTaps } from "@/components/notification-taps";
-import { Button, Txt } from "@/components/ui";
 import { UpdatePrompt } from "@/components/update-prompt";
 import { colors } from "@/lib/theme";
 import "@/global.css";
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
-
-/** Shown in place of a blank screen when one of them fails to draw. */
-export function ErrorBoundary({ retry }: ErrorBoundaryProps) {
-  return (
-    <View className="flex-1 items-center justify-center gap-3 bg-surface-sunken px-8">
-      <Ionicons name="alert-circle-outline" size={40} color={colors.brand[600]} />
-      <Txt size="lg" weight="bold" className="text-center">
-        Something went wrong
-      </Txt>
-      <Txt size="sm" tone="muted" className="text-center">
-        This screen could not be shown. Your orders are safe.
-      </Txt>
-      <Button label="Try again" icon="refresh-outline" onPress={() => void retry()} />
-    </View>
-  );
-}
 
 /** The routes reachable without a session. */
 const PUBLIC_ROUTES = new Set(["login", "signup"]);
@@ -44,7 +25,7 @@ const PUBLIC_ROUTES = new Set(["login", "signup"]);
  * the navigator because redirecting before mount is a no-op.
  */
 function SessionGate({ children }: { children: React.ReactNode }) {
-  const { authReady, session, restoreError, retryRestore, signOut } = useStore();
+  const { authReady, session } = useStore();
   const segments = useSegments();
   const router = useRouter();
 
@@ -52,32 +33,15 @@ function SessionGate({ children }: { children: React.ReactNode }) {
   const onPublicRoute = PUBLIC_ROUTES.has(route);
 
   useEffect(() => {
-    if (!authReady || restoreError) return;
+    if (!authReady) return;
     if (!session && !onPublicRoute) router.replace("/login");
     else if (session && route === "login") router.replace("/");
-  }, [authReady, restoreError, session, onPublicRoute, route, router]);
+  }, [authReady, session, onPublicRoute, route, router]);
 
   if (!authReady) {
     return (
       <View className="flex-1 items-center justify-center bg-surface-sunken">
         <ActivityIndicator size="large" color={colors.brand[600]} />
-      </View>
-    );
-  }
-
-  // Still signed in, as far as this phone knows; the server could not be asked.
-  if (restoreError && !session) {
-    return (
-      <View className="flex-1 items-center justify-center gap-3 bg-surface-sunken px-8">
-        <Ionicons name="cloud-offline-outline" size={40} color={colors.brand[600]} />
-        <Txt size="lg" weight="bold" className="text-center">
-          Can&apos;t reach Reditoe
-        </Txt>
-        <Txt size="sm" tone="muted" className="text-center">
-          {restoreError}
-        </Txt>
-        <Button label="Try again" icon="refresh-outline" onPress={retryRestore} />
-        <Button label="Sign out" variant="plain" size="sm" onPress={() => void signOut()} />
       </View>
     );
   }
@@ -112,9 +76,7 @@ export default function RootLayout() {
               }}
             />
           </SessionGate>
-          <NotificationTaps />
           <UpdatePrompt />
-          <AlertHost />
         </StoreProvider>
       </SafeAreaProvider>
       </KeyboardProvider>

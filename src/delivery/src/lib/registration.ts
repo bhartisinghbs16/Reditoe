@@ -30,8 +30,6 @@ export interface RiderDraft {
    * draft is likely to.
    */
   phoneProof: string;
-  /** The same proof for the email address, given at step one. */
-  emailProof: string;
   referralCode?: string;
 
   /* Step 2 — personal */
@@ -86,7 +84,6 @@ export const EMPTY_DRAFT: RiderDraft = {
   email: "",
   phone: "",
   phoneProof: "",
-  emailProof: "",
   dateOfBirth: "",
   gender: "",
   emergencyContactName: "",

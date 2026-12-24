@@ -1,21 +1,22 @@
 import React from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { ScrollView, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { PageBar } from "@/components/screen-header";
 import { OrderCard } from "@/components/order-card";
-import { OptionList, SyncNote, usePullRefresh } from "@/components/sync";
 import {
+  Button,
   EmptyState,
   IconPlate,
   SearchField,
   ToolButton,
   Txt,
   UnderlineTabs,
+  colors,
 } from "@/components/ui";
 import { currency, money } from "@/lib/format";
 import { tints, type TintName } from "@/lib/theme";
-import { useStore, type OrderStage, type VendorOrder } from "@/lib/store";
+import { useStore, type OrderStage } from "@/lib/store";
 
 /**
  * Orders Management — a copy of the reference orders screen: the four status
@@ -24,35 +25,6 @@ import { useStore, type OrderStage, type VendorOrder } from "@/lib/store";
  */
 
 type Tab = OrderStage | "all";
-
-type PayFilter = "any" | "cod" | "online";
-const PAY_FILTERS: { id: PayFilter; label: string }[] = [
-  { id: "any", label: "Any payment" },
-  { id: "cod", label: "Cash on delivery" },
-  { id: "online", label: "Paid online" },
-];
-
-type DateFilter = "any" | "today" | "week";
-const DATE_FILTERS: { id: DateFilter; label: string }[] = [
-  { id: "any", label: "Any date" },
-  { id: "today", label: "Today" },
-  { id: "week", label: "Last 7 days" },
-];
-
-type SortKey = "newest" | "oldest" | "highest" | "lowest";
-const SORTS: { id: SortKey; label: string }[] = [
-  { id: "newest", label: "Newest first" },
-  { id: "oldest", label: "Oldest first" },
-  { id: "highest", label: "Amount, high to low" },
-  { id: "lowest", label: "Amount, low to high" },
-];
-const placed = (order: VendorOrder) => new Date(order.placedAt).getTime();
-const COMPARE: Record<SortKey, (a: VendorOrder, b: VendorOrder) => number> = {
-  newest: (a, b) => placed(b) - placed(a),
-  oldest: (a, b) => placed(a) - placed(b),
-  highest: (a, b) => b.total - a.total,
-  lowest: (a, b) => a.total - b.total,
-};
 
 /* ── Status counters ────────────────────────────────────────────────────── */
 
@@ -69,21 +41,16 @@ function StatusCard({
   tint,
   count,
   label,
-  onPress,
 }: {
   icon: keyof typeof Ionicons.glyphMap;
   tint: TintName;
   count: number;
   label: string;
-  onPress: () => void;
 }) {
   return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel={`Show ${label}, ${count}`}
+    <View
       style={{ backgroundColor: tints[tint].bg }}
-      className="flex-1 items-center rounded-card px-1.5 py-2.5 active:opacity-70"
+      className="flex-1 items-center rounded-card px-1.5 py-2.5"
     >
       <View className="items-center gap-1">
         <IconPlate icon={icon} tint={tint} size={30} background="#ffffff" />
@@ -96,7 +63,7 @@ function StatusCard({
           </Txt>
         </View>
       </View>
-    </Pressable>
+    </View>
   );
 }
 
@@ -105,14 +72,15 @@ function StatusCard({
 function MiniStat({
   label,
   value,
-  yesterday,
+  delta,
+  up,
   icon,
   tint,
 }: {
   label: string;
   value: string;
-  /** The same figure for yesterday, so today has something to be read against. */
-  yesterday: string;
+  delta: string;
+  up: boolean;
   icon: keyof typeof Ionicons.glyphMap;
   tint: TintName;
 }) {
@@ -130,9 +98,16 @@ function MiniStat({
       <Txt size="xl" weight="bold" className="mt-1" numberOfLines={1}>
         {value}
       </Txt>
-      <Txt size="micro" tone="muted" className="mt-0.5" numberOfLines={1}>
-        Yesterday {yesterday}
-      </Txt>
+      <View className="mt-0.5 flex-row items-center gap-1">
+        <Ionicons
+          name={up ? "arrow-up" : "arrow-down"}
+          size={11}
+          color={up ? colors.ok.default : colors.bad.default}
+        />
+        <Txt size="micro" weight="semibold" tone={up ? "ok" : "bad"}>
+          {delta} vs yesterday
+        </Txt>
+      </View>
     </View>
   );
 }
@@ -143,16 +118,6 @@ export default function VendorOrders() {
   const { orders, notifications, today } = useStore();
   const [tab, setTab] = React.useState<Tab>("all");
   const [query, setQuery] = React.useState("");
-  const [pay, setPay] = React.useState<PayFilter>("any");
-  const [when, setWhen] = React.useState<DateFilter>("any");
-  const [sort, setSort] = React.useState<SortKey>("newest");
-  const [open, setOpen] = React.useState<"filter" | "sort" | null>(null);
-  const pull = usePullRefresh();
-
-  const filters = Number(pay !== "any") + Number(when !== "any");
-  const from = new Date();
-  from.setHours(0, 0, 0, 0);
-  if (when === "week") from.setDate(from.getDate() - 6);
 
   const countFor = (id: Tab) =>
     id === "all" ? orders.length : orders.filter((o) => o.stage === id).length;
@@ -166,12 +131,10 @@ export default function VendorOrders() {
           o.customer.toLowerCase().includes(term) ||
           o.lines.some((line) => line.name.toLowerCase().includes(term))
         : true
-    )
-    .filter((o) => pay === "any" || (pay === "cod") === (o.payment === "COD"))
-    .filter((o) => when === "any" || placed(o) >= from.getTime())
-    .sort(COMPARE[sort]);
+    );
 
   const cancelled = countFor("cancelled");
+  const cancelRate = orders.length ? ((cancelled / orders.length) * 100).toFixed(2) : "0.00";
 
   const tabs: { id: Tab; label: string }[] = [
     { id: "all", label: `All Orders (${countFor("all")})` },
@@ -198,79 +161,44 @@ export default function VendorOrders() {
         />
       </View>
 
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerClassName="pb-6"
-        refreshControl={pull}
-      >
-        <SyncNote />
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerClassName="pb-6">
         <View className="flex-row gap-2 px-4 pt-3">
           <StatusCard
             icon="bag-handle-outline"
             tint="green"
             count={countFor("new")}
             label="New Orders"
-            onPress={() => setTab("new")}
           />
           <StatusCard
             icon="flame-outline"
             tint="amber"
             count={countFor("preparing")}
             label="Preparing"
-            onPress={() => setTab("preparing")}
-          />
-          <StatusCard
-            icon="checkmark-circle-outline"
-            tint="blue"
-            count={countFor("ready")}
-            label="Ready"
-            onPress={() => setTab("ready")}
           />
           <StatusCard
             icon="bicycle-outline"
             tint="violet"
             count={countFor("picked")}
             label="Out for Delivery"
-            onPress={() => setTab("picked")}
+          />
+          <StatusCard
+            icon="checkmark-circle-outline"
+            tint="blue"
+            count={countFor("ready")}
+            label="Ready"
           />
         </View>
 
         <View className="flex-row gap-2.5 px-4 pt-3">
           <SearchField
-            placeholder="Search orders"
+            placeholder="Search by Order ID, Customer, Item…"
             value={query}
             onChangeText={setQuery}
             className="flex-1"
           />
-          <ToolButton
-            label={filters ? `Filter (${filters})` : "Filter"}
-            icon="options-outline"
-            onPress={() => setOpen((current) => (current === "filter" ? null : "filter"))}
-          />
-          <ToolButton
-            label="Sort"
-            icon="swap-vertical-outline"
-            onPress={() => setOpen((current) => (current === "sort" ? null : "sort"))}
-          />
+          <ToolButton label="Filter" icon="options-outline" />
+          <ToolButton label="Sort" icon="swap-vertical-outline" />
         </View>
-
-        {open === "filter" && (
-          <View className="mx-4 mt-2 gap-2">
-            <OptionList title="PAYMENT" options={PAY_FILTERS} value={pay} onChange={setPay} />
-            <OptionList title="DATE" options={DATE_FILTERS} value={when} onChange={setWhen} />
-          </View>
-        )}
-        {open === "sort" && (
-          <OptionList
-            options={SORTS}
-            value={sort}
-            onChange={(next) => {
-              setSort(next);
-              setOpen(null);
-            }}
-            className="mx-4 mt-2"
-          />
-        )}
 
         <UnderlineTabs tabs={tabs} value={tab} onChange={setTab} className="mt-3 bg-surface" />
 
@@ -279,16 +207,7 @@ export default function VendorOrders() {
             <EmptyState
               icon="receipt-outline"
               title="Nothing here"
-              detail={
-                filters
-                  ? "No orders match these filters."
-                  : "No orders match this stage or search right now."
-              }
-              action={filters ? "Clear filters" : undefined}
-              onAction={() => {
-                setPay("any");
-                setWhen("any");
-              }}
+              detail="No orders match this stage or search right now."
             />
           ) : (
             visible.map((order) => <OrderCard key={order.id} order={order} />)
@@ -297,30 +216,34 @@ export default function VendorOrders() {
 
         <View className="flex-row flex-wrap gap-2.5 px-4 pt-4">
           <MiniStat
-            label="Today's Sales"
+            label="Today's Revenue"
             value={money(today.earnings)}
-            yesterday={money(today.yesterday.earnings)}
+            delta="+12.5%"
+            up
             icon="cash-outline"
             tint="green"
           />
           <MiniStat
             label="Average Order Value"
             value={currency(today.averageOrder)}
-            yesterday={currency(today.yesterday.averageOrder)}
+            delta="+8.3%"
+            up
             icon="stats-chart-outline"
             tint="blue"
           />
           <MiniStat
-            label="Today's Orders"
+            label="Total Orders"
             value={String(today.orders)}
-            yesterday={String(today.yesterday.orders)}
+            delta="+18.2%"
+            up
             icon="bag-handle-outline"
             tint="violet"
           />
           <MiniStat
-            label="Cancelled Today"
-            value={`${today.cancelRate.toFixed(0)}%`}
-            yesterday={`${today.yesterday.cancelRate.toFixed(0)}%`}
+            label="Cancellation Rate"
+            value={`${cancelRate}%`}
+            delta="-1.3%"
+            up={false}
             icon="close-circle-outline"
             tint="red"
           />

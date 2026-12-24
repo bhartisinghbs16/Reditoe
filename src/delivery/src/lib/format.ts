@@ -35,7 +35,6 @@ export function minutesAgo(iso: string | null | undefined) {
   if (minutes < 1) return "just now";
   if (minutes < 60) return `${minutes} min${minutes === 1 ? "" : "s"} ago`;
   const hours = Math.floor(minutes / 60);
-  if (hours >= 24) return date(iso);
   return `${hours} hr${hours === 1 ? "" : "s"} ago`;
 }
 

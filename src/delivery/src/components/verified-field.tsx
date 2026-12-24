@@ -61,7 +61,7 @@ export function VerifiedField({
    * Otherwise a partner could verify one number, change it to another, and
    * carry the tick across to a number nobody proved they hold.
    */
-  const lastVerified = React.useRef<string | null>(proof ? value : null);
+  const lastVerified = React.useRef<string | null>(null);
   React.useEffect(() => {
     if (proof && lastVerified.current && lastVerified.current !== value) {
       onVerified(null);

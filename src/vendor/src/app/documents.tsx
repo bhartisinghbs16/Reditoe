@@ -2,11 +2,9 @@ import React from "react";
 import { Linking, Pressable, ScrollView, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Badge, Button, Card, Divider, IconPlate, Txt, colors } from "@/components/ui";
+import { Badge, Card, Divider, IconPlate, Txt, colors } from "@/components/ui";
 import { ScreenHeader } from "@/components/screen-header";
-import { api, mediaUrl } from "@/lib/api";
-import { Alert } from "@/lib/alert";
-import { canUpload, pickAndUploadDocument } from "@/lib/pick-document";
+import { api } from "@/lib/api";
 
 /**
  * The restaurant's paperwork, and nothing else.
@@ -27,8 +25,6 @@ interface VendorDocument {
   number?: string | null;
   expiryDate?: string | null;
   status?: string;
-  /** Why it was turned down. */
-  note?: string | null;
   verifiedBy?: string | null;
   required?: boolean;
   source?: string;
@@ -52,86 +48,54 @@ const shortDate = (value?: string | null) =>
 
 export default function Documents() {
   const [documents, setDocuments] = React.useState<VendorDocument[] | null>(null);
-  const [missing, setMissing] = React.useState<{ key: string; label: string }[]>([]);
-  /** The document being sent, so one tap cannot send it twice. */
-  const [sending, setSending] = React.useState<string | null>(null);
+  const [missing, setMissing] = React.useState<string[]>([]);
   const [error, setError] = React.useState<string | null>(null);
 
-  const load = React.useCallback(async () => {
-    try {
-      const res = await api.get<any>("/vendor/documents");
-      const body = res?.data ?? res;
-      setDocuments(body?.documents ?? []);
-      setMissing((body?.required ?? []).filter((entry: any) => !entry.uploaded));
-      setError(null);
-    } catch (reason: any) {
-      setError(reason?.message ?? "Could not load your documents.");
-    }
-  }, []);
-
   React.useEffect(() => {
-    void load();
-  }, [load]);
-
-  const upload = async (type: string, label: string) => {
-    if (sending) return;
-    try {
-      const sent = await pickAndUploadDocument(type, () => setSending(type));
-      if (!sent) return;
-      await load();
-      Alert.alert("Document sent", `Reditoe will check your ${label} and mark it verified.`);
-    } catch (reason: any) {
-      Alert.alert("Could not upload", reason?.message ?? "Please try again.");
-    } finally {
-      setSending(null);
-    }
-  };
+    let cancelled = false;
+    api
+      .get<any>("/vendor/documents")
+      .then((res) => {
+        if (cancelled) return;
+        const body = res?.data ?? res;
+        setDocuments(body?.documents ?? []);
+        setMissing(
+          (body?.required ?? [])
+            .filter((entry: any) => !entry.uploaded)
+            .map((entry: any) => entry.label)
+        );
+      })
+      .catch((reason) => {
+        if (!cancelled) setError(reason?.message ?? "Could not load your documents.");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   return (
     <SafeAreaView edges={["top"]} className="flex-1 bg-surface">
       <ScreenHeader title="Documents" />
       <ScrollView contentContainerClassName="pb-10">
         {missing.length > 0 && (
-          <View className="mx-4 mt-3 rounded-card bg-brand-50 p-3">
-            <View className="flex-row items-center gap-2.5">
-              <Ionicons name="alert-circle" size={18} color={colors.brand[600]} />
+          <View className="mx-4 mt-3 flex-row gap-2.5 rounded-card bg-brand-50 p-3">
+            <Ionicons name="alert-circle" size={18} color={colors.brand[600]} />
+            <View className="min-w-0 flex-1">
               <Txt size="sm" weight="bold">
                 Still needed
               </Txt>
+              <Txt size="tiny" tone="muted" className="mt-0.5">
+                {missing.join(", ")}. Contact Reditoe support to have these
+                added to your account.
+              </Txt>
             </View>
-            {missing.map((entry) => (
-              <View key={entry.key} className="mt-2 flex-row items-center gap-2">
-                <Txt size="sm" className="min-w-0 flex-1">
-                  {entry.label}
-                </Txt>
-                {canUpload(entry.key) ? (
-                  <Button
-                    label={sending === entry.key ? "Sending…" : "Upload"}
-                    icon="cloud-upload-outline"
-                    variant="outline"
-                    size="sm"
-                    disabled={sending !== null}
-                    onPress={() => void upload(entry.key, entry.label)}
-                  />
-                ) : (
-                  <Txt size="tiny" tone="muted">
-                    Contact support
-                  </Txt>
-                )}
-              </View>
-            ))}
-            <Txt size="micro" tone="muted" className="mt-2">
-              JPG, PNG or PDF, up to 5 MB.
-            </Txt>
           </View>
         )}
 
         {error && (
-          <Pressable onPress={() => void load()} className="mx-4 mt-4 active:opacity-70">
-            <Txt size="sm" className="text-bad-ink">
-              {error} Tap to try again.
-            </Txt>
-          </Pressable>
+          <Txt size="sm" className="mx-4 mt-4 text-red-600">
+            {error}
+          </Txt>
         )}
 
         {documents === null && !error && (
@@ -182,36 +146,10 @@ export default function Documents() {
                         .filter(Boolean)
                         .join(" · ") || "No details recorded"}
                     </Txt>
-                    {doc.status === "rejected" && (
-                      <>
-                        {!!doc.note && (
-                          <Txt size="tiny" className="mt-0.5 text-bad-ink">
-                            {doc.note}
-                          </Txt>
-                        )}
-                        {canUpload(doc.type) && (
-                          <Button
-                            label={sending === doc.type ? "Sending…" : "Upload again"}
-                            icon="cloud-upload-outline"
-                            variant="outline"
-                            size="sm"
-                            className="mt-2 self-start px-3"
-                            disabled={sending !== null}
-                            onPress={() => void upload(doc.type, doc.title)}
-                          />
-                        )}
-                      </>
-                    )}
                   </View>
-                  {mediaUrl(doc.url) ? (
+                  {doc.url ? (
                     <Pressable
-                      onPress={() =>
-                        void Linking.openURL(mediaUrl(doc.url) as string).catch(() =>
-                          Alert.alert("Could not open it", "Please try again.")
-                        )
-                      }
-                      accessibilityRole="button"
-                      accessibilityLabel={`View ${doc.title}`}
+                      onPress={() => Linking.openURL(doc.url!)}
                       hitSlop={8}
                       className="active:opacity-70"
                     >

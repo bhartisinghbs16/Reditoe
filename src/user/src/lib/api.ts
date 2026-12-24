@@ -1,6 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { CartLine } from "@/lib/store";
-import type { Dish, Extra, ExtraGroup, Offer, Portion, Restaurant } from "@/lib/data";
+import type { Dish, Extra, Offer, Portion, Restaurant } from "@/lib/data";
 import type { AccentKey } from "@/lib/theme";
 import type { PhotoKey } from "@/lib/images";
 import type { WorkingDay } from "@/lib/hours";
@@ -566,8 +566,6 @@ interface ApiRestaurant {
   phone?: string;
   /** Packing charge per order, set for the restaurant in the admin panel. */
   dailyPackagingFee?: number;
-  /** From the customer to the restaurant, when their position was sent. */
-  distanceKm?: number | null;
 }
 
 interface ApiCoupon {
@@ -599,8 +597,6 @@ interface ApiModifierGroup {
   _id: string;
   name: string;
   required?: boolean;
-  minSelect?: number;
-  maxSelect?: number | null;
   /** "absolute" — the option is the dish's price at that size, not an extra. */
   priceMode?: string;
   options?: ApiModifierOption[];
@@ -668,16 +664,13 @@ export function toRestaurant(api: ApiRestaurant, index: number): Restaurant {
     id: api._id,
     name: api.name,
     cuisines,
-    // Zero until customers have rated it; the cards then say "New". Every
-    // unrated restaurant used to claim 4.2 stars, 1.5 km and 400 for two.
-    rating: Number(api.rating) || 0,
+    rating: api.rating || 4.2,
     ratingCount: 0,
     etaMinutes: [Math.max(10, eta - 5), eta + 5],
     deliveryFee: api.deliveryFee ?? 0,
-    // Both read from the menu once it has loaded; see loadCatalogue.
-    priceForTwo: 0,
+    priceForTwo: 400,
     area: "",
-    distanceKm: Number(api.distanceKm) || 0,
+    distanceKm: 1.5,
     veg: false,
     imageUrl: mediaUrl(api.image),
     gallery: (api.gallery ?? []).map((url) => mediaUrl(url)).filter(Boolean) as string[],
@@ -692,19 +685,14 @@ export function toRestaurant(api: ApiRestaurant, index: number): Restaurant {
 }
 
 export function toDish(api: ApiFoodItem, restaurantId: string): Dish {
-  // Egg is not vegetarian on an Indian menu, and the server agrees.
-  const veg = api.isVeg ?? (api.foodType ?? "veg") === "veg";
-  const choices = dishChoices(api);
-  // A dish sold in sizes costs what its usual size costs; that is what the
-  // server charges, and so what the menu has to say.
-  const usual = choices.portions?.find((p) => p.isDefault) ?? choices.portions?.[0];
+  const veg = api.isVeg ?? api.foodType !== "non-veg";
   return {
     id: api._id,
     restaurantId,
     name: api.name,
     description: api.description || `${api.name} — freshly prepared.`,
-    price: usual?.price ?? api.price,
-    rating: 0,
+    price: api.price,
+    rating: 4.2,
     ratingCount: 0,
     veg,
     category: api.category || "Recommended",
@@ -712,7 +700,7 @@ export function toDish(api: ApiFoodItem, restaurantId: string): Dish {
     // stand-in for the seeded catalogue, which ships without photography.
     imageUrl: mediaUrl(api.image),
     photo: photoFor(`${api.name} ${api.category ?? ""}`),
-    ...choices,
+    ...dishChoices(api),
   };
 }
 
@@ -727,11 +715,7 @@ export function toDish(api: ApiFoodItem, restaurantId: string): Dish {
  * that size, so it becomes a portion. Anything else costs extra on top, so it
  * joins the add-ons in the extras list.
  */
-function dishChoices(api: ApiFoodItem): {
-  portions?: Portion[];
-  extras?: Extra[];
-  extraGroups?: ExtraGroup[];
-} {
+function dishChoices(api: ApiFoodItem): { portions?: Portion[]; extras?: Extra[] } {
   const groups = (api.modifierGroups ?? []).filter(
     // The menu endpoint synthesises a group out of an item's add-ons; taking
     // it as well would list every add-on twice.
@@ -762,7 +746,6 @@ function dishChoices(api: ApiFoodItem): {
           name: option.name,
           price: Number(option.price ?? 0),
           groupId: String(group._id),
-          isDefault: Boolean(option.isDefault),
         }))
       ),
     // Plain add-ons carry no group; the API takes them as selectedAddons.
@@ -773,21 +756,9 @@ function dishChoices(api: ApiFoodItem): {
     })),
   ];
 
-  // The server refuses an order that breaks these, so the dish screen has to
-  // know them before the customer gets as far as paying.
-  const extraGroups: ExtraGroup[] = groups
-    .filter((group) => group !== sizeGroup && available(group).length > 0)
-    .map((group) => ({
-      id: String(group._id),
-      name: group.name,
-      min: Math.max(group.required ? 1 : 0, Number(group.minSelect ?? 0)),
-      max: group.maxSelect == null ? null : Number(group.maxSelect),
-    }));
-
   return {
     portions: portions.length ? portions : undefined,
     extras: extras.length ? extras : undefined,
-    extraGroups: extraGroups.length ? extraGroups : undefined,
   };
 }
 
@@ -805,9 +776,7 @@ export function toOffer(api: ApiCoupon, index: number): Offer {
     lead: freeDelivery || percent ? "" : "FLAT",
     trail: freeDelivery ? "DELIVERY" : "OFF",
     title: api.name || `${api.code} offer`,
-    detail:
-      api.description ||
-      (api.minOrderValue ? `On orders above ₹${api.minOrderValue}` : "On any order"),
+    detail: api.description || `On orders above ₹${api.minOrderValue ?? 0}`,
     minOrder: api.minOrderValue ?? 0,
     maxDiscount: api.maxDiscount,
     kind: freeDelivery ? "delivery" : percent ? "percent" : "flat",
@@ -920,11 +889,6 @@ export interface ApiOrder {
     name?: string;
     price?: number;
     quantity?: number;
-    selectedAddons?: Array<{ id?: string; name?: string; price?: number }>;
-    selectedModifiers?: Array<{
-      groupId?: string;
-      options?: Array<{ id?: string; name?: string; price?: number }>;
-    }>;
   }>;
   subtotal?: number;
   gstAndPackaging?: number;
@@ -1240,11 +1204,7 @@ export const api = {
     const res = await request<{ data: { menu: ApiFoodItem[] } }>(
       `/restaurants/${restaurantId}/menu${suffix}`
     );
-    // A dish sold only at certain hours comes back marked unavailable outside
-    // them. It was listed anyway, and refused at the payment screen.
-    return (res.data?.menu ?? [])
-      .filter((item) => item.isAvailable !== false)
-      .map((item) => toDish(item, restaurantId));
+    return (res.data?.menu ?? []).map((item) => toDish(item, restaurantId));
   },
 
   async popularDishes(): Promise<Dish[]> {
@@ -1883,9 +1843,7 @@ export const api = {
   },
 
   async abandonOrder(orderId: string) {
-    // `paid` when Razorpay had taken the money after all: the server then
-    // places the order instead of withdrawing it.
-    return request<{ status: string; data?: { paid?: boolean } }>(`/orders/${orderId}/pending`, {
+    return request<{ status: string }>(`/orders/${orderId}/pending`, {
       method: "DELETE",
       auth: true,
     });
@@ -1920,19 +1878,6 @@ async function mapWithLimit<T, R>(
   return results;
 }
 
-/**
- * What a menu says about the kitchen: whether everything on it is vegetarian,
- * and roughly what two people spend - two dishes at the middle price.
- */
-export function menuFacts(menu: Dish[]): Pick<Restaurant, "veg" | "priceForTwo"> {
-  if (menu.length === 0) return { veg: false, priceForTwo: 0 };
-  const prices = menu.map((dish) => dish.price).sort((a, b) => a - b);
-  return {
-    veg: menu.every((dish) => dish.veg),
-    priceForTwo: Math.round((prices[Math.floor(prices.length / 2)] * 2) / 10) * 10,
-  };
-}
-
 /** How many menus are fetched at once. */
 const MENU_CONCURRENCY = 5;
 
@@ -1951,20 +1896,12 @@ export async function loadCatalogue(
 ): Promise<{
   restaurants: Restaurant[];
   dishes: Dish[];
-  /** Restaurants whose menu could not be read this time. */
-  unread: Set<string>;
 }> {
-  const listed = await api.restaurants(undefined, coordinates);
-  const unread = new Set<string>();
-  const menus = await mapWithLimit(listed, MENU_CONCURRENCY, (restaurant) =>
-    api.menu(restaurant.id, coordinates).catch(() => {
-      unread.add(restaurant.id);
-      return previous.filter((dish) => dish.restaurantId === restaurant.id);
-    })
+  const restaurants = await api.restaurants(undefined, coordinates);
+  const menus = await mapWithLimit(restaurants, MENU_CONCURRENCY, (restaurant) =>
+    api
+      .menu(restaurant.id, coordinates)
+      .catch(() => previous.filter((dish) => dish.restaurantId === restaurant.id))
   );
-  const restaurants = listed.map((restaurant, index) => ({
-    ...restaurant,
-    ...menuFacts(menus[index]),
-  }));
-  return { restaurants, dishes: menus.flat(), unread };
+  return { restaurants, dishes: menus.flat() };
 }

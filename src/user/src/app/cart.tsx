@@ -21,7 +21,6 @@ import { OffersStrip } from "@/components/offers-strip";
 import { shadow } from "@/lib/theme";
 import { currency, currencyExact } from "@/lib/format";
 import { useStore } from "@/lib/store";
-import { Alert } from "@/lib/alert";
 import { KeyboardScroll } from "@/components/keyboard";
 
 /**
@@ -33,7 +32,7 @@ import { KeyboardScroll } from "@/components/keyboard";
 export default function CartScreen() {
   const router = useRouter();
   const [notesOpen, setNotesOpen] = React.useState(false);
-  const { cartRestaurantId, clearCart, destination, dishById, dishesForRestaurant, lines, refreshOffers, restaurantById, setQuantity, totals, orderNotes, setOrderNotes } = useStore();
+  const { cartRestaurantId, clearCart, destination, dishById, dishesForRestaurant, lines, refreshOffers, setQuantity, totals, orderNotes, setOrderNotes } = useStore();
 
   // An offer the restaurant has just made should be here to use.
   useFocusEffect(refreshOffers);
@@ -59,34 +58,19 @@ export default function CartScreen() {
     .filter((d) => !inCart.has(d.id))
     .slice(0, 6);
 
-  const kitchen = cartRestaurantId ? restaurantById(cartRestaurantId) : undefined;
-  const closed = kitchen?.isOpen === false;
-
-  const confirmEmpty = () =>
-    Alert.alert("Empty your cart?", "Every dish in it will be removed.", [
-      { text: "Keep it", style: "cancel" },
-      { text: "Empty cart", style: "destructive", onPress: clearCart },
-    ]);
-
   return (
     <SafeAreaView edges={["top"]} className="flex-1 bg-surface">
       <ScreenHeader
         title="Your Cart"
-        subtitle={
-          totals.saved > 0 ? `You're saving ${currencyExact(totals.saved)}` : kitchen?.name
+        subtitle="You're saving with best offers"
+        subtitleIcon="shield-checkmark"
+        right={
+          <>
+            <HeaderIcon icon="heart" color={colors.brand[600]} label="Favourites" />
+            <HeaderIcon icon="trash-outline" onPress={clearCart} label="Empty cart" />
+          </>
         }
-        subtitleIcon={totals.saved > 0 ? "pricetag" : undefined}
-        right={<HeaderIcon icon="trash-outline" onPress={confirmEmpty} label="Empty cart" />}
       />
-
-      {closed && (
-        <View className="mx-4 mb-2 flex-row gap-2 rounded-tile bg-warn-soft px-3 py-2.5">
-          <Ionicons name="alert-circle-outline" size={16} color={colors.warn.ink} />
-          <Txt size="tiny" className="flex-1 text-warn-ink">
-            {kitchen.name} is closed right now. Your cart is kept for when it opens.
-          </Txt>
-        </View>
-      )}
 
       <KeyboardScroll showsVerticalScrollIndicator={false} contentContainerClassName="pb-44">
         {/* Deliver to */}
@@ -299,13 +283,10 @@ export default function CartScreen() {
 
             <Pressable
               onPress={() => router.push("/checkout")}
-              disabled={closed}
-              className={`h-12 flex-row items-center gap-2 rounded-tile px-8 ${
-                closed ? "bg-line-strong" : "bg-leaf-700 active:opacity-90"
-              }`}
+              className="h-12 flex-row items-center gap-2 rounded-tile bg-leaf-700 px-8 active:opacity-90"
             >
               <Txt weight="bold" tone="white">
-                {closed ? "Closed" : "Checkout"}
+                Checkout
               </Txt>
               <Ionicons name="arrow-forward" size={17} color="#ffffff" />
             </Pressable>

@@ -1,7 +1,5 @@
 import React from "react";
-import { Pressable, ScrollView, View } from "react-native";
-import { Alert } from "@/lib/alert";
-import { useSafeBack } from "@/lib/navigation";
+import { Alert, Platform, ScrollView, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -21,6 +19,7 @@ import {
   colors,
 } from "@/components/ui";
 import { currency, friendlyDateTime, money } from "@/lib/format";
+import { img } from "@/lib/images";
 import { categoryTint, tints } from "@/lib/theme";
 import { useStore, type MenuItem } from "@/lib/store";
 
@@ -41,30 +40,19 @@ const TABS: { id: Tab; label: string; icon: keyof typeof Ionicons.glyphMap }[] =
   { id: "more", label: "More Info", icon: "list-outline" },
 ];
 
-const FOOD_LABEL = { veg: "Vegetarian", "non-veg": "Non-Vegetarian", egg: "Eggetarian" } as const;
-const FOOD_TONE = { veg: "ok", "non-veg": "bad", egg: "warn" } as const;
-
 function Hero({ item }: { item: MenuItem }) {
-  const router = useRouter();
   return (
     <Card className="mx-4 mt-3 p-3.5">
       <View className="flex-row gap-3">
-        <Pressable
-          onPress={() => router.push(`/item/new?id=${item.id}`)}
-          accessibilityRole="button"
-          accessibilityLabel="Change photo"
-          className="active:opacity-80"
-        >
         <Photo uri={item.image} width={112} height={112} radius={11}>
           <PhotoScrim height={34} />
           <View className="absolute bottom-1.5 left-0 right-0 flex-row items-center justify-center gap-1">
             <Ionicons name="camera" size={12} color="#ffffff" />
             <Txt size="micro" weight="semibold" tone="white">
-              {item.hasPhoto ? "Change Photo" : "Add Photo"}
+              Change Photo
             </Txt>
           </View>
         </Photo>
-        </Pressable>
 
         <View className="min-w-0 flex-1">
           <View className="flex-row items-start gap-1.5">
@@ -84,9 +72,7 @@ function Hero({ item }: { item: MenuItem }) {
               label={item.available ? "Active" : "Inactive"}
               tone={item.available ? "ok" : "neutral"}
             />
-            {item.tags.map((tag) => (
-              <Badge key={tag} label={tag} tone="ok" />
-            ))}
+            {item.tag && <Badge label={item.tag} tone="ok" icon="star" />}
           </View>
         </View>
       </View>
@@ -164,12 +150,13 @@ function BasicInfo({ item }: { item: MenuItem }) {
       <Card className="p-4">
         <KeyValue label="Item Name" value={item.name} />
         <KeyValue label="Category" value={item.category} />
+        <KeyValue label="Cuisine" value={item.subCategory} />
         <KeyValue label="Food Type">
-          <Badge label={FOOD_LABEL[item.foodType]} tone={FOOD_TONE[item.foodType]} />
+          <Badge label={item.veg ? "Vegetarian" : "Non-Vegetarian"} tone={item.veg ? "ok" : "bad"} />
         </KeyValue>
-        {!!item.spiceLevel && <KeyValue label="Spice Level" value={item.spiceLevel} />}
         <KeyValue label="Price" value={currency(item.price)} />
         <KeyValue label="Prep Time" value={item.prepMinutes ? `${item.prepMinutes} mins` : "—"} />
+        <KeyValue label="Description" value={item.description || "—"} />
       </Card>
 
       <Card className="p-4">
@@ -210,7 +197,7 @@ function BasicInfo({ item }: { item: MenuItem }) {
           showsHorizontalScrollIndicator={false}
           contentContainerClassName="gap-2.5 pt-3"
         >
-          {item.hasPhoto ? (
+          {item.image ? (
             <View>
               <Photo
                 uri={item.image}
@@ -227,7 +214,7 @@ function BasicInfo({ item }: { item: MenuItem }) {
             </View>
           ) : null}
           <UploadTile
-            label={item.hasPhoto ? "Change" : "Add Image"}
+            label={item.image ? "Change" : "Add Image"}
             onPress={() => router.push(`/item/new?id=${item.id}`)}
           />
         </ScrollView>
@@ -240,6 +227,12 @@ function BasicInfo({ item }: { item: MenuItem }) {
         detail={item.description || "No description added yet."}
       />
 
+      <NoteCard
+        icon="nutrition"
+        tint="green"
+        title="Nutritional Information (Optional)"
+        detail="Provide nutritional details to help customers make better choices."
+      />
     </View>
   );
 }
@@ -256,33 +249,28 @@ function EmptyList({ label }: { label: string }) {
 }
 
 function VariantList({ item }: { item: MenuItem }) {
-  const groups = item.variants.filter((group) => group.options.length > 0);
-  if (!groups.length) return <EmptyList label="No variants. This item sells at its base price." />;
+  const options = item.variants[0]?.options ?? [];
+  if (!options.length) return <EmptyList label="No variants. This item sells at its base price." />;
 
   return (
-    <View className="gap-3">
-      {groups.map((group, at) => (
-        <Card key={`${group.name}-${at}`} className="overflow-hidden">
-          <Txt size="sm" weight="bold" className="px-3.5 pb-2 pt-3">
-            {group.name}
+    <Card className="overflow-hidden">
+      {options.map((option, index) => (
+        <View
+          key={`${option.name}-${index}`}
+          className={`flex-row items-center gap-3 px-3.5 py-3 ${
+            index === options.length - 1 ? "" : "border-b border-line"
+          }`}
+        >
+          <Ionicons name="ellipse-outline" size={15} color={colors.ink.faint} />
+          <Txt size="sm" weight="semibold" className="flex-1" numberOfLines={1}>
+            {option.name}
           </Txt>
-          {group.options.map((option, index) => (
-            <View
-              key={`${option.name}-${index}`}
-              className="flex-row items-center gap-3 border-t border-line px-3.5 py-3"
-            >
-              <Txt size="sm" weight="semibold" className="flex-1" numberOfLines={1}>
-                {option.name}
-              </Txt>
-              {option.isDefault && <Badge label="Default" tone="ok" />}
-              <Txt size="sm" weight="bold">
-                {currency(option.price)}
-              </Txt>
-            </View>
-          ))}
-        </Card>
+          <Txt size="sm" weight="bold">
+            {currency(option.price)}
+          </Txt>
+        </View>
       ))}
-    </View>
+    </Card>
   );
 }
 
@@ -302,7 +290,6 @@ function AddonList({ item }: { item: MenuItem }) {
           <Txt size="sm" className="flex-1" numberOfLines={1}>
             {addon.name}
           </Txt>
-          {!addon.available && <Badge label="Off" tone="neutral" />}
           <Txt size="sm" weight="semibold">
             {currency(addon.price)}
           </Txt>
@@ -321,10 +308,12 @@ function AddonList({ item }: { item: MenuItem }) {
  * A vendor reading this screen was being told their 200 dish costs 210, and
  * the figure did not match what the order or the invoice showed either.
  *
- * Variants and add-ons are listed at their own prices, not summed: nobody
- * orders every one of them at once.
+ * The add-ons line also named two specific extras - "Extra Paneer + Extra
+ * Gravy" - whatever the item actually had against it.
  */
 function Pricing({ item }: { item: MenuItem }) {
+  const addons = item.addons.reduce((sum, addon) => sum + addon.price, 0);
+
   return (
     <Card className="p-4">
       <Txt weight="bold">Price Summary</Txt>
@@ -333,22 +322,21 @@ function Pricing({ item }: { item: MenuItem }) {
       </Txt>
       <View className="mt-3 gap-1">
         <KeyValue label="Item Price" value={money(item.price)} />
-        {item.variants.flatMap((group) =>
-          group.options.map((option, index) => (
-            <KeyValue
-              key={`${group.name}-${option.name}-${index}`}
-              label={`${group.name}: ${option.name}`}
-              value={money(option.price)}
-            />
-          ))
-        )}
-        {item.addons.map((addon, index) => (
+        {item.addons.length > 0 && (
           <KeyValue
-            key={`${addon.name}-${index}`}
-            label={`Add-on: ${addon.name}`}
-            value={`+ ${money(addon.price)}`}
+            label={`Add-ons (${item.addons.map((addon) => addon.name).join(", ")})`}
+            value={money(addons)}
           />
-        ))}
+        )}
+      </View>
+      <View
+        style={{ borderTopWidth: 1, borderStyle: "dashed", borderColor: colors.line.strong }}
+        className="mt-2 flex-row justify-between pt-2.5"
+      >
+        <Txt weight="bold">Item total</Txt>
+        <Txt size="lg" weight="bold">
+          {money(item.price + addons)}
+        </Txt>
       </View>
       <View
         style={{ backgroundColor: tints.green.bg }}
@@ -375,7 +363,6 @@ function clockLabel(value: string) {
 
 function Availability({ item }: { item: MenuItem }) {
   const windowed = Boolean(item.availableFrom && item.availableTo);
-  const days = item.availableDays ?? [];
   // A window ending before it starts runs past midnight; say so rather than
   // printing a range that reads as backwards.
   const overnight = windowed && item.availableTo < item.availableFrom;
@@ -385,11 +372,7 @@ function Availability({ item }: { item: MenuItem }) {
       icon: "time-outline" as const,
       tint: "green" as const,
       label: "Available For",
-      value: days.length
-        ? `Specific Days: ${days.join(", ")}`
-        : windowed
-          ? "Specific Hours"
-          : "Always Available",
+      value: windowed ? "Specific Hours" : "Always Available",
     },
     {
       icon: "calendar-outline" as const,
@@ -397,7 +380,7 @@ function Availability({ item }: { item: MenuItem }) {
       label: "Operating Hours",
       value: windowed
         ? `${clockLabel(item.availableFrom)} - ${clockLabel(item.availableTo)}${
-            overnight ? " (next day)" : ""
+            overnight ? " (next day)" : " (Everyday)"
           }`
         : "Whenever the store is open",
     },
@@ -407,6 +390,9 @@ function Availability({ item }: { item: MenuItem }) {
       label: "Prep Time",
       value: item.prepMinutes > 0 ? `${item.prepMinutes} mins` : "Not set",
     },
+    { icon: "bicycle-outline" as const, tint: "green" as const, label: "Delivery", value: "Available" },
+    { icon: "bag-handle-outline" as const, tint: "teal" as const, label: "Self Pickup", value: "Available" },
+    { icon: "notifications-outline" as const, tint: "violet" as const, label: "Low Stock Alert", value: "When stock is less than 10 portions" },
   ];
 
   return (
@@ -436,8 +422,7 @@ function Availability({ item }: { item: MenuItem }) {
 export default function ItemDetails() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
-  const { menu, loaded, error, deleteItem, toggleAvailability } = useStore();
-  const back = useSafeBack("/menu");
+  const { menu, deleteItem, toggleAvailability } = useStore();
   const [tab, setTab] = React.useState<Tab>("basic");
   const item = menu.find((entry) => entry.id === id);
 
@@ -445,12 +430,16 @@ export default function ItemDetails() {
     if (!item) return;
     const remove = () => {
       void deleteItem(item.id)
-        .then(back)
-        // The store has already said why.
+        .then(() => router.back())
         .catch(() => {});
     };
 
-    Alert.alert(`Delete ${item.name}?`, "Customers will no longer see it. This can't be undone.", [
+    if (Platform.OS === "web") {
+      if (window.confirm(`Delete ${item.name}? Customers will no longer see it.`)) remove();
+      return;
+    }
+
+    Alert.alert(`Delete ${item.name}?`, "This can't be undone.", [
       { text: "Cancel", style: "cancel" },
       { text: "Delete", style: "destructive", onPress: remove },
     ]);
@@ -464,12 +453,10 @@ export default function ItemDetails() {
         </View>
         <EmptyState
           icon="restaurant-outline"
-          title={loaded || error ? "Item not found" : "Loading…"}
-          detail={
-            error ?? (loaded ? "It may have been deleted." : "Fetching your menu.")
-          }
+          title="Item not found"
+          detail={`No menu item matches ${id}.`}
           action="Back to menu"
-          onAction={back}
+          onAction={() => router.back()}
         />
       </SafeAreaView>
     );
@@ -512,10 +499,7 @@ export default function ItemDetails() {
             <Card className="p-4">
               <KeyValue label="Item ID" value={item.id.slice(-10).toUpperCase()} />
               <KeyValue label="Stock" value={item.inStock ? "In Stock" : "Out of Stock"} />
-              <KeyValue
-                label="Variants"
-                value={String(item.variants.reduce((sum, group) => sum + group.options.length, 0))}
-              />
+              <KeyValue label="Variants" value={`${item.variants[0]?.options.length ?? 0}`} />
               <KeyValue label="Add-ons" value={`${item.addons.length}`} />
               <KeyValue label="Created" value={friendlyDateTime(item.createdAt)} />
             </Card>
@@ -535,7 +519,7 @@ export default function ItemDetails() {
           />
           <Button
             label={item.available ? "Mark Inactive" : "Mark Active"}
-            icon={item.available ? "pause-circle-outline" : "play-circle-outline"}
+            icon="pause-circle-outline"
             variant="plain"
             className="flex-1"
             onPress={() => toggleAvailability(item.id)}

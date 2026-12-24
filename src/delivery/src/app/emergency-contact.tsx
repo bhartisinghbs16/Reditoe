@@ -112,7 +112,7 @@ export default function EmergencyContact() {
               />
             </View>
           ) : (
-            <View className="px-4 pb-3">
+            <View className="pb-3">
               <Txt size="sm" tone="muted">
                 No emergency contact is on file. Add one so somebody can be
                 reached if you need help during a delivery.
@@ -121,7 +121,7 @@ export default function EmergencyContact() {
           )}
 
           {editing ? (
-            <View className="gap-3 px-4 pb-4">
+            <View className="gap-3 pb-3">
               <Field
                 label="Name"
                 placeholder="Who should we call"
@@ -171,7 +171,7 @@ export default function EmergencyContact() {
               </View>
             </View>
           ) : (
-            <View className="px-4 pb-3">
+            <View className="pb-3">
               <Button
                 label={has ? "Change contact" : "Add emergency contact"}
                 variant="outline"

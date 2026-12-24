@@ -112,6 +112,7 @@ export default function Vehicle() {
                       <Badge
                         label={doc.status}
                         tone={docTone[doc.status] ?? "neutral"}
+                        icon="checkmark"
                       />
                     }
                   />
@@ -125,7 +126,7 @@ export default function Vehicle() {
           tone="green"
           icon="shield-checkmark"
           title="Keep your papers current."
-          detail="Upload the new insurance or RC from Documents as soon as you renew it."
+          detail="An expired insurance or RC stops new orders being offered to you until it is renewed."
         />
       </View>
     </Screen>

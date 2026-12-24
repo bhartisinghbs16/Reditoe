@@ -1,8 +1,6 @@
 import React from "react";
 import { ActivityIndicator, ScrollView, View } from "react-native";
-import { useRouter, useSegments } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Alert } from "@/lib/alert";
 import { Button, IconPlate, NoteBar, Panel, Txt, colors } from "@/components/ui";
 import { request } from "@/lib/api";
 import { useSession } from "@/lib/session";
@@ -29,16 +27,10 @@ interface Application {
   riderId?: string;
 }
 
-/** Where a turned-down partner may go to put things right. */
-const CORRECTABLE = ["documents", "document", "personal-information", "bank-details", "support"];
-
 export function ApplicationGate({ children }: { children: React.ReactNode }) {
   const { user, signOut } = useSession();
   const [state, setState] = React.useState<Application | null>(null);
   const [checking, setChecking] = React.useState(true);
-  const [sending, setSending] = React.useState(false);
-  const router = useRouter();
-  const segments = useSegments();
 
   const load = React.useCallback(async () => {
     if (!user) {
@@ -74,30 +66,11 @@ export function ApplicationGate({ children }: { children: React.ReactNode }) {
   if (!state || state.access === "dashboard") return <>{children}</>;
 
   const rejected = state.access === "rejected";
-  if (rejected && CORRECTABLE.includes(segments[0] as string)) return <>{children}</>;
-
-  const resubmit = async () => {
-    setSending(true);
-    try {
-      await request("/rider/application/resubmit", { method: "POST" });
-      await load();
-    } catch (reason) {
-      Alert.alert(
-        "Could not send it",
-        reason instanceof Error ? reason.message : "Please try again."
-      );
-    } finally {
-      setSending(false);
-    }
-  };
 
   return (
     <SafeAreaView edges={["top"]} className="flex-1 bg-surface-sunken">
       <ScrollView contentContainerClassName="p-4 pb-10">
-        <Panel
-          title={rejected ? "Application" : "Welcome to Reditoe"}
-          bodyClassName="px-4 pb-4"
-        >
+        <Panel title={rejected ? "Application" : "Welcome to Reditoe"}>
           <View className="items-center py-2">
             <IconPlate
               icon={rejected ? "alert-circle" : "time-outline"}
@@ -126,32 +99,6 @@ export function ApplicationGate({ children }: { children: React.ReactNode }) {
               icon="information-circle"
               title={rejected ? "Reason" : "What needs changing"}
               detail={state.reason}
-            />
-          </View>
-        )}
-
-        {rejected && (
-          <View className="mt-3 gap-3">
-            <Button
-              label="Update Documents"
-              variant="outline"
-              accent="brand"
-              icon="document-text-outline"
-              onPress={() => router.push("/documents")}
-            />
-            <Button
-              label="Update My Details"
-              variant="outline"
-              accent="brand"
-              icon="person-outline"
-              onPress={() => router.push("/personal-information")}
-            />
-            <Button
-              label={sending ? "Sending…" : "Submit Again"}
-              accent="brand"
-              icon="paper-plane-outline"
-              disabled={sending}
-              onPress={() => void resubmit()}
             />
           </View>
         )}

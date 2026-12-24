@@ -10,7 +10,6 @@ import {
   type TextStyle,
   type ViewProps,
 } from "react-native";
-import { useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { KeyboardScroll } from "@/components/keyboard";
 import { Ionicons } from "@expo/vector-icons";
@@ -488,8 +487,7 @@ export function Rating({
       <Text
         className={`font-bold text-leaf-600 ${size === "md" ? "text-sm" : "text-xs"}`}
       >
-        {/* Nobody has rated it yet, which is not the same as 0.0. */}
-        {value > 0 ? value.toFixed(1) : "New"}
+        {value.toFixed(1)}
       </Text>
     </View>
   );
@@ -501,7 +499,7 @@ export function Rating({
       ) : (
         body
       )}
-      {count !== undefined && !/^0\b/.test(String(count)) && (
+      {count !== undefined && (
         <Text className="text-xs text-ink-muted">({count})</Text>
       )}
     </View>
@@ -706,8 +704,7 @@ export function Note({
         )}
       </View>
 
-      {/* No link without somewhere for it to go. */}
-      {action && onAction && (
+      {action && (
         <Pressable
           onPress={onAction}
           hitSlop={8}
@@ -737,7 +734,6 @@ export function HelpFooter({
   onPress?: () => void;
   className?: string;
 }) {
-  const router = useRouter();
   return (
     <View
       className={`flex-row items-center gap-3 rounded-card bg-surface-sunken px-4 py-4 ${className}`}
@@ -748,7 +744,7 @@ export function HelpFooter({
           {detail}
         </Txt>
       </View>
-      <Button label={action} variant="outline" icon="headset-outline" onPress={onPress ?? (() => router.push("/support"))} />
+      <Button label={action} variant="outline" icon="headset-outline" onPress={onPress} />
     </View>
   );
 }

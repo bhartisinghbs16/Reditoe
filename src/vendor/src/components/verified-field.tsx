@@ -84,7 +84,7 @@ export function VerifiedField({
   }, [resendIn]);
 
   /* Changing the address undoes the tick, so it cannot be carried across. */
-  const lastVerified = React.useRef<string | null>(proof ? value : null);
+  const lastVerified = React.useRef<string | null>(null);
   const lastSentTo = React.useRef<string | null>(null);
   React.useEffect(() => {
     if (proof && lastVerified.current && lastVerified.current !== value) {

@@ -44,7 +44,7 @@ export function AreaChart({
    * plainly, since a ₹180 week rendered as "0K 0K 0K" tells the reader nothing.
    */
   formatTick = (value: number) =>
-    value >= 1000 ? `${Number((value / 1000).toFixed(1))}K` : String(Math.round(value)),
+    value >= 1000 ? `${Math.round(value / 1000)}K` : String(Math.round(value)),
 }: {
   data: { label: string; value: number }[];
   color?: string;
@@ -57,7 +57,7 @@ export function AreaChart({
   // Fewer than two readings is not a chart; say so rather than crash indexing.
   const enough = Array.isArray(data) && data.length >= 2;
 
-  const max = niceCeiling(Math.max(...(enough ? data.map((d) => d.value) : [0]), 4));
+  const max = niceCeiling(Math.max(...(enough ? data.map((d) => d.value) : [0]), 1));
   const gutter = 30;
   const plotW = Math.max(0, width - gutter);
   const step = data.length > 1 ? plotW / (data.length - 1) : 0;

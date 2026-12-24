@@ -1,5 +1,4 @@
-import { Platform } from "react-native";
-import { Alert } from "@/lib/alert";
+import { Alert } from "react-native";
 import * as Location from "expo-location";
 
 /**
@@ -15,9 +14,7 @@ export async function requestLocationWithDisclosure(): Promise<boolean> {
   if (existing.status === "granted") return true;
   if (existing.canAskAgain === false) return false;
 
-  // A browser asks in its own words, naming the site; there is no store rule
-  // to satisfy there and a second box in front of it only gets in the way.
-  const agreed = Platform.OS === "web" || await new Promise<boolean>((resolve) => {
+  const agreed = await new Promise<boolean>((resolve) => {
     Alert.alert(
       "Use your location?",
       "Reditoe uses your location to show restaurants that deliver to you, to fill in your delivery address, and to show how far your order is from you.\n\nYour location is used only while the app is open, and only for this purpose. You can change this any time in your phone's settings.",

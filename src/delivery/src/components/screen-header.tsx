@@ -4,7 +4,6 @@ import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { CountDot, Txt, colors } from "@/components/ui";
 import { LOGO_RATIO } from "@/components/brand";
-import { AppMenu } from "@/components/app-menu";
 
 /**
  * The reference gives every screen the same bar: one control on the left, the
@@ -29,7 +28,7 @@ export function AppBar({
   brand?: boolean;
   leading?: "menu" | "back" | "none";
   onLeading?: () => void;
-  trailing?: "bell" | "help" | "none";
+  trailing?: "bell" | "help" | "more" | "none";
   onTrailing?: () => void;
   notifications?: number;
   /** Replaces the trailing control outright — used by Scan's help circle. */
@@ -37,15 +36,11 @@ export function AppBar({
   bordered?: boolean;
 }) {
   const router = useRouter();
-  const [menuOpen, setMenuOpen] = React.useState(false);
-
-  // Help always leads to support, and the bell to the notifications.
-  const openTrailing =
-    onTrailing ?? (() => router.push(trailing === "bell" ? "/notifications" : "/support"));
 
   const trailingIcon = {
     bell: "notifications-outline",
     help: "help-circle-outline",
+    more: "ellipsis-vertical",
     none: undefined,
   }[trailing] as keyof typeof Ionicons.glyphMap | undefined;
 
@@ -58,15 +53,8 @@ export function AppBar({
       <View className="w-11 items-start">
         {leading !== "none" && (
           <Pressable
-            onPress={() => {
-              if (onLeading) onLeading();
-              else if (leading === "menu") setMenuOpen(true);
-              // Opened from a notification or a link there is nothing behind it.
-              else if (router.canGoBack()) router.back();
-              else router.replace("/");
-            }}
+            onPress={() => (onLeading ? onLeading() : leading === "back" ? router.back() : undefined)}
             hitSlop={10}
-            accessibilityRole="button"
             accessibilityLabel={leading === "back" ? "Go back" : "Open menu"}
             className="active:opacity-60"
           >
@@ -106,10 +94,9 @@ export function AppBar({
         {right ??
           (trailingIcon && (
             <Pressable
-              onPress={openTrailing}
+              onPress={onTrailing}
               hitSlop={10}
-              accessibilityRole="button"
-              accessibilityLabel={trailing === "bell" ? "Notifications" : "Help and support"}
+              accessibilityLabel={trailing === "bell" ? "Notifications" : trailing}
               className="active:opacity-60"
             >
               <Ionicons name={trailingIcon} size={23} color={colors.ink.default} />
@@ -117,8 +104,6 @@ export function AppBar({
             </Pressable>
           ))}
       </View>
-
-      {leading === "menu" && menuOpen && <AppMenu open onClose={() => setMenuOpen(false)} />}
     </View>
   );
 }
@@ -131,7 +116,7 @@ export function ScreenHeader({
   onBack,
 }: {
   title: string;
-  trailing?: "bell" | "help" | "none";
+  trailing?: "bell" | "help" | "more" | "none";
   onTrailing?: () => void;
   onBack?: () => void;
 }) {

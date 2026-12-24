@@ -21,8 +21,6 @@ import { ScreenHeader, HeaderIcon } from "@/components/screen-header";
 import { compactCount, currency } from "@/lib/format";
 import { useStore } from "@/lib/store";
 import { openStatus } from "@/lib/hours";
-import { useCanAdd } from "@/lib/add-dish";
-import { APP_LINK, shareText } from "@/lib/share";
 
 /**
  * The restaurant screen, laid out as the reference draws it: identity block,
@@ -147,7 +145,6 @@ export default function RestaurantScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const { addLine, combosForRestaurant, dishById, dishesForRestaurant, favourites, restaurantById, restaurantOffers, refreshOffers, toggleFavourite } = useStore();
-  const canAdd = useCanAdd();
   useFocusEffect(refreshOffers);
   const [allOffers, setAllOffers] = React.useState(false);
   const restaurant = restaurantById(id);
@@ -192,14 +189,13 @@ export default function RestaurantScreen() {
         ? bestsellers
         : menu.filter((d) => d.category === tab);
 
-  const addCombo = (dishIds: string[]) =>
-    canAdd(restaurant.id, () => {
-      dishIds.forEach((dishId) => {
-        const dish = dishById(dishId);
-        if (dish) addLine(dish);
-      });
-      router.push("/cart");
+  const addCombo = (dishIds: string[]) => {
+    dishIds.forEach((dishId) => {
+      const dish = dishById(dishId);
+      if (dish) addLine(dish);
     });
+    router.push("/cart");
+  };
 
   return (
     <SafeAreaView edges={["top"]} className="flex-1 bg-surface">
@@ -214,15 +210,8 @@ export default function RestaurantScreen() {
               onPress={() => toggleFavourite(restaurant.id)}
               label={isFavourite ? "Remove from favourites" : "Add to favourites"}
             />
-            <HeaderIcon
-              icon="share-social-outline"
-              label="Share"
-              onPress={() =>
-                void shareText(
-                  `Order from ${restaurant.name} on Reditoe: ${APP_LINK}/restaurant/${restaurant.id}`
-                )
-              }
-            />
+            <HeaderIcon icon="share-social-outline" label="Share" />
+            <HeaderIcon icon="ellipsis-horizontal" size={20} label="More" />
           </>
         }
       />
@@ -254,8 +243,8 @@ export default function RestaurantScreen() {
                 count={`${compactCount(restaurant.ratingCount)}`}
               />
               <Txt size="tiny" tone="muted">
-                · {restaurant.etaMinutes[0]}-{restaurant.etaMinutes[1]} mins
-                {restaurant.priceForTwo > 0 ? ` · ${currency(restaurant.priceForTwo)} for two` : ""}
+                · {restaurant.etaMinutes[0]}-{restaurant.etaMinutes[1]} mins ·{" "}
+                {currency(restaurant.priceForTwo)} for two
               </Txt>
             </View>
 
@@ -321,10 +310,15 @@ export default function RestaurantScreen() {
           className="mt-4"
         />
 
-        {tab === "Recommended" && menu.length > 0 ? (
+        {tab === "Recommended" ? (
           <>
             <View className="mt-5">
-              <SectionHead title="Recommended for you" className="mb-3 px-4" />
+              <SectionHead
+                title="Recommended for you"
+                action="See more"
+                onAction={() => setTab(sections[1] ?? "Recommended")}
+                className="mb-3 px-4"
+              />
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
@@ -364,34 +358,14 @@ export default function RestaurantScreen() {
                 ))}
               </View>
             )}
-
-            {/* The whole menu under its own headings. This tab stopped at six
-                dishes, and the rest were only behind the tabs above. */}
-            {[...new Set(menu.map((dish) => dish.category))].map((category) => (
-              <View key={category} className="mt-6">
-                <SectionHead title={category} className="mb-1 px-4" />
-                {menu
-                  .filter((dish) => dish.category === category)
-                  .map((dish, index) => (
-                    <React.Fragment key={dish.id}>
-                      {index > 0 && <Divider className="mx-4" />}
-                      <MenuDishRow dish={dish} index={index} />
-                    </React.Fragment>
-                  ))}
-              </View>
-            ))}
           </>
         ) : listed.length === 0 ? (
           <EmptyState
             icon="restaurant-outline"
             title="Nothing here yet"
-            detail={
-              menu.length === 0
-                ? "This restaurant has no dishes to order right now."
-                : "No dishes in this section."
-            }
-            action={menu.length === 0 ? "See other restaurants" : "See recommended"}
-            onAction={() => (menu.length === 0 ? router.replace("/") : setTab("Recommended"))}
+            detail="No dishes in this section."
+            action="See recommended"
+            onAction={() => setTab("Recommended")}
           />
         ) : (
           <View className="mt-2">

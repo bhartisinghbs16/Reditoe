@@ -1,5 +1,5 @@
 import React from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { ScrollView, View } from "react-native";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -57,12 +57,12 @@ export default function Notifications() {
           tint: "slate" as TintName,
           icon: "ellipse" as keyof typeof Ionicons.glyphMap,
         };
-        // When it happened, not when the order was first placed.
-        return { order, at: order.timeline.at(-1)?.at ?? order.placedAt, ...copy };
+        return { order, ...copy };
       })
       .sort(
         (a, b) =>
-          new Date(b.at).getTime() - new Date(a.at).getTime()
+          new Date(b.order.placedAt ?? 0).getTime() -
+          new Date(a.order.placedAt ?? 0).getTime()
       );
   }, [orders]);
 
@@ -85,27 +85,23 @@ export default function Notifications() {
             {items.map((item, index) => (
               <View key={item.order.id}>
                 {index > 0 && <Divider className="ml-16" />}
-                <Pressable
-                  onPress={() => router.push(`/order/${item.order.id}`)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${item.title}, order ${item.order.reference}`}
-                  className="flex-row items-center gap-3 px-3 py-3 active:opacity-70"
-                >
+                <View className="flex-row items-center gap-3 px-3 py-3">
                   <IconPlate icon={item.icon} tint={item.tint} />
                   <View className="min-w-0 flex-1">
                     <Txt weight="semibold" numberOfLines={1}>
                       {item.title}
                     </Txt>
                     <Txt size="tiny" tone="muted" numberOfLines={1}>
-                      #{item.order.reference} · {RELATIVE(item.at)}
+                      {item.order.reference} · {RELATIVE(item.order.placedAt)}
                     </Txt>
                   </View>
                   <Ionicons
                     name="chevron-forward"
                     size={16}
                     color={colors.ink.faint}
+                    onPress={() => router.push(`/order/${item.order.id}`)}
                   />
-                </Pressable>
+                </View>
               </View>
             ))}
           </Card>

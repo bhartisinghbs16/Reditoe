@@ -1,6 +1,5 @@
 import React from "react";
-import { Pressable, ScrollView, View } from "react-native";
-import { Alert } from "@/lib/alert";
+import { Alert, Pressable, ScrollView, View } from "react-native";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { StatusBar } from "expo-status-bar";
@@ -22,16 +21,15 @@ interface Row {
   label: string;
   detail: string;
   meta?: string;
-  href: string;
+  /** Rows without a destination are inert until their screen exists. */
+  href?: string;
 }
 
 function SettingsRow({ row, last }: { row: Row; last?: boolean }) {
   const router = useRouter();
   return (
     <Pressable
-      onPress={() => router.push(row.href as never)}
-      accessibilityRole="button"
-      accessibilityLabel={row.label}
+      onPress={row.href ? () => router.push(row.href as never) : undefined}
       className={`flex-row items-center gap-3 px-3.5 py-3 active:opacity-70 ${
         last ? "" : "border-b border-line"
       }`}
@@ -76,17 +74,12 @@ function ProfileCard() {
 
   return (
     <Card className="mx-4 -mt-8 flex-row items-center gap-3 p-3.5" raised>
-      <Pressable
-        onPress={() => router.push("/edit-profile")}
-        accessibilityRole="button"
-        accessibilityLabel="Change profile photo"
-        className="active:opacity-70"
-      >
+      <View>
         <Photo uri={vendor.image || img(vendor.photo, 160)} width={62} height={62} radius={31} />
         <View className="absolute -bottom-0.5 -right-0.5 h-6 w-6 items-center justify-center rounded-full border-2 border-white bg-indigo-600">
           <Ionicons name="camera" size={12} color="#ffffff" />
         </View>
-      </Pressable>
+      </View>
 
       <View className="min-w-0 flex-1">
         <Txt size="lg" weight="bold" numberOfLines={1}>
@@ -111,7 +104,7 @@ function ProfileCard() {
 }
 
 export default function VendorMore() {
-  const { vendor, offers, session, signOut } = useStore();
+  const { vendor, offers, signOut } = useStore();
   const router = useRouter();
 
   const restaurant: Row[] = [
@@ -119,13 +112,13 @@ export default function VendorMore() {
       icon: "storefront-outline",
       label: "Restaurant Information",
       href: "/restaurant-info",
-      detail: "Your restaurant's details, address, cuisine and location",
+      detail: "Manage your restaurant details, address, cuisine, and more",
     },
     {
       icon: "time-outline",
       label: "Working Hours",
       href: "/working-hours",
-      detail: `Today: ${vendor.hours}`,
+      detail: `Currently ${vendor.hours}`,
     },
     {
       icon: "bicycle-outline",
@@ -139,13 +132,13 @@ export default function VendorMore() {
       icon: "document-text-outline",
       label: "Order Settings",
       href: "/order-settings",
-      detail: "Accepting orders, preparation time and packaging charge",
+      detail: "Manage order acceptance, auto-accept, and order preferences",
     },
     {
       icon: "notifications-outline",
       label: "Notifications",
       href: "/notifications",
-      detail: "New orders and what has happened to them",
+      detail: "Manage push notifications and in-app alerts",
     },
     /*
      * "Register New Outlet" is gone at the client's request. It pointed at
@@ -162,6 +155,18 @@ export default function VendorMore() {
       meta: `${offers.filter((offer) => offer.status === "Active").length} Active`,
       href: "/offers",
     },
+    {
+      icon: "megaphone-outline",
+      label: "Marketing Tools",
+      href: "/offers",
+      detail: "Banners, featured listings and promotional tools",
+    },
+    {
+      icon: "gift-outline",
+      label: "Loyalty Program",
+      href: "/offers",
+      detail: "Manage your loyalty program and rewards",
+    },
   ];
 
   const money: Row[] = [
@@ -175,13 +180,13 @@ export default function VendorMore() {
       icon: "business-outline",
       label: "Bank Details",
       href: "/bank-details",
-      detail: "The account your payouts are sent to",
+      detail: "Manage bank account and payout details",
     },
     {
       icon: "shield-checkmark-outline",
       label: "Documents",
       href: "/documents",
-      detail: "Your FSSAI, PAN, GST and other documents",
+      detail: "Manage your KYC, FSSAI, PAN, GST and other documents",
     },
   ];
 
@@ -196,7 +201,7 @@ export default function VendorMore() {
       icon: "lock-closed-outline",
       label: "Privacy & Security",
       href: "/privacy-security",
-      detail: "How your account and data are protected",
+      detail: "Manage privacy settings and account security",
     },
     {
       icon: "help-circle-outline",
@@ -264,7 +269,7 @@ export default function VendorMore() {
         </Pressable>
 
         <Txt size="tiny" tone="faint" className="mt-2 text-center">
-          Logged in as {session?.phone || session?.email || vendor.name}
+          Logged in as {vendor.email}
         </Txt>
       </ScrollView>
     </SafeAreaView>

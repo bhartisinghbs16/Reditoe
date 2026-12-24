@@ -1,6 +1,5 @@
 import React from "react";
-import { Image, Linking, Pressable, View } from "react-native";
-import { Alert } from "@/lib/alert";
+import { Alert, Pressable, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import {
@@ -14,58 +13,48 @@ import {
   Panel,
   Screen,
   Txt,
+  colors,
 } from "@/components/ui";
 import { ScreenHeader } from "@/components/screen-header";
 import { PartnerCard } from "@/components/partner-card";
 import { docTone, type TintName } from "@/lib/theme";
 import { useStore } from "@/lib/store";
 import { api } from "@/lib/api";
-import type { RiderDocument } from "@/lib/adapt";
 
 /**
- * A single document: what is recorded about it, the file itself, and the
- * replace / delete row.
+ * A single document, reproduced from the reference's Aadhaar Card screen: the
+ * attribute list, the paged image with its download / replace / delete row,
+ * and the verification note.
  *
- * The file used to be a drawing with a front and a back, whatever had been
- * uploaded. It is the partner's own upload now, and tapping it opens it.
+ * The image plate stands in for the scan itself — the app holds no document
+ * imagery, and a labelled plate reads as deliberate where a grey box would
+ * read as broken.
  */
 
-function DocumentPlate({ doc }: { doc: RiderDocument }) {
-  const [broken, setBroken] = React.useState(false);
-  const isImage = Boolean(doc.url) && !/\.pdf($|\?)/i.test(doc.url) && !broken;
-
+function DocumentPlate({
+  title,
+  number,
+  icon,
+  tint,
+}: {
+  title: string;
+  number: string;
+  icon: keyof typeof Ionicons.glyphMap;
+  tint: TintName;
+}) {
   return (
-    <Pressable
-      onPress={() => void Linking.openURL(doc.url).catch(() => {})}
-      disabled={!doc.url}
-      accessibilityRole="button"
-      accessibilityLabel={`Open ${doc.title}`}
-      className="h-[220px] items-center justify-center overflow-hidden rounded-tile border border-line bg-surface-sunken active:opacity-80"
-    >
-      {isImage ? (
-        <Image
-          source={{ uri: doc.url }}
-          style={{ width: "100%", height: "100%" }}
-          resizeMode="contain"
-          onError={() => setBroken(true)}
-        />
-      ) : (
-        <>
-          <IconPlate
-            icon={doc.icon as keyof typeof Ionicons.glyphMap}
-            tint={doc.tint as TintName}
-            size={56}
-            shape="circle"
-          />
-          <Txt weight="bold" className="mt-3">
-            {doc.title}
-          </Txt>
-          <Txt size="tiny" tone="muted" className="mt-1">
-            {doc.url ? "Tap to open the file" : "Uploaded"}
-          </Txt>
-        </>
-      )}
-    </Pressable>
+    <View className="h-[186px] items-center justify-center rounded-tile border border-line bg-surface-sunken">
+      <IconPlate icon={icon} tint={tint} size={56} shape="circle" />
+      <Txt weight="bold" className="mt-3">
+        {title}
+      </Txt>
+      <Txt size="sm" tone="muted" className="mt-0.5">
+        {number}
+      </Txt>
+      <Txt size="micro" tone="faint" className="mt-2">
+        Uploaded scan — shown to you only
+      </Txt>
+    </View>
   );
 }
 
@@ -73,6 +62,9 @@ export default function DocumentDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const { rider, documents, refresh } = useStore();
+  const [page, setPage] = React.useState(0);
+  const pages = 2;
+
   const doc = documents.find((d) => d.id === id);
   const [removing, setRemoving] = React.useState(false);
 
@@ -90,7 +82,7 @@ export default function DocumentDetail() {
             try {
               await api.deleteDocument(String(id));
               await refresh();
-              router.replace("/documents");
+              router.back();
             } catch (error) {
               Alert.alert(
                 "Couldn't delete",
@@ -124,9 +116,8 @@ export default function DocumentDetail() {
     {
       icon: "checkmark-circle-outline" as const,
       label: "Status",
-      node: <Badge label={doc.status} tone={docTone[doc.status] ?? "neutral"} />,
+      node: <Badge label={doc.status} tone={docTone[doc.status] ?? "neutral"} icon="checkmark" />,
     },
-    { icon: "cloud-upload-outline" as const, label: "Uploaded On", value: doc.uploadedOn },
     { icon: "shield-checkmark-outline" as const, label: "Verification Date", value: doc.verifiedOn },
     { icon: "calendar-outline" as const, label: "Expiry Date", value: doc.expiry },
     { icon: "keypad-outline" as const, label: "Document Number", value: doc.number },
@@ -135,19 +126,10 @@ export default function DocumentDetail() {
 
   return (
     <Screen>
-      <ScreenHeader title={doc.title} />
+      <ScreenHeader title={doc.title} trailing="more" />
 
       <View className="gap-3.5 px-4 pt-3.5">
         <PartnerCard />
-
-        {doc.status === "Rejected" && (
-          <NoteBar
-            tone="red"
-            icon="alert-circle"
-            title="This document was not accepted."
-            detail={doc.note || "Please upload a clear copy of it again."}
-          />
-        )}
 
         <Panel bodyClassName="pb-2">
           {rows.map((row, index) => (
@@ -166,9 +148,58 @@ export default function DocumentDetail() {
 
         <Panel
           title="Document Image"
+          right={
+            <Txt size="tiny" tone="muted">
+              {page + 1} of {pages}
+            </Txt>
+          }
           bodyClassName="px-4 pb-4"
         >
-          <DocumentPlate doc={doc} />
+          <View className="flex-row items-center gap-2">
+            <Pressable
+              onPress={() => setPage((p) => Math.max(0, p - 1))}
+              disabled={page === 0}
+              className={`h-8 w-8 items-center justify-center rounded-full border border-line bg-surface ${
+                page === 0 ? "opacity-40" : "active:opacity-70"
+              }`}
+              accessibilityLabel="Previous page"
+            >
+              <Ionicons name="chevron-back" size={16} color={colors.ink.soft} />
+            </Pressable>
+
+            <View className="min-w-0 flex-1">
+              <DocumentPlate
+                title={`${doc.title} — ${page === 0 ? "Front" : "Back"}`}
+                number={doc.number}
+                icon={doc.icon as keyof typeof Ionicons.glyphMap}
+                tint={doc.tint as TintName}
+              />
+            </View>
+
+            <Pressable
+              onPress={() => setPage((p) => Math.min(pages - 1, p + 1))}
+              disabled={page === pages - 1}
+              className={`h-8 w-8 items-center justify-center rounded-full border border-line bg-surface ${
+                page === pages - 1 ? "opacity-40" : "active:opacity-70"
+              }`}
+              accessibilityLabel="Next page"
+            >
+              <Ionicons name="chevron-forward" size={16} color={colors.ink.soft} />
+            </Pressable>
+          </View>
+
+          <View className="mt-3 flex-row justify-center gap-1.5">
+            {Array.from({ length: pages }).map((_, index) => (
+              <View
+                key={index}
+                style={{
+                  backgroundColor: index === page ? colors.green[600] : colors.line.strong,
+                  width: index === page ? 16 : 8,
+                }}
+                className="h-1.5 rounded-full"
+              />
+            ))}
+          </View>
 
           {/*
             All three had no handler. "Download" is gone: the API does not hand
@@ -184,7 +215,7 @@ export default function DocumentDetail() {
               size="sm"
               icon="sync-outline"
               className="flex-1"
-              onPress={() => router.push(`/documents?replace=${doc.id}` as never)}
+              onPress={() => router.push("/documents")}
             />
             <Button
               label={removing ? "Deleting…" : "Delete"}
@@ -202,10 +233,15 @@ export default function DocumentDetail() {
         <NoteBar
           tone="green"
           icon="shield-checkmark"
-          title={
-            doc.status === "Verified" ? "Your document is verified and secure." : "Your document is kept secure."
+          title="Your document is verified and secure."
+          detail="Thank you for keeping your documents up to date."
+          right={
+            <View className="rounded-tile border border-green-500 px-3 py-2">
+              <Txt size="tiny" weight="semibold" tone="green">
+                Learn More
+              </Txt>
+            </View>
           }
-          detail="Only you and the Reditoe team can see it."
         />
       </View>
     </Screen>

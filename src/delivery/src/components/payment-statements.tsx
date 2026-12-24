@@ -1,6 +1,5 @@
 import React from "react";
-import { ActivityIndicator, AppState, Linking, Pressable, View } from "react-native";
-import { Alert } from "@/lib/alert";
+import { ActivityIndicator, Alert, AppState, Linking, Pressable, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { Button, Panel, Txt, colors } from "@/components/ui";

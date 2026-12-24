@@ -10,16 +10,16 @@ import { useStore } from "@/lib/store";
  *
  * The reference ships an illustrated courier here; until that artwork lands a
  * tinted plate with a helmet reads as deliberate rather than as a broken
- * image. The badge in the corner is the reference's green tick, for partners
- * whose documents have been approved.
+ * image. The badge in the corner is the reference's green tick, or the camera
+ * button on the two profile screens.
  */
 export function Avatar({
   size = 64,
-  badge,
+  badge = "verified",
   onPress,
 }: {
   size?: number;
-  badge?: "verified" | "none";
+  badge?: "verified" | "camera" | "none";
   onPress?: () => void;
 }) {
   const Wrapper: React.ComponentType<any> = onPress ? Pressable : View;
@@ -34,7 +34,7 @@ export function Avatar({
         <Ionicons name="bicycle" size={size * 0.5} color={colors.brand[500]} />
       </View>
 
-      {badge === "verified" && (
+      {badge !== "none" && (
         <View
           style={{
             width: dot,
@@ -45,7 +45,7 @@ export function Avatar({
           className="absolute bottom-0 right-0 items-center justify-center border-2 border-white"
         >
           <Ionicons
-            name="checkmark"
+            name={badge === "camera" ? "camera" : "checkmark"}
             size={dot * 0.55}
             color="#ffffff"
           />
@@ -63,6 +63,7 @@ export function Avatar({
 export function PartnerCard({
   greeting,
   card = true,
+  cameraBadge,
   chevron,
   onPress,
   className = "",
@@ -71,6 +72,7 @@ export function PartnerCard({
   greeting?: string;
   /** Off for the dashboard, where the strip sits directly on the page. */
   card?: boolean;
+  cameraBadge?: boolean;
   chevron?: boolean;
   onPress?: () => void;
   className?: string;
@@ -79,7 +81,7 @@ export function PartnerCard({
 
   const body = (
     <View className="flex-row items-center gap-3 p-4">
-      <Avatar size={64} badge={rider.verified ? "verified" : "none"} />
+      <Avatar size={64} badge={cameraBadge ? "camera" : "verified"} />
 
       <View className="min-w-0 flex-1">
         {greeting && (

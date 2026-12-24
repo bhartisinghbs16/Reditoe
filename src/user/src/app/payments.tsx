@@ -15,9 +15,8 @@ import {
 } from "@/components/ui";
 import { ScreenHeader, HeaderAction } from "@/components/screen-header";
 import { accents } from "@/lib/theme";
-import { date } from "@/lib/format";
+import { currency } from "@/lib/format";
 import { useStore } from "@/lib/store";
-import { isCash, paymentName } from "@/lib/payment-name";
 
 /**
  * "Payment & Refunds", copied from the reference: the security note, the four
@@ -31,7 +30,6 @@ const QUICK_ACTIONS = [
     title: "View Invoices",
     detail: "Download bills",
     accent: "red" as const,
-    href: "/orders?tab=Delivered",
   },
   {
     icon: "time-outline" as const,
@@ -40,30 +38,27 @@ const QUICK_ACTIONS = [
     accent: "purple" as const,
     href: "/refunds",
   },
-  // "Saved Cards" and "UPI ID" were here with nothing behind them: card and
-  // UPI details are entered on the payment partner's screen and never kept.
   {
-    icon: "wallet-outline" as const,
-    title: "Reditoe Wallet",
-    detail: "Balance & top-up",
-    accent: "green" as const,
-    href: "/wallet",
+    icon: "card-outline" as const,
+    title: "Saved Cards",
+    detail: "Manage cards",
+    accent: "blue" as const,
   },
   {
-    icon: "headset-outline" as const,
-    title: "Payment Help",
-    detail: "Contact support",
+    icon: "shield-checkmark-outline" as const,
+    title: "UPI ID",
+    detail: "Manage UPI",
     accent: "amber" as const,
-    href: "/support",
   },
 ];
 
-/** The few letters in the box beside each method. */
-const SHORT: Record<string, string> = {
-  "Online payment": "PAY",
-  "Reditoe Money": "WLT",
-  "Cash on Delivery": "COD",
-  UPI: "UPI",
+/** How the stored paymentMethod values read on screen. */
+const METHOD_LABELS: Record<string, { label: string; short: string }> = {
+  razorpay: { label: "Razorpay", short: "RZP" },
+  cashfree: { label: "Cashfree", short: "CF" },
+  wallet: { label: "Reditoe Money", short: "WLT" },
+  cod: { label: "Cash on Delivery", short: "COD" },
+  UPI: { label: "UPI", short: "UPI" },
 };
 
 export default function PaymentsScreen() {
@@ -85,7 +80,7 @@ export default function PaymentsScreen() {
   const methodsUsed = React.useMemo(() => {
     const seen = new Map<string, { method: string; count: number; last: string }>();
     for (const order of paid) {
-      const key = paymentName(order.paymentMethod);
+      const key = order.paymentMethod;
       const existing = seen.get(key);
       seen.set(key, {
         method: key,
@@ -102,9 +97,7 @@ export default function PaymentsScreen() {
       <ScreenHeader
         title="Payment & Refunds"
         subtitle="All your payments and refunds"
-        right={
-          <HeaderAction icon="headset-outline" label="Help" onPress={() => router.push("/support")} />
-        }
+        right={<HeaderAction icon="headset-outline" label="Help" />}
       />
 
       <ScrollView showsVerticalScrollIndicator={false} contentContainerClassName="pb-10">
@@ -113,7 +106,8 @@ export default function PaymentsScreen() {
             icon="lock-closed"
             tone="ok"
             title="100% Secure Payments"
-            detail="Card and UPI details are entered on our payment partner's secure screen and are never stored in this app"
+            detail="All transactions are encrypted and secure"
+            action="Learn More"
           />
         </View>
 
@@ -143,7 +137,7 @@ export default function PaymentsScreen() {
 
         {/* Payment methods */}
         <Card className="mx-4 mt-4 p-3">
-          <SectionHead title="Payment Methods Used" />
+          <SectionHead title="Payment Methods" action="Manage" onAction={() => {}} />
 
           {methodsUsed.length === 0 ? (
             <Txt size="sm" tone="muted" className="mt-3">
@@ -157,13 +151,14 @@ export default function PaymentsScreen() {
                   <View className="flex-row items-center gap-3 px-3 py-3">
                     <View className="h-9 w-14 items-center justify-center rounded-md border border-line bg-surface">
                       <Txt size="micro" weight="bold" tone="soft">
-                        {SHORT[entry.method] ?? entry.method.slice(0, 4).toUpperCase()}
+                        {METHOD_LABELS[entry.method]?.short ??
+                          entry.method.slice(0, 4).toUpperCase()}
                       </Txt>
                     </View>
 
                     <View className="min-w-0 flex-1">
                       <Txt weight="semibold" numberOfLines={1}>
-                        {entry.method}
+                        {METHOD_LABELS[entry.method]?.label ?? entry.method}
                       </Txt>
                       <Txt size="tiny" tone="muted">
                         {entry.count === 1 ? "Used once" : `Used ${entry.count} times`}
@@ -207,27 +202,19 @@ export default function PaymentsScreen() {
                   />
                   <View className="min-w-0 flex-1">
                     <Txt weight="semibold" numberOfLines={1}>
-                      {restaurantById(order.restaurantId)?.name || order.restaurantInfo?.name || "Order"}
+                      {restaurantById(order.restaurantId)?.name ?? "Order"}
                     </Txt>
                     <Txt size="tiny" tone="muted" numberOfLines={1}>
                       Order ID: {order.code} ·{" "}
-                      {date(order.placedAt)}
+                      {new Date(order.placedAt).toLocaleDateString()}
                     </Txt>
                   </View>
                   <View className="items-end">
                     <Txt size="sm" weight="bold" tone={refunded ? "ok" : "default"}>
                       {refunded ? "+ " : ""}₹{order.totals.toPay.toFixed(2)}
                     </Txt>
-                    <Txt
-                      size="tiny"
-                      weight="semibold"
-                      tone={order.status === "Cancelled" ? "bad" : refunded ? "info" : "ok"}
-                    >
-                      {["Cancelled", "Refunded"].includes(order.status)
-                        ? order.status
-                        : isCash(order.paymentMethod) && order.status !== "Delivered"
-                          ? "Pay on delivery"
-                          : "Paid"}
+                    <Txt size="tiny" weight="semibold" tone="ok">
+                      {order.status}
                     </Txt>
                   </View>
                   <Ionicons name="chevron-forward" size={16} color={colors.ink.faint} />

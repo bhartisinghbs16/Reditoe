@@ -1,7 +1,6 @@
 import React from "react";
-import { Modal, Pressable, ScrollView, TextInput, View } from "react-native";
-import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
-import { Alert } from "@/lib/alert";
+import { Alert, Modal, Pressable, ScrollView, View } from "react-native";
+import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
@@ -19,7 +18,6 @@ import { photoUri } from "@/lib/images";
 import { accents, categoryTint, statusFor } from "@/lib/theme";
 import { currency, currencyExact, friendlyDateTime, time } from "@/lib/format";
 import { type PlacedOrder, useStore } from "@/lib/store";
-import { useReorder } from "@/lib/reorder";
 import { shareReferral } from "@/lib/referral";
 
 /**
@@ -39,9 +37,9 @@ const TABS = ["All", "Ongoing", "Delivered", "Cancelled", "Refunded"] as const;
  */
 const PERIODS = [
   { label: "All Time", days: null },
-  { label: "Last 30 Days", days: 30 },
+  { label: "This Month", days: 30 },
   { label: "Last 3 Months", days: 90 },
-  { label: "Last 12 Months", days: 365 },
+  { label: "This Year", days: 365 },
 ] as const;
 
 /** How many orders a page shows, so "Next" has something to do. */
@@ -49,8 +47,7 @@ const PAGE_SIZE = 10;
 
 function OrderCard({ order, index }: { order: PlacedOrder; index: number }) {
   const router = useRouter();
-  const { restaurantById } = useStore();
-  const orderAgain = useReorder();
+  const { addLine, dishById, restaurantById } = useStore();
   const restaurant = restaurantById(order.restaurantId);
   const status = statusFor(order.status);
   const live = order.status !== "Delivered" && order.status !== "Cancelled" &&
@@ -58,13 +55,26 @@ function OrderCard({ order, index }: { order: PlacedOrder; index: number }) {
 
   const itemCount = order.lines.reduce((sum, l) => sum + l.quantity, 0);
 
+  const reorder = () => {
+    order.lines.forEach((line) => {
+      const dish = dishById(line.dishId);
+      if (!dish) return;
+      for (let i = 0; i < line.quantity; i++) {
+        addLine(dish, {
+          portionName: line.portionName,
+          unitPrice: line.unitPrice,
+          extras: [],
+        });
+      }
+    });
+    router.push("/cart");
+  };
+
   const closingLine =
     order.status === "Delivered" && order.deliveredAt
       ? `Delivered at ${time(order.deliveredAt)}`
       : order.status === "Cancelled"
-        ? order.reachedAt?.Cancelled
-          ? `Cancelled at ${time(order.reachedAt.Cancelled)}`
-          : "Cancelled"
+        ? `Cancelled at ${time(order.placedAt)}`
         : order.status === "Refunded"
           ? "Refund credited"
           : `Arriving by ${time(order.etaAt)}`;
@@ -87,8 +97,9 @@ function OrderCard({ order, index }: { order: PlacedOrder; index: number }) {
           <View className="flex-row items-start gap-2">
             <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
               <Txt weight="bold" numberOfLines={1} className="min-w-0 flex-shrink">
-                {restaurant?.name || order.restaurantInfo?.name || "Restaurant"}
+                {restaurant?.name ?? "Restaurant"}
               </Txt>
+              <Ionicons name="checkmark-circle" size={14} color={colors.leaf[600]} />
             </View>
             <Badge label={status.label} tone={status.tone} />
             <Ionicons name="chevron-forward" size={16} color={colors.ink.faint} />
@@ -121,9 +132,9 @@ function OrderCard({ order, index }: { order: PlacedOrder; index: number }) {
           </Txt>
         </Pressable>
 
-        {(
+        {order.status !== "Cancelled" && order.status !== "Refunded" && (
           <Pressable
-            onPress={live ? () => router.push(`/track/${order.id}`) : () => orderAgain(order)}
+            onPress={live ? () => router.push(`/track/${order.id}`) : reorder}
             className="h-10 flex-1 flex-row items-center justify-center gap-1.5 rounded-tile border border-brand-500 bg-surface active:opacity-70"
           >
             <Ionicons
@@ -143,25 +154,8 @@ function OrderCard({ order, index }: { order: PlacedOrder; index: number }) {
 
 export default function OrdersScreen() {
   const router = useRouter();
-  const { orders, ordersLoaded, refreshOrders, itemCount } = useStore();
-  const params = useLocalSearchParams<{ tab?: string }>();
+  const { orders, itemCount } = useStore();
   const [tab, setTab] = React.useState<(typeof TABS)[number]>("All");
-  /** Null while the search box is closed. */
-  const [query, setQuery] = React.useState<string | null>(null);
-
-  // Orders placed on another phone or cancelled by the restaurant meanwhile.
-  useFocusEffect(
-    React.useCallback(() => {
-      void refreshOrders();
-    }, [refreshOrders])
-  );
-
-  // The shortcuts on the Account page each name the list they open.
-  React.useEffect(() => {
-    const asked = TABS.find((entry) => entry === params.tab);
-    if (asked) setTab(asked);
-    if (asked) router.setParams({ tab: "" });
-  }, [params.tab, router]);
   const [periodIndex, setPeriodIndex] = React.useState(0);
   const [restaurantId, setRestaurantId] = React.useState<string | null>(null);
   const [page, setPage] = React.useState(0);
@@ -173,10 +167,7 @@ export default function OrdersScreen() {
     const seen = new Map<string, string>();
     for (const order of orders) {
       if (seen.has(order.restaurantId)) continue;
-      seen.set(
-        order.restaurantId,
-        restaurantById(order.restaurantId)?.name || order.restaurantInfo?.name || "Restaurant"
-      );
+      seen.set(order.restaurantId, restaurantById(order.restaurantId)?.name ?? "Restaurant");
     }
     return [...seen.entries()].map(([id, name]) => ({ id, name }));
   }, [orders, restaurantById]);
@@ -199,17 +190,7 @@ export default function OrdersScreen() {
       const cutoff = Date.now() - period.days * 24 * 60 * 60 * 1000;
       return new Date(order.placedAt).getTime() >= cutoff;
     })
-    .filter((order) => !restaurantId || order.restaurantId === restaurantId)
-    .filter((order) => {
-      const needle = query?.trim().toLowerCase();
-      if (!needle) return true;
-      return [
-        order.code,
-        restaurantById(order.restaurantId)?.name,
-        order.restaurantInfo?.name,
-        ...order.lines.map((line) => line.name),
-      ].some((text) => text?.toLowerCase().includes(needle));
-    });
+    .filter((order) => !restaurantId || order.restaurantId === restaurantId);
 
   /* A page of them, so the pager below is telling the truth. */
   const pageCount = Math.max(1, Math.ceil(matching.length / PAGE_SIZE));
@@ -219,12 +200,9 @@ export default function OrdersScreen() {
   /* Any change to what is being filtered starts again at the first page. */
   React.useEffect(() => {
     setPage(0);
-  }, [tab, periodIndex, restaurantId, query]);
+  }, [tab, periodIndex, restaurantId]);
 
-  // Coupons on orders that went ahead, over the whole list.
-  const savedInAll = orders
-    .filter((order) => order.status !== "Cancelled" && order.status !== "Refunded")
-    .reduce((sum, order) => sum + order.totals.saved, 0);
+  const savedThisMonth = orders.reduce((sum, order) => sum + order.totals.saved, 0);
 
   /** The last order worth rating — the newest one that actually arrived. */
   const lastDelivered = React.useMemo(
@@ -277,11 +255,7 @@ export default function OrdersScreen() {
             View and track all your orders
           </Txt>
         </View>
-        <HeaderIcon
-          icon={query === null ? "search" : "close"}
-          onPress={() => setQuery((open) => (open === null ? "" : null))}
-          label={query === null ? "Search orders" : "Close search"}
-        />
+        <HeaderIcon icon="search" onPress={() => router.push("/search")} label="Search orders" />
         {/* Was decoration: no handler, beside a working search icon. */}
         <HeaderIcon
           icon="funnel-outline"
@@ -290,21 +264,6 @@ export default function OrdersScreen() {
           onPress={() => setPeriodIndex((i) => (i + 1) % PERIODS.length)}
         />
       </View>
-
-      {query !== null && (
-        <View className="mx-4 mb-2 h-11 flex-row items-center gap-2 rounded-xl border border-line px-3">
-          <Ionicons name="search" size={17} color={colors.ink.muted} />
-          <TextInput
-            value={query}
-            onChangeText={setQuery}
-            autoFocus
-            placeholder="Restaurant, dish or order ID"
-            placeholderTextColor={colors.ink.faint}
-            accessibilityLabel="Search your orders"
-            className="flex-1 p-0 text-[15px] text-ink"
-          />
-        </View>
-      )}
 
       <TabStrip tabs={TABS} value={tab} onChange={setTab} />
 
@@ -356,7 +315,6 @@ export default function OrdersScreen() {
               setTab("All");
               setPeriodIndex(0);
               setRestaurantId(null);
-              setQuery(null);
             }}
             hitSlop={8}
             className="px-2"
@@ -367,7 +325,7 @@ export default function OrdersScreen() {
           </Pressable>
         </ScrollView>
 
-        {savedInAll > 0 && (
+        {savedThisMonth > 0 && (
           <Pressable
             onPress={() => router.push("/offers")}
             className="mx-4 mb-4 flex-row items-center gap-3 rounded-card bg-sun-50 px-3 py-3 active:opacity-80"
@@ -377,7 +335,7 @@ export default function OrdersScreen() {
             </View>
             <View className="min-w-0 flex-1">
               <Txt size="sm" weight="bold" numberOfLines={2}>
-                You have saved {currency(savedInAll)} with offers
+                You saved {currency(savedThisMonth)} this month on your orders
               </Txt>
               <Txt size="tiny" tone="muted">
                 Keep ordering with Reditoe!
@@ -385,7 +343,7 @@ export default function OrdersScreen() {
             </View>
             <View className="flex-row items-center gap-0.5">
               <Txt size="tiny" weight="bold" tone="brand">
-                View Offers
+                View Savings
               </Txt>
               <Ionicons name="chevron-forward" size={12} color={colors.brand[600]} />
             </View>
@@ -395,14 +353,8 @@ export default function OrdersScreen() {
         {shown.length === 0 ? (
           <EmptyState
             icon="receipt-outline"
-            title={ordersLoaded ? "No orders here" : "Loading your orders…"}
-            detail={
-              !ordersLoaded
-                ? undefined
-                : orders.length === 0
-                  ? "Your orders appear here once you place one."
-                  : "Nothing matches this filter yet."
-            }
+            title="No orders here"
+            detail="Nothing matches this filter yet."
             action="Browse restaurants"
             onAction={() => router.push("/")}
           />

@@ -2,13 +2,11 @@ import React from "react";
 import { ActivityIndicator, ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
-import { ActionLink, Card, Txt, colors } from "@/components/ui";
+import { Card, Txt, colors } from "@/components/ui";
 import { ScreenHeader } from "@/components/screen-header";
 import { Photo } from "@/components/photo";
 import { api } from "@/lib/api";
 import { useStore } from "@/lib/store";
-import { img } from "@/lib/images";
 
 /**
  * Everything the platform holds about this restaurant.
@@ -18,22 +16,11 @@ import { img } from "@/lib/images";
  * checking their own record wants to see all of it at once, and splitting it
  * across three taps would be three screens each too thin to be worth opening.
  *
- * Each section leads to the screen that changes it. The address and cuisines
- * have none: they are what was approved, and change through support.
+ * Read-only for now, deliberately. Changing the name or address of an
+ * approved restaurant is an application to change it, not a text edit, and
+ * pretending otherwise would let a vendor quietly become a different business
+ * than the one that was approved.
  */
-
-/** A section's title, and the way to the screen where it is changed. */
-function SectionTitle({ title, action, href }: { title: string; action?: string; href?: string }) {
-  const router = useRouter();
-  return (
-    <View className="mb-1 flex-row items-center justify-between">
-      <Txt weight="bold">{title}</Txt>
-      {action && href && (
-        <ActionLink label={action} accent="indigo" onPress={() => router.push(href as never)} />
-      )}
-    </View>
-  );
-}
 
 function Row({ label, value }: { label: string; value?: string | null }) {
   return (
@@ -49,9 +36,10 @@ function Row({ label, value }: { label: string; value?: string | null }) {
 }
 
 interface VendorDocument {
-  title?: string;
-  number?: string | null;
+  documentType?: string;
   status?: string;
+  fileName?: string;
+  uploadedAt?: string;
 }
 
 export default function RestaurantInfoScreen() {
@@ -88,7 +76,7 @@ export default function RestaurantInfoScreen() {
       <ScrollView showsVerticalScrollIndicator={false} contentContainerClassName="pb-10">
         <View className="px-4 pt-3">
           <Card className="items-center p-4">
-            <Photo uri={vendor.image ?? img(vendor.photo, 200)} width={72} height={72} radius={36} />
+            <Photo uri={vendor.image ?? ""} width={72} height={72} radius={36} />
             <Txt size="lg" weight="bold" className="mt-2">
               {vendor.name}
             </Txt>
@@ -109,9 +97,10 @@ export default function RestaurantInfoScreen() {
 
         <View className="px-4 pt-3">
           <Card className="p-4">
-            <SectionTitle title="Details" action="Edit" href="/edit-profile" />
+            <Txt weight="bold" className="mb-1">
+              Details
+            </Txt>
             <Row label="Restaurant" value={vendor.name} />
-            <Row label="Contact number" value={vendor.phone} />
             <Row label="Email" value={vendor.email} />
             <Row label="Address" value={vendor.address} />
             <Row label="Cuisines" value={vendor.cuisines} />
@@ -121,8 +110,10 @@ export default function RestaurantInfoScreen() {
 
         <View className="px-4 pt-3">
           <Card className="p-4">
-            <SectionTitle title="Working hours" action="Change" href="/working-hours" />
-            <Row label="Today" value={vendor.hours} />
+            <Txt weight="bold" className="mb-1">
+              Working hours
+            </Txt>
+            <Row label="Opening hours" value={vendor.hours} />
             <Row
               label="Currently"
               value={vendor.isOpen ? "Open — taking orders" : "Closed"}
@@ -135,7 +126,9 @@ export default function RestaurantInfoScreen() {
 
         <View className="px-4 pt-3">
           <Card className="p-4">
-            <SectionTitle title="Delivery area" action="Change" href="/delivery-area" />
+            <Txt weight="bold" className="mb-1">
+              Delivery area
+            </Txt>
             <Row
               label="Delivery radius"
               value={vendor.deliveryRadiusKm ? `${vendor.deliveryRadiusKm} km` : "Not set"}
@@ -153,7 +146,9 @@ export default function RestaurantInfoScreen() {
 
         <View className="px-4 pt-3">
           <Card className="p-4">
-            <SectionTitle title="Documents" action="Manage" href="/documents" />
+            <Txt weight="bold" className="mb-2">
+              Documents
+            </Txt>
 
             {loading ? (
               <View className="items-center py-4">
@@ -162,28 +157,26 @@ export default function RestaurantInfoScreen() {
             ) : documents && documents.length > 0 ? (
               documents.map((doc, index) => (
                 <View
-                  key={`${doc.title}-${index}`}
+                  key={`${doc.documentType}-${index}`}
                   className="flex-row items-center gap-2.5 border-b border-line py-2.5 last:border-0"
                 >
                   <Ionicons name="document-text-outline" size={17} color={colors.ink.muted} />
                   <View className="min-w-0 flex-1">
                     <Txt size="sm" weight="semibold" numberOfLines={1}>
-                      {doc.title ?? "Document"}
+                      {doc.documentType ?? "Document"}
                     </Txt>
-                    {!!doc.number && (
+                    {!!doc.fileName && (
                       <Txt size="micro" tone="muted" numberOfLines={1}>
-                        No. {doc.number}
+                        {doc.fileName}
                       </Txt>
                     )}
                   </View>
                   <Txt
                     size="micro"
                     weight="bold"
-                    tone={
-                      doc.status === "verified" ? "ok" : doc.status === "rejected" ? "bad" : "warn"
-                    }
+                    tone={doc.status === "approved" ? "ok" : "warn"}
                   >
-                    {{ verified: "Verified", rejected: "Rejected" }[doc.status ?? ""] ?? "Pending"}
+                    {doc.status ?? "pending"}
                   </Txt>
                 </View>
               ))

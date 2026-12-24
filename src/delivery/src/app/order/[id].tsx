@@ -109,10 +109,10 @@ function ContactRow({
 export default function OrderDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
-  const { orders, history, cancelled, ready } = useStore();
+  const { orders, history, ready } = useStore();
   const [mapNote, setMapNote] = React.useState<string | null>(null);
   const order: Order | undefined =
-    [...orders, ...history, ...cancelled].find((o) => o.id === id);
+    orders.find((o) => o.id === id) ?? history.find((o) => o.id === id);
   const remainingKm = useRemainingKm(order?.customer.at ?? null, order?.stage === "at_customer");
 
   if (!order) {
@@ -236,22 +236,13 @@ export default function OrderDetail() {
             label="Your Earning"
             valueNode={
               <Txt weight="bold" tone="green">
-                {order.stage === "cancelled" ? "—" : money(order.payout)}
+                {money(order.payout)}
               </Txt>
             }
           />
           <Divider />
           <DetailRow label="Distance" value={kmLabel(tripKm)} />
         </Panel>
-
-        {order.stage === "cancelled" && (
-          <NoteBar
-            tone="red"
-            icon="close-circle"
-            title="Cancelled"
-            detail="This order was cancelled. There is nothing more to do for it."
-          />
-        )}
 
         {order.stage === "delivered" && (
           <NoteBar

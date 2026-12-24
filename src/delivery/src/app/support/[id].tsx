@@ -7,7 +7,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { useLocalSearchParams } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Badge, Txt, colors } from "@/components/ui";
@@ -35,6 +35,7 @@ const STATUS_TONE = {
 
 export default function SupportThread() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const router = useRouter();
 
   const [ticket, setTicket] = React.useState<SupportTicket | null>(null);
   const [draft, setDraft] = React.useState("");
@@ -90,6 +91,7 @@ export default function SupportThread() {
       <ScreenHeader
         title={ticket?.subject ?? "Support"}
         trailing="none"
+        onBack={() => router.back()}
       />
       {/* The reference beside the status, so a rider can quote it. */}
       {badge && (
