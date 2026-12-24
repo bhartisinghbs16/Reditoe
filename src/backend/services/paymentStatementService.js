@@ -165,7 +165,7 @@ export async function riderStatementData(riderId, period, { earningIds, bonusTim
     period: { from: period.start, to: period.end, generatedAt: now || new Date() },
     earnings: earnings.map((e) => ({
       ...e,
-      orderNumber: e.incentiveProgressId ? 'Incentive' : e.referralType ? 'Referral' : e.orderId?.orderNumber || '',
+      orderNumber: e.orderId?.orderNumber || '',
       tip: e.orderId?.tip || 0,
     })),
     bonus: bonuses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0),
@@ -173,7 +173,7 @@ export async function riderStatementData(riderId, period, { earningIds, bonusTim
     bank: bank || rider.bankDetails || {},
     stats: { total: assigned + rejected, accepted: assigned, rejected, cancelled, escalations: escalated },
   });
-  return { data, rider, earnings };
+  return { data, rider };
 }
 
 /* ── Process Payment ────────────────────────────────────────────────────── */
@@ -275,7 +275,7 @@ async function issueForRestaurant(restaurantId, orderIds, period, adminId) {
 async function issueForRider(riderId, earningIds, bonusTimes, period, adminId) {
   const built = await riderStatementData(riderId, period, { earningIds, bonusTimes });
   if (built.missing) return { skipped: 'The delivery partner no longer exists.' };
-  const { data, rider, earnings } = built;
+  const { data, rider } = built;
   const { totalEarning, incentive, tips, bonus, netPayable } = data.summary;
   const gross = round2(totalEarning + incentive + tips + bonus);
   const statement = await issue(data.bill.number, {
@@ -286,7 +286,7 @@ async function issueForRider(riderId, earningIds, bonusTimes, period, adminId) {
     to: period.to,
     earningIds,
     bonusTimes,
-    deliveredCount: earnings.filter((e) => !e.incentiveProgressId && !e.referralType).length,
+    deliveredCount: data.rows.length,
     gross,
     deductions: round2(gross - netPayable),
     net: netPayable,

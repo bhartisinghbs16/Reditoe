@@ -38,35 +38,23 @@ export const releaseBonusForOrder = async ({ riderId, orderId, perOrder = CONVER
   const converted = round(Math.min(perOrder, wallet.bonusBalance));
   if (converted <= 0) return { converted: 0 };
 
-  const entry = {
+  wallet.bonusBalance = round(wallet.bonusBalance - converted);
+  wallet.balance = round(wallet.balance + converted);
+  wallet.bonusConverted = round(wallet.bonusConverted + converted);
+  wallet.bonusLedger.push({
     type: 'converted',
     amount: converted,
-    note: 'Released on a completed delivery',
+    note: `Released on a completed delivery`,
     orderId: orderId ?? null,
-    by: null,
     at: new Date(),
-  };
-  // Added to whatever the balance is by now: an incentive can be credited meanwhile.
-  const updated = await RiderWallet.findOneAndUpdate(
-    { _id: wallet._id, bonusBalance: wallet.bonusBalance },
-    [{
-      $set: {
-        bonusBalance: round(wallet.bonusBalance - converted),
-        balance: { $round: [{ $add: ['$balance', converted] }, 2] },
-        bonusConverted: { $round: [{ $add: [{ $ifNull: ['$bonusConverted', 0] }, converted] }, 2] },
-        bonusLedger: { $concatArrays: [{ $ifNull: ['$bonusLedger', []] }, [entry]] },
-        updatedAt: new Date(),
-      },
-    }],
-    { new: true }
-  );
-  // The bonus itself changed in between, so work it out again.
-  if (!updated) return releaseBonusForOrder({ riderId, orderId, perOrder });
+  });
+
+  await wallet.save();
 
   return {
     converted,
-    bonusRemaining: updated.bonusBalance,
-    withdrawable: updated.balance,
+    bonusRemaining: wallet.bonusBalance,
+    withdrawable: wallet.balance,
   };
 };
 

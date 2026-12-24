@@ -14,8 +14,6 @@ import assert from 'node:assert/strict';
 
 process.env.NODE_ENV = 'test';
 process.env.JWT_SECRET = 'test-secret-not-used-anywhere-else';
-process.env.RAZORPAY_KEY_ID = 'rzp_test_not_a_real_key';
-process.env.RAZORPAY_KEY_SECRET = 'not-a-real-secret';
 delete process.env.MONGODB_URI;
 delete process.env.GOOGLE_MAPS_API_KEY;
 

@@ -26,27 +26,6 @@ import websocketService from '../services/websocketService.js';
 import { closeOrderCommunicationIfNeeded } from '../services/orderCommunicationLifecycleService.js';
 import orderBroadcastService from '../services/orderBroadcastService.js';
 import { getKycDisplayStatus } from '../utils/kycStatus.js';
-import FileUpload from '../models/FileUpload.js';
-import { resolveRiderDocumentType } from '../utils/riderDocuments.js';
-
-/** What a partner can upload or remove, named as `User.kycDocuments` names it. */
-const RIDER_DOCUMENT_FIELDS = [
-  'drivingLicense',
-  'vehicleRC',
-  'vehiclePhoto',
-  'vehicleInsurance',
-  'pucCertificate',
-  'aadhaar',
-  'pan',
-  'gst',
-  'fssaiLicense',
-  'photo',
-  'selfie',
-  'passbookCancelledCheque',
-];
-
-/** The app's own name for a document whose stored name differs. */
-const riderDocumentField = (name) => (name === 'insurance' ? 'vehicleInsurance' : name);
 
 /**
  * Get rider profile information
@@ -244,8 +223,8 @@ export const updateRiderProfile = async (req, res) => {
     }
 
     if (address !== undefined) {
-      // One line of text on this model; the city and state are fields beside it.
-      updateData.address = String(address).trim();
+      // Merged, so setting a street does not wipe the city and state beside it.
+      updateData['address.fullAddress'] = String(address).trim();
     }
 
     const rider = await User.findByIdAndUpdate(
@@ -1449,12 +1428,6 @@ export const getRiderStats = async (req, res) => {
       ? Math.round((deliveredOrders.length / assignedOrders.length) * 100)
       : 0;
 
-    // Orders taken against orders turned down. Null until one was offered.
-    const declinedTrips = await Order.countDocuments({ declinedRiderIds: riderId });
-    const offeredTrips = allRiderOrders.length + declinedTrips;
-    const cancelledTrips = allRiderOrders.filter((order) => order.status === 'Cancelled').length;
-    const closedTrips = totalDeliveries + cancelledTrips;
-
     // Generate chart data (last 7 days, 4 weeks, 4 months)
     const dailyData = [];
     const weeklyData = [];
@@ -1538,10 +1511,7 @@ export const getRiderStats = async (req, res) => {
         totalEarnings,
         totalTrips: deliveredOrders.length,
         completedTrips: deliveredOrders.length,
-        cancelledTrips,
-        offeredTrips,
-        acceptedTrips: allRiderOrders.length,
-        completionRate: closedTrips > 0 ? Math.round((totalDeliveries / closedTrips) * 100) : null,
+        cancelledTrips: allRiderOrders.filter(order => order.status === 'Cancelled').length,
         avgRating,
         successRate,
         onlineHours,
@@ -1637,12 +1607,26 @@ export const toggleRiderStatus = async (req, res) => {
 export const uploadRiderDocument = async (req, res) => {
   try {
     const riderId = req.riderId;
-    const documentType = riderDocumentField(req.body?.documentType);
+    const { documentType } = req.body;
 
-    if (!documentType || !RIDER_DOCUMENT_FIELDS.includes(documentType)) {
+    // Validate document type
+    const allowedDocumentTypes = [
+      'drivingLicense',
+      'vehicleRC',
+      'vehiclePhoto',
+      'aadhaar',
+      'pan',
+      'gst',
+      'fssaiLicense',
+      'photo',
+      'addressProof',
+      'passbookCancelledCheque'
+    ];
+
+    if (!documentType || !allowedDocumentTypes.includes(documentType)) {
       return res.status(400).json({
         status: 'error',
-        message: `Document type must be one of: ${RIDER_DOCUMENT_FIELDS.join(', ')}`,
+        message: `Document type must be one of: ${allowedDocumentTypes.join(', ')}`,
       });
     }
 
@@ -1687,6 +1671,7 @@ export const uploadRiderDocument = async (req, res) => {
         });
 
     // Create file record
+    const FileUpload = (await import('../models/FileUpload.js')).default;
     const fileRecord = new FileUpload({
       originalName: req.file.originalname,
       filename: uploadResult.filename,
@@ -1709,21 +1694,6 @@ export const uploadRiderDocument = async (req, res) => {
       rider.kycDocuments = {};
     }
     rider.kycDocuments[documentType] = uploadResult.publicUrl;
-
-    // A new file has not been checked by anyone, whatever the old one was. The
-    // admin panel reads this record first, so without it it kept opening the
-    // file that had been replaced.
-    const recordType = resolveRiderDocumentType(documentType);
-    if (recordType) {
-      if (!rider.documentRecords) rider.documentRecords = new Map();
-      const previous = rider.documentRecords.get(recordType.key);
-      rider.documentRecords.set(recordType.key, {
-        number: previous?.number,
-        url: uploadResult.publicUrl,
-        uploadedAt: new Date(),
-        status: 'pending',
-      });
-    }
 
     await rider.save();
 
@@ -1766,7 +1736,7 @@ export const getRiderDocuments = async (req, res) => {
   try {
     const riderId = req.riderId;
 
-    const rider = await User.findById(riderId).select('kycDocuments documentRecords kycStatus').lean();
+    const rider = await User.findById(riderId).select('kycDocuments kycStatus');
     if (!rider) {
       return res.status(404).json({
         status: 'error',
@@ -1775,26 +1745,18 @@ export const getRiderDocuments = async (req, res) => {
     }
 
     // Transform kycDocuments to the format expected by mobile app
-    const uploads = await FileUpload.find({ uploadedBy: riderId, documentType: { $ne: null } })
-      .select('documentType publicUrl createdAt')
-      .lean();
-    const uploadedAt = new Map(uploads.map((file) => [file.publicUrl, file.createdAt]));
-
     const formattedDocuments = {};
-    for (const [key, docUrl] of Object.entries(rider.kycDocuments || {})) {
-      if (!docUrl) continue;
-      const record = rider.documentRecords?.[resolveRiderDocumentType(key)?.key];
-      formattedDocuments[key] = {
-        url: docUrl,
-        uploadedAt: record?.uploadedAt || uploadedAt.get(docUrl) || null,
-        // Partners approved before each document had its own record were
-        // approved on all of them together.
-        status: record?.status || (rider.kycStatus === 'approved' ? 'verified' : 'pending'),
-        verifiedAt: record?.verifiedAt || null,
-        expiryDate: record?.expiryDate || null,
-        number: record?.number || null,
-        note: record?.status === 'rejected' ? record?.note || null : null,
-      };
+    if (rider.kycDocuments) {
+      Object.keys(rider.kycDocuments).forEach(key => {
+        const docUrl = rider.kycDocuments[key];
+        if (docUrl) {
+          formattedDocuments[key] = {
+            url: docUrl,
+            uploadedAt: new Date().toISOString(),
+            status: 'uploaded'
+          };
+        }
+      });
     }
 
     res.status(200).json({
@@ -1817,9 +1779,23 @@ export const getRiderDocuments = async (req, res) => {
 export const deleteRiderDocument = async (req, res) => {
   try {
     const riderId = req.riderId;
-    const documentType = riderDocumentField(req.params.documentType);
+    const { documentType } = req.params;
 
-    if (!RIDER_DOCUMENT_FIELDS.includes(documentType)) {
+    // Validate document type
+    const allowedDocumentTypes = [
+      'drivingLicense',
+      'vehicleRC',
+      'vehiclePhoto',
+      'aadhaar',
+      'pan',
+      'gst',
+      'fssaiLicense',
+      'photo',
+      'addressProof',
+      'passbookCancelledCheque'
+    ];
+
+    if (!allowedDocumentTypes.includes(documentType)) {
       return res.status(400).json({
         status: 'error',
         message: `Invalid document type`,
@@ -1844,10 +1820,7 @@ export const deleteRiderDocument = async (req, res) => {
       }
 
       // Remove from rider documents
-      // `delete` on a mongoose document is not a change it saves.
-      rider.set(`kycDocuments.${documentType}`, undefined);
-      const recordType = resolveRiderDocumentType(documentType);
-      if (recordType) rider.documentRecords?.delete(recordType.key);
+      delete rider.kycDocuments[documentType];
       await rider.save();
     }
 

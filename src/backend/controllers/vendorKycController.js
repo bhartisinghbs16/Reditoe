@@ -8,7 +8,6 @@ import FileUpload from '../models/FileUpload.js';
 import VendorKYC from '../models/VendorKYC.js';
 import cloudStorageService from '../services/cloudStorageService.js';
 import mongoose from 'mongoose';
-import { deriveKycStatus, resolveDocumentType } from '../utils/restaurantDocuments.js';
 
 /**
  * Upload KYC document - POST /api/vendor/kyc/upload
@@ -87,7 +86,7 @@ export const uploadKycDocument = async (req, res) => {
         secureUrl: req.file.location,
       };
     } else {
-      // S3 multer failed ï¿½ ensure buffer exists for fallback
+      // S3 multer failed — ensure buffer exists for fallback
       if (!req.file.buffer && req.file.path) {
         const fs = await import('fs');
         req.file.buffer = fs.readFileSync(req.file.path);
@@ -160,29 +159,6 @@ export const uploadKycDocument = async (req, res) => {
     // If all required documents are uploaded, set KYC status to under_review
     if (uploadedDocuments.length === requiredDocuments.length && restaurant.kycStatus === 'pending') {
       restaurant.kycStatus = 'under_review';
-    }
-
-    /*
-     * The record the admin console and the app's own Documents screen read.
-     * Without it a document sent from the app was stored and then shown to
-     * nobody. A new file starts over at pending, which is how a rejected one
-     * is answered.
-     */
-    const recordType = resolveDocumentType(documentType);
-    if (recordType) {
-      if (!restaurant.documentRecords) restaurant.documentRecords = new Map();
-      const previous = restaurant.documentRecords.get(recordType.key);
-      restaurant.documentRecords.set(recordType.key, {
-        url: uploadResult.publicUrl,
-        number: previous?.number,
-        uploadedAt: new Date(),
-        expiryDate: undefined,
-        status: 'pending',
-      });
-      if (recordType.flag) {
-        restaurant.set(`documentVerificationStatus.${recordType.flag}`, false);
-      }
-      restaurant.kycStatus = deriveKycStatus(restaurant.documentRecords);
     }
 
     await restaurant.save();

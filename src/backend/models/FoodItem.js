@@ -194,20 +194,6 @@ const foodItemSchema = new mongoose.Schema({
     enum: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
     default: [],
   },
-  /**
-   * The labels a vendor puts on a dish - Bestseller, Jain Friendly - and how
-   * hot it is. The vendor app has always asked for both; with no field behind
-   * them the choices were thrown away on save.
-   */
-  tags: {
-    type: [String],
-    default: [],
-  },
-  spiceLevel: {
-    type: String,
-    trim: true,
-    default: '',
-  },
   discountType: {
     type: String,
     enum: ['none', 'percent', 'flat'],

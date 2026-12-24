@@ -30,7 +30,7 @@ const COLUMNS = {
   preparationTime: ['preparationtime', 'preptime', 'prep', 'minutes'],
   discountType: ['discounttype', 'discountkind'],
   discountValue: ['discountvalue', 'discount', 'discountamount'],
-  isAvailable: ['isavailable', 'available', 'instock', 'status'],
+  isAvailable: ['isavailable', 'available', 'inStock', 'status'],
   image: ['image', 'imageurl', 'photo'],
 };
 
@@ -108,8 +108,6 @@ function validateRow(raw, rowNumber, restaurantId) {
   if (problems.length > 0) return { row: rowNumber, name, problems };
 
   return {
-    // The columns this row actually filled in. An update touches only these.
-    given: Object.keys(raw),
     item: {
       restaurantId,
       name,
@@ -174,7 +172,6 @@ export const importMenu = async (req, res) => {
     }
 
     const items = [];
-    const given = [];
     const rejected = [];
     const seen = new Set();
 
@@ -196,7 +193,6 @@ export const importMenu = async (req, res) => {
       }
       seen.add(fingerprint);
       items.push(result.item);
-      given.push(result.given);
     });
 
     if (rejected.length > 0) {
@@ -222,22 +218,11 @@ export const importMenu = async (req, res) => {
       .lean();
     const byName = new Map(existing.map((doc) => [String(doc.name).toLowerCase(), doc._id]));
 
-    const operations = items.map((item, index) => {
+    const operations = items.map((item) => {
       const match = byName.get(item.name.toLowerCase());
-      if (!match) return { insertOne: { document: item } };
-      /*
-       * Only what the sheet says. Writing the whole row back put the defaults
-       * of every column it left out over the dish: a sheet of names and new
-       * prices took the photo, description and category off the entire menu.
-       */
-      const changes = Object.fromEntries(
-        Object.entries(item).filter(([field]) =>
-          field === 'discountType' || field === 'discountValue'
-            ? given[index].includes('discountType')
-            : given[index].includes(field)
-        )
-      );
-      return { updateOne: { filter: { _id: match }, update: { $set: changes } } };
+      return match
+        ? { updateOne: { filter: { _id: match }, update: { $set: item } } }
+        : { insertOne: { document: item } };
     });
 
     const result = await FoodItem.bulkWrite(operations, { ordered: false });
@@ -247,7 +232,7 @@ export const importMenu = async (req, res) => {
       message: `Imported ${items.length} item${items.length === 1 ? '' : 's'}.`,
       data: {
         created: result.insertedCount ?? 0,
-        updated: result.matchedCount ?? 0,
+        updated: result.modifiedCount ?? 0,
         total: items.length,
       },
     });

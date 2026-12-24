@@ -71,13 +71,13 @@ export const createIncentiveTemplate = async (req, res) => {
       difficulty,
       category,
       tags: tags || [],
-      createdBy: req.user._id
+      createdBy: req.admin.id
     });
 
     await template.save();
 
     // Auto-assign to riders if specified
-    if (autoAssign && targetRiderIds?.length > 0) {
+    if (autoAssign && targetRiderIds.length > 0) {
       await IncentiveService.assignIncentivesToRiders(template._id, targetRiderIds);
     }
 
@@ -242,8 +242,7 @@ export const deleteIncentiveTemplate = async (req, res) => {
     // Check if template has active progress
     const activeProgress = await RiderIncentiveProgress.countDocuments({
       templateId: id,
-      status: 'active',
-      expiresAt: { $gt: new Date() }
+      status: 'active'
     });
 
     if (activeProgress > 0) {
@@ -428,7 +427,7 @@ export const createSampleTemplates = async (req, res) => {
       try {
         const template = new IncentiveTemplate({
           ...templateData,
-          createdBy: req.user._id
+          createdBy: req.admin.id
         });
         await template.save();
         createdTemplates.push(template);

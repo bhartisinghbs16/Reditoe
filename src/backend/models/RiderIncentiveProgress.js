@@ -18,15 +18,6 @@ const riderIncentiveProgressSchema = new mongoose.Schema({
     required: true,
     index: true
   },
-  /** The period this is for, and which claim within it, when several are allowed. */
-  periodStart: {
-    type: Date
-  },
-  round: {
-    type: Number,
-    min: 1,
-    default: 1
-  },
   currentProgress: {
     type: Number,
     required: true,
@@ -154,13 +145,6 @@ riderIncentiveProgressSchema.index({ riderId: 1, templateId: 1 });
 riderIncentiveProgressSchema.index({ status: 1, expiresAt: 1 });
 riderIncentiveProgressSchema.index({ riderId: 1, completedAt: -1 });
 riderIncentiveProgressSchema.index({ riderId: 1, claimedAt: -1 });
-
-// One record per claim per period, however many requests ask at once. Records
-// from before periods were kept have no periodStart and are left out.
-riderIncentiveProgressSchema.index(
-  { riderId: 1, templateId: 1, periodStart: 1, round: 1 },
-  { unique: true, partialFilterExpression: { periodStart: { $type: 'date' } } }
-);
 
 // Virtual fields
 riderIncentiveProgressSchema.virtual('progressPercentage').get(function() {

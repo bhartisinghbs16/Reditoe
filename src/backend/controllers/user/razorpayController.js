@@ -29,23 +29,6 @@ export const isGatewayConfigured = () => {
 };
 
 /**
- * The payment Razorpay has actually taken for an order, if there is one.
- *
- * Null when none was, when no payment was ever opened, and when Razorpay
- * cannot be asked - the caller then treats the order as unpaid, as before.
- */
-export const capturedPaymentFor = async (order) => {
-  if (!order?.razorpayOrderId || !isGatewayConfigured()) return null;
-  try {
-    const payments = await razorpay.orders.fetchPayments(order.razorpayOrderId);
-    return (payments?.items ?? []).find((payment) => payment.status === 'captured') ?? null;
-  } catch (error) {
-    console.error('[Razorpay] could not check payments:', error?.message || error);
-    return null;
-  }
-};
-
-/**
  * Create the payment for an order.
  *
  * The amount comes from the order in the database, never from the request.

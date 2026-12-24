@@ -31,59 +31,6 @@ const serializeRiderWithdrawal = (withdrawal) => ({
   },
 });
 
-const IST_OFFSET_MS = 330 * 60 * 1000;
-
-/** Where this month, last month, this week (from Monday) and today start, in India. */
-export const earningPeriods = (now = new Date()) => {
-  const ist = new Date(now.getTime() + IST_OFFSET_MS);
-  const at = (year, month, day) => new Date(Date.UTC(year, month, day) - IST_OFFSET_MS);
-  const [y, m, d] = [ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate()];
-  const month = at(y, m, 1);
-  return {
-    today: { from: at(y, m, d) },
-    week: { from: at(y, m, d - ((ist.getUTCDay() + 6) % 7)) },
-    month: { from: month },
-    lastMonth: { from: at(y, m - 1, 1), to: month },
-  };
-};
-
-/** 1 for a row that paid an order, 0 for an incentive, which has none. */
-const HAS_ORDER = { $cond: [{ $ifNull: ['$orderId', false] }, 1, 0] };
-
-/** Totals for each of those periods, whatever page of earnings was asked for. */
-async function periodTotals(riderId) {
-  const pipeline = ({ from, to }) => [
-    { $match: { createdAt: to ? { $gte: from, $lt: to } : { $gte: from } } },
-    {
-      $group: {
-        _id: null,
-        total: { $sum: '$totalEarning' },
-        incentives: { $sum: '$incentive' },
-        penalties: { $sum: '$penalty' },
-        // An incentive has a row of its own and is not a delivery.
-        orders: { $sum: { $cond: [{ $gt: ['$deliveryFee', 0] }, 1, 0] } },
-      },
-    },
-  ];
-  const periods = Object.entries(earningPeriods());
-  const [found] = await RiderEarning.aggregate([
-    { $match: { riderId: new mongoose.Types.ObjectId(String(riderId)) } },
-    { $facet: Object.fromEntries(periods.map(([name, range]) => [name, pipeline(range)])) },
-  ]);
-  const round = (n) => Math.round((Number(n) || 0) * 100) / 100;
-  return Object.fromEntries(
-    periods.map(([name]) => {
-      const row = found?.[name]?.[0] || {};
-      return [name, {
-        total: round(row.total),
-        incentives: round(row.incentives),
-        penalties: round(row.penalties),
-        orders: row.orders || 0,
-      }];
-    })
-  );
-}
-
 /**
  * Get rider wallet information - GET /api/rider/wallet
  */
@@ -230,7 +177,7 @@ export const getRiderEarnings = async (req, res) => {
     const limit = Math.min(50, Math.max(1, parseInt(req.query.limit, 10) || 20));
     const skip = (page - 1) * limit;
 
-    const [earnings, total, periods] = await Promise.all([
+    const [earnings, total] = await Promise.all([
       RiderEarning.find({ riderId, ...dateFilter })
         .populate('orderId', 'createdAt total orderNumber')
         .populate('restaurantId', 'name')
@@ -238,7 +185,6 @@ export const getRiderEarnings = async (req, res) => {
         .skip(skip)
         .limit(limit),
       RiderEarning.countDocuments({ riderId, ...dateFilter }),
-      periodTotals(riderId),
     ]);
 
     // Calculate summary
@@ -251,12 +197,11 @@ export const getRiderEarnings = async (req, res) => {
         $group: {
           _id: null,
           totalEarnings: { $sum: '$totalEarning' },
-          totalOrders: { $sum: HAS_ORDER },
+          totalOrders: { $sum: 1 },
           totalDeliveryFees: { $sum: '$deliveryFee' },
           totalIncentives: { $sum: '$incentive' },
           totalPenalties: { $sum: '$penalty' },
-          // $avg leaves out the nulls.
-          avgEarningPerOrder: { $avg: { $cond: [{ $ifNull: ['$orderId', false] }, '$totalEarning', null] } },
+          avgEarningPerOrder: { $avg: '$totalEarning' },
         },
       },
     ]);
@@ -300,7 +245,6 @@ export const getRiderEarnings = async (req, res) => {
           totalPenalties: Math.round(summaryData.totalPenalties * 100) / 100,
           avgEarningPerOrder: Math.round(summaryData.avgEarningPerOrder * 100) / 100,
         },
-        periods,
         pagination: {
           page,
           limit,
@@ -349,7 +293,7 @@ export const getRiderAnalytics = async (req, res) => {
             $dateToString: { format: '%Y-%m-%d', date: '$createdAt' },
           },
           totalEarnings: { $sum: '$totalEarning' },
-          orderCount: { $sum: HAS_ORDER },
+          orderCount: { $sum: 1 },
           avgEarningPerOrder: { $avg: '$totalEarning' },
         },
       },
@@ -394,7 +338,7 @@ export const getRiderAnalytics = async (req, res) => {
             $week: '$createdAt',
           },
           totalEarnings: { $sum: '$totalEarning' },
-          orderCount: { $sum: HAS_ORDER },
+          orderCount: { $sum: 1 },
         },
       },
       {
@@ -427,7 +371,7 @@ export const getRiderAnalytics = async (req, res) => {
             $dateToString: { format: '%Y-%m', date: '$createdAt' },
           },
           totalEarnings: { $sum: '$totalEarning' },
-          orderCount: { $sum: HAS_ORDER },
+          orderCount: { $sum: 1 },
         },
       },
       {

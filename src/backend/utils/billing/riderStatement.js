@@ -2,7 +2,7 @@
  * Delivery partner earnings & payout statement.
  *
  *   page 1   the partner, the billing period, the payout summary and what was paid
- *   page 2+  one line per delivered order or claimed incentive
+ *   page 2+  one line per delivered order
  *
  * Generated when an admin raises a payout for a partner over a billing period.
  */

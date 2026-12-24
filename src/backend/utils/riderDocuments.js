@@ -46,7 +46,6 @@ const ALIASES = {
   licence: 'drivingLicense',
   rc: 'vehicleRC',
   vehicleRc: 'vehicleRC',
-  vehicleInsurance: 'insurance',
   passbookCancelledCheque: 'passbook',
   cancelledCheque: 'passbook',
   bankPassbook: 'passbook',

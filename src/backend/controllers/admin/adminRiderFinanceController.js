@@ -13,7 +13,6 @@
  */
 import mongoose from 'mongoose';
 import DeliveryBoy from '../../models/DeliveryBoy.js';
-import { rewardRiderReferral } from './adminRiderController.js';
 import User from '../../models/User.js';
 import RiderWallet from '../../models/RiderWallet.js';
 import RiderWithdrawal from '../../models/RiderWithdrawal.js';
@@ -228,7 +227,6 @@ export const updateRiderDocument = async (req, res) => {
     }
 
     await rider.save();
-    if (rider.kycStatus === 'approved') await rewardRiderReferral(rider._id);
 
     return res.json({
       status: 'success',
@@ -286,8 +284,7 @@ export const getRiderPayouts = async (req, res) => {
           {
             $group: {
               _id: null,
-              // An incentive has a row of its own and is not a delivery.
-              deliveries: { $sum: { $cond: [{ $ifNull: ['$orderId', false] }, 1, 0] } },
+              deliveries: { $sum: 1 },
               deliveryFee: { $sum: { $ifNull: ['$deliveryFee', 0] } },
               incentive: { $sum: { $ifNull: ['$incentive', 0] } },
               penalty: { $sum: { $ifNull: ['$penalty', 0] } },
