@@ -10,13 +10,16 @@ import React, {
 } from "react";
 import { AppState } from "react-native";
 import { ApiError, api } from "@/lib/api";
+import { Alert } from "@/lib/alert";
+import { date } from "@/lib/format";
+import appConfig from "../../app.json";
 import { sharingOrderId, startSharing, stopSharing } from "@/lib/location-share";
 import { startDutyLocation, stopDutyLocation } from "@/lib/duty-location";
 import {
   toDocuments,
-  toEarningsBreakup,
   toEarningsSeries,
   toEarningsTotals,
+  toPeriods,
   toPayoutTotals,
   toPayouts,
   toTransactions,
@@ -116,7 +119,7 @@ const rider = {
   verified: false,
   rating: 0,
   totalOrders: 0,
-  appVersion: "1.0.0",
+  appVersion: appConfig.expo.version,
   personal: {
     dob: "",
     gender: "",
@@ -137,7 +140,7 @@ const rider = {
 /** The four-figure performance strip the reference repeats on Home and Profile. */
 export const performance = [
   { icon: "checkmark-circle" as const, tint: "green" as const, value: "92%", label: "Acceptance Rate", note: "Good" },
-  { icon: "time" as const, tint: "blue" as const, value: "98%", label: "On-time Delivery", note: "Excellent" },
+  { icon: "time" as const, tint: "blue" as const, value: "98%", label: "Completion Rate", note: "Excellent" },
   { icon: "star" as const, tint: "amber" as const, value: "4.8", label: "Customer Rating", note: "Excellent" },
   { icon: "shield-checkmark" as const, tint: "violet" as const, value: "0", label: "Cancellation", note: "Excellent" },
 ];
@@ -603,6 +606,8 @@ interface StoreValue {
   setOnline: (on: boolean) => void;
   orders: Order[];
   history: Order[];
+  /** Accepted by this rider and cancelled since. */
+  cancelled: Order[];
   /** Records a step on the server. Throws with the reason if it is refused. */
   advance: (order: { id: string; payment?: Order["payment"] }, stage: TripStage) => Promise<void>;
   reject: (order: { id: string }) => Promise<void>;
@@ -616,7 +621,8 @@ interface StoreValue {
   performance: Performance;
   /** Everything the money, document and scan screens render. */
   earningsTotals: ReturnType<typeof toEarningsTotals>;
-  earningsBreakup: ReturnType<typeof toEarningsBreakup>;
+  /** This month, last month, this week and today. */
+  periods: ReturnType<typeof toPeriods>;
   earningsSeries: ReturnType<typeof toEarningsSeries>;
   transactions: ReturnType<typeof toTransactions>;
   payouts: LivePayout[];
@@ -637,7 +643,13 @@ interface StoreValue {
 const OFFERS_EVERY_MS = 5_000;
 
 /** The rider's orders with whatever is on offer to them, sorted into the two lists. */
-async function loadOrders(): Promise<{ orders: Order[]; history: Order[] }> {
+interface OrderLists {
+  orders: Order[];
+  history: Order[];
+  cancelled: Order[];
+}
+
+async function loadOrders(): Promise<OrderLists> {
   const [mine, offered] = await Promise.all([
     api.orders(),
     // Without this list the rider still sees the work they already have.
@@ -651,6 +663,7 @@ async function loadOrders(): Promise<{ orders: Order[]; history: Order[] }> {
       ...own.filter((o) => o.stage !== "delivered" && o.stage !== "cancelled"),
     ],
     history: own.filter((o) => o.stage === "delivered"),
+    cancelled: own.filter((o) => o.stage === "cancelled"),
   };
 }
 
@@ -672,10 +685,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     totalStops: number;
     stops: { position: number; orderId: string; orderNumber: string; status: string }[];
   } | null>(null);
-  const [live, setLive] = useState<{ orders: Order[]; history: Order[] }>({
-    orders: [],
-    history: [],
-  });
+  const [live, setLive] = useState<OrderLists>({ orders: [], history: [], cancelled: [] });
   const [delivered, setDelivered] = useState<Order | null>(null);
   const [profile, setProfile] = useState<any>(null);
   const [stats, setStats] = useState<any>(null);
@@ -784,7 +794,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (!user) {
       setReady(false);
       setOnlineState(false);
-      setLive({ orders: [], history: [] });
+      setLive({ orders: [], history: [], cancelled: [] });
+      setRun(null);
+      setIncentive(null);
+      setDelivered(null);
       setProfile(null);
       setStats(null);
       setPurse(null);
@@ -858,7 +871,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const setOnline = useCallback((on: boolean) => {
     setOnlineState(on); // optimistic: the pill must answer the tap immediately
-    api.setDutyStatus(on).catch(() => setOnlineState(!on));
+    api.setDutyStatus(on).catch((reason) => {
+      setOnlineState(!on);
+      Alert.alert(
+        on ? "Could not go online" : "Could not go offline",
+        reason?.message ?? "Please check your connection and try again."
+      );
+    });
   }, []);
 
   /**
@@ -965,7 +984,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         type: profile?.vehicleType || blank,
         model: profile?.vehicleName || blank,
         number: profile?.vehicleNumber || blank,
-        insurance: profile?.insuranceValidTill || blank,
+        insurance: profile?.insuranceValidTill ? date(profile.insuranceValidTill) : blank,
       },
       account: {
         joined: profile?.createdAt
@@ -989,16 +1008,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     };
   }, [profile, stats, user, bank]);
 
+  const periods = useMemo(() => toPeriods(money?.periods, live.history), [money, live.history]);
+
   const mergedWallet = useMemo<Wallet>(() => {
-    const today = Number(purse?.todayEarnings ?? stats?.todayEarnings) || 0;
-    const total = Number(purse?.totalEarnings ?? stats?.totalEarnings) || 0;
     return {
       ...wallet,
       balance: Number(purse?.currentBalance) || 0,
-      today: { amount: today, orders: Number(stats?.completedTrips) || 0 },
-      week: { amount: total, orders: Number(stats?.totalTrips) || 0 },
-      month: { amount: total, orders: Number(stats?.totalTrips) || 0 },
-      incentivesTotal: Number(stats?.referralEarnings) || 0,
+      today: { amount: periods.today.total, orders: periods.today.orders },
+      week: { amount: periods.week.total, orders: periods.week.orders },
+      month: { amount: periods.month.total, orders: periods.month.orders },
+      incentivesTotal:
+        (Number(money?.summary?.totalIncentives) || 0) + (Number(stats?.referralEarnings) || 0),
       onlineHours: hoursLabel(Number(stats?.onlineHours) || 0),
       distanceKm: Number(stats?.totalDistanceKm ?? stats?.distanceKm) || 0,
       /*
@@ -1019,10 +1039,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             )
           : (stats?.acceptanceRate ?? null),
     };
-  }, [purse, stats]);
+  }, [purse, stats, money, periods]);
 
   const mergedPerformance = useMemo<Performance>(() => {
-    const pct = (n: unknown) => `${Math.round(Number(n) || 0)}%`;
+    /** A percentage with a word for it, or a dash when there is nothing to go on. */
+    const rate = (n: number | null | undefined, none: string) =>
+      n === null || n === undefined
+        ? { value: "—", note: none }
+        : { value: `${Math.round(n)}%`, note: n >= 90 ? "Excellent" : n >= 75 ? "Good" : "Can improve" };
     /*
      * A rider the server knows nothing about yet has no performance, rather
      * than the sample's 92% acceptance and 4.8 rating - figures a new rider
@@ -1037,17 +1061,21 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       ];
     }
     return [
-      { ...performance[0], value: pct(stats.successRate), note: "Acceptance" },
-      { ...performance[1], value: pct(stats.successRate), note: "On time" },
-      { ...performance[2], value: Number(stats.avgRating || 0).toFixed(1), note: "Rating" },
-      { ...performance[3], value: String(Number(stats.cancelledTrips) || 0), note: "Cancelled" },
+      { ...performance[0], ...rate(mergedWallet.acceptanceRatio, "No offers yet") },
+      { ...performance[1], ...rate(stats.completionRate, "No deliveries yet") },
+      {
+        ...performance[2],
+        value: Number(stats.avgRating) > 0 ? Number(stats.avgRating).toFixed(1) : "—",
+        note: Number(stats.avgRating) > 0 ? "Rating" : "Not rated yet",
+      },
+      { ...performance[3], value: String(Number(stats.cancelledTrips) || 0), note: "Orders" },
     ];
-  }, [stats]);
+  }, [stats, mergedWallet.acceptanceRatio]);
 
   const derived = useMemo(
     () => ({
       earningsTotals: toEarningsTotals(money?.summary),
-      earningsBreakup: toEarningsBreakup(money?.summary),
+      periods,
       earningsSeries: toEarningsSeries(chart?.dailyChartData ?? []),
       transactions: toTransactions(money?.earnings ?? [], payoutRows),
       payouts: toPayouts(payoutRows),
@@ -1055,14 +1083,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       documents: toDocuments(docs?.documents, String(docs?.kycStatus ?? "")),
       unread,
     }),
-    [money, chart, payoutRows, docs, purse, live.history, unread]
+    [money, periods, chart, payoutRows, docs, purse, unread]
   );
 
   const counts = useMemo(() => {
     const New = live.orders.filter((o) => o.stage === "offered").length;
     const progress = live.orders.length - New;
     const completed = live.history.length;
-    return { all: New + progress + completed, New, progress, completed, cancelled: 0 };
+    const cancelled = live.cancelled.length;
+    return { all: New + progress + completed + cancelled, New, progress, completed, cancelled };
   }, [live]);
 
   const value = useMemo<StoreValue>(
@@ -1074,6 +1103,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setOnline,
       orders: live.orders,
       history: live.history,
+      cancelled: live.cancelled,
       advance,
       reject,
       delivered,
@@ -1099,6 +1129,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       clearDelivered,
       mergedRider,
       mergedWallet,
+      incentive,
       mergedPerformance,
       counts,
       run,

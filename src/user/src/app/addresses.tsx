@@ -1,5 +1,6 @@
 import React from "react";
-import { Alert, Pressable, ScrollView, View } from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, View } from "react-native";
+import { Alert } from "@/lib/alert";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -12,7 +13,7 @@ import {
   Txt,
   colors,
 } from "@/components/ui";
-import { ScreenHeader, HeaderAction } from "@/components/screen-header";
+import { ScreenHeader, useGoBack } from "@/components/screen-header";
 import { accents } from "@/lib/theme";
 import { addressTypeStyle, type Address } from "@/lib/data";
 import { useStore } from "@/lib/store";
@@ -54,15 +55,18 @@ function AddressCard({
           {address.isDefault && <OutlineBadge label="Default" tone="brand" />}
         </View>
 
-        <View className="mt-1 flex-row items-center gap-1.5">
-          <Txt size="tiny" tone="muted">
-            {address.receiver}
-          </Txt>
-          <Ionicons name="call" size={12} color={colors.brand[600]} />
-          <Txt size="tiny" tone="muted">
-            {address.phone}
-          </Txt>
-        </View>
+        {/* Saved addresses carry no name or number of their own. */}
+        {(address.receiver || address.phone) && (
+          <View className="mt-1 flex-row items-center gap-1.5">
+            <Txt size="tiny" tone="muted">
+              {address.receiver}
+            </Txt>
+            <Ionicons name="call" size={12} color={colors.brand[600]} />
+            <Txt size="tiny" tone="muted">
+              {address.phone}
+            </Txt>
+          </View>
+        )}
 
         <Txt size="tiny" tone="soft" className="mt-1.5">
           {address.line},
@@ -113,16 +117,14 @@ function AddressCard({
           </Txt>
         </Pressable>
       </View>
-
-      <View className="justify-center pl-1">
-        <Ionicons name="chevron-forward" size={17} color={colors.ink.faint} />
-      </View>
     </Card>
   );
 }
 
 export default function AddressesScreen() {
   const router = useRouter();
+  const goBack = useGoBack();
+  const [finding, setFinding] = React.useState(false);
   const {
     addresses,
     savedAddresses,
@@ -198,7 +200,6 @@ export default function AddressesScreen() {
       <ScreenHeader
         title="Saved Addresses"
         subtitle="Manage your delivery addresses"
-        right={<HeaderAction icon="location-outline" label="Map View" />}
       />
 
       <ScrollView showsVerticalScrollIndicator={false} contentContainerClassName="pb-10">
@@ -249,9 +250,17 @@ export default function AddressesScreen() {
           return to where they actually are until they restarted the app.
         */}
         <Pressable
-          onPress={() => {
-            useHereAsAddress();
-            router.back();
+          disabled={finding}
+          onPress={async () => {
+            setFinding(true);
+            const found = await useHereAsAddress();
+            setFinding(false);
+            if (found) goBack();
+            else
+              Alert.alert(
+                "Could not find you",
+                "Allow location for Reditoe and switch location on in your phone's settings, or pick a saved address."
+              );
           }}
           className="mx-4 mt-3 flex-row items-center gap-3 rounded-2xl border border-line bg-surface px-4 py-3.5 active:opacity-80"
         >
@@ -263,10 +272,13 @@ export default function AddressesScreen() {
               Use my current location
             </Txt>
             <Txt size="tiny" tone="muted" numberOfLines={1}>
-              {here?.line ?? here?.area ?? "Detecting where you are…"}
+              {finding
+                ? "Finding where you are…"
+                : (here?.line ?? here?.area ?? "Press to find where you are")}
             </Txt>
           </View>
-          {usingHere && (
+          {finding && <ActivityIndicator size="small" color={colors.brand[600]} />}
+          {usingHere && !finding && (
             <Ionicons name="checkmark-circle" size={20} color={colors.brand[600]} />
           )}
         </Pressable>
@@ -276,7 +288,7 @@ export default function AddressesScreen() {
             Your Addresses
           </Txt>
           <Txt size="tiny" tone="muted">
-            {shown.length} Addresses
+            {shown.length} {shown.length === 1 ? "Address" : "Addresses"}
           </Txt>
         </View>
 
@@ -286,10 +298,10 @@ export default function AddressesScreen() {
             address={address}
             onEdit={editAddress}
             onDelete={removeAddress}
-            selected={address.id === selectedAddressId}
+            selected={!usingHere && address.id === selectedAddressId}
             onSelect={() => {
               selectAddress(address.id);
-              router.back();
+              goBack();
             }}
           />
         ))}
@@ -299,8 +311,7 @@ export default function AddressesScreen() {
             icon="shield-checkmark"
             tone="info"
             title="Your privacy is important to us"
-            detail="We don't share your address with anyone. It is used only for delivery purposes."
-            action="Learn More"
+            detail="Your address is shared only with the restaurant and delivery partner of an order you place."
           />
         </View>
 

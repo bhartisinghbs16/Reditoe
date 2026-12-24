@@ -1,5 +1,6 @@
 import React from "react";
-import { Alert, Pressable, ScrollView, View } from "react-native";
+import { Pressable, ScrollView, Share, View } from "react-native";
+import { Alert } from "@/lib/alert";
 import { useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
@@ -56,8 +57,8 @@ const MENU: {
     icon: "business-outline",
     tint: "violet",
     title: "Bank Details",
-    detail: "Bank account, IFSC, UPI ID",
-    href: "/payout-summary",
+    detail: "Bank account and IFSC",
+    href: "/bank-details",
   },
   {
     icon: "call-outline",
@@ -81,7 +82,7 @@ const MENU: {
     icon: "settings-outline",
     tint: "blue",
     title: "Settings",
-    detail: "App language, Notifications, Privacy",
+    detail: "Notifications, Location, Privacy",
     href: "/settings",
   },
   {
@@ -99,18 +100,20 @@ function IdentityCard() {
 
   return (
     <Card className="flex-row items-center gap-3 p-4">
-      <Avatar size={72} badge="camera" />
+      <Avatar size={72} badge={rider.verified ? "verified" : "none"} />
 
       <View className="min-w-0 flex-1">
         <Txt size="xl" weight="bold" numberOfLines={1}>
           {rider.name}
         </Txt>
-        <Badge
-          label="Verified Partner"
-          tone="ok"
-          icon="shield-checkmark"
-          className="mt-1"
-        />
+        {rider.verified && (
+          <Badge
+            label="Verified Partner"
+            tone="ok"
+            icon="shield-checkmark"
+            className="mt-1"
+          />
+        )}
         <View className="mt-1">
           <Rating value={rider.rating} count={rider.totalOrders} />
         </View>
@@ -127,15 +130,26 @@ function IdentityCard() {
         <Txt size="micro" tone="muted">
           Partner ID
         </Txt>
-        <View className="flex-row items-center gap-1">
+        <Pressable
+          onPress={() => void Share.share({ message: rider.id }).catch(() => {})}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel="Share your partner ID"
+          className="flex-row items-center gap-1 active:opacity-60"
+        >
           <Txt size="tiny" weight="bold">
             {rider.id}
           </Txt>
-          <Ionicons name="copy-outline" size={13} color={colors.ink.faint} />
-        </View>
+          <Ionicons name="share-social-outline" size={13} color={colors.ink.muted} />
+        </Pressable>
       </View>
 
-      <Pressable onPress={() => router.push("/personal-information")} hitSlop={8}>
+      <Pressable
+        onPress={() => router.push("/personal-information")}
+        hitSlop={8}
+        accessibilityRole="button"
+        accessibilityLabel="Personal information"
+      >
         <Ionicons name="chevron-forward" size={18} color={colors.ink.faint} />
       </Pressable>
     </Card>
@@ -218,6 +232,7 @@ export default function Profile() {
           <Panel
             title="My Performance"
             action="View Details"
+            onAction={() => router.push("/orders")}
             bodyClassName="flex-row px-2 pb-4"
           >
             {performance.map((row, index) => (

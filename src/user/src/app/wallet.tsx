@@ -1,5 +1,6 @@
 import React from "react";
-import { Alert, Pressable, ScrollView, TextInput, View } from "react-native";
+import { Pressable, TextInput, View } from "react-native";
+import { Alert } from "@/lib/alert";
 import { useRouter, useFocusEffect } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -22,9 +23,9 @@ import {
   type PaymentResult,
 } from "@/lib/payments";
 import { api } from "@/lib/api";
+import { wasRefused } from "@/lib/pending-payment";
 import { accents } from "@/lib/theme";
 import { currencyExact } from "@/lib/format";
-import { walletTransactions as sampleTransactions } from "@/lib/data";
 import { useStore } from "@/lib/store";
 import { KeyboardScroll } from "@/components/keyboard";
 
@@ -63,9 +64,7 @@ export default function WalletScreen() {
    *
    * This fell back to the sample ledger whenever the real one had nothing in
    * it, so a customer who had never topped up was shown somebody else's
-   * top-ups and cashbacks against their own balance. The samples now stand in
-   * only while nobody is signed in, so the screen is not blank before an
-   * account exists.
+   * top-ups and cashbacks against their own balance.
    */
   const balance = wallet?.balance ?? customer.walletBalance;
   const held = wallet?.heldAmount ?? 0;
@@ -81,7 +80,7 @@ export default function WalletScreen() {
           accent: (txn.amount >= 0 ? "green" : "purple") as "green" | "purple",
           at: new Date(txn.at).toLocaleDateString("en-IN"),
         }))
-      : sampleTransactions;
+      : [];
 
   /*
    * Recent means recent. "View All" and the Transaction History action open
@@ -106,7 +105,21 @@ export default function WalletScreen() {
   } | null>(null);
 
   const finishTopUp = async (receipt: PaymentResult) => {
-    await api.verifyWalletTopUp(receipt);
+    // Paid already, so a dropped connection is worth another try.
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        await api.verifyWalletTopUp(receipt);
+        break;
+      } catch (error) {
+        if (wasRefused(error)) throw error;
+        if (attempt >= 3) {
+          throw new Error(
+            "Your payment went through, but we could not confirm it because the connection dropped. Please do not pay again. If the balance has not changed in a few minutes, contact support."
+          );
+        }
+        await new Promise((resolve) => setTimeout(resolve, 2500));
+      }
+    }
     await reloadAuthedData();
     setTopUpOpen(false);
     Alert.alert("Wallet topped up", "Your balance has been updated.");
@@ -147,7 +160,7 @@ export default function WalletScreen() {
     } catch (error) {
       if (!(error instanceof PaymentCancelled)) {
         Alert.alert(
-          "Top-up failed",
+          "Top-up not completed",
           error instanceof Error ? error.message : "Please try again."
         );
       }
@@ -162,7 +175,13 @@ export default function WalletScreen() {
       <ScreenHeader
         title="Reditoe Wallet"
         subtitle="All your wallet transactions"
-        right={<HeaderAction icon="help-circle-outline" label="Wallet Help" />}
+        right={
+          <HeaderAction
+            icon="help-circle-outline"
+            label="Wallet Help"
+            onPress={() => router.push("/support")}
+          />
+        }
       />
 
       <KeyboardScroll showsVerticalScrollIndicator={false} contentContainerClassName="pb-10">
@@ -282,7 +301,7 @@ export default function WalletScreen() {
               icon: "ticket-outline" as const,
               label: "My Coupons",
               accent: "blue" as const,
-              onPress: () => router.push("/offers"),
+              onPress: () => router.push("/offers?show=mine"),
             },
           ].map((action, index) => (
             <Pressable
@@ -363,19 +382,19 @@ export default function WalletScreen() {
 
         {/* Promo */}
         <Pressable
-          onPress={() => router.push("/offers")}
+          onPress={() => router.push("/search")}
           className="mx-4 mt-4 flex-row items-center gap-3 rounded-card border border-sun-100 bg-sun-50 p-3 active:opacity-80"
         >
           <View className="min-w-0 flex-1">
             <Txt size="lg" weight="bold">
-              Get more with Reditoe Money!
+              Spend it on your next meal
             </Txt>
             <Txt size="tiny" tone="muted" className="mt-0.5">
-              Add Reditoe Money and unlock exclusive offers
+              Tick “Use Reditoe Money” when you pay
             </Txt>
             <View className="mt-2 flex-row items-center gap-1">
               <Txt size="tiny" weight="bold" tone="brand">
-                View Offers
+                Find Food
               </Txt>
               <Ionicons name="chevron-forward" size={12} color={colors.brand[600]} />
             </View>
@@ -397,7 +416,7 @@ export default function WalletScreen() {
           <SectionHead
             title="Recent Transactions"
             action={showAll ? "Show less" : "View All"}
-            onAction={() => setShowAll((open) => !open)}
+            onAction={ledger.length > 5 ? () => setShowAll((open) => !open) : undefined}
             className="px-3 pb-1 pt-3"
           />
 

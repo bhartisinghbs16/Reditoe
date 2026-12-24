@@ -8,7 +8,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Badge, Button, Card, Divider, EmptyState, Txt, colors } from "@/components/ui";
@@ -124,9 +124,11 @@ export default function SupportScreen() {
   const [error, setError] = React.useState<string | null>(null);
   const [refreshing, setRefreshing] = React.useState(false);
 
-  const [composing, setComposing] = React.useState(false);
+  // "Report an issue" on an order opens a request about that order.
+  const params = useLocalSearchParams<{ subject?: string }>();
+  const [composing, setComposing] = React.useState(Boolean(params.subject));
   const [topic, setTopic] = React.useState(TOPICS[0]);
-  const [subject, setSubject] = React.useState("");
+  const [subject, setSubject] = React.useState(params.subject ?? "");
   const [message, setMessage] = React.useState("");
   const [sending, setSending] = React.useState(false);
 
@@ -148,9 +150,12 @@ export default function SupportScreen() {
     }
   }, []);
 
-  React.useEffect(() => {
-    void load();
-  }, [load]);
+  // Again on coming back from a conversation, so its last line is current.
+  useFocusEffect(
+    React.useCallback(() => {
+      void load();
+    }, [load])
+  );
 
   const send = async () => {
     if (!subject.trim() || !message.trim()) return;
@@ -176,7 +181,7 @@ export default function SupportScreen() {
   if (error === "signed-out") {
     return (
       <SafeAreaView edges={["top"]} className="flex-1 bg-surface">
-        <ScreenHeader title="Help & Support" onBack={() => router.back()} />
+        <ScreenHeader title="Help & Support" />
         <KeyboardScroll contentContainerClassName="px-4 pb-10 pt-2">
           <EmptyState
             icon="headset-outline"
@@ -195,7 +200,6 @@ export default function SupportScreen() {
       <ScreenHeader
         title="Help & Support"
         subtitle="We usually reply the same day"
-        onBack={() => router.back()}
       />
 
       <View className="flex-1">

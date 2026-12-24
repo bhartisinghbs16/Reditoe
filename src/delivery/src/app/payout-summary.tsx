@@ -3,15 +3,14 @@ import { Pressable, View } from "react-native";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import {
-  ActionLink,
   Badge,
   Button,
+  FilterChip,
   IconPlate,
   NoteBar,
   Panel,
   Screen,
   StatCell,
-  ToolButton,
   Txt,
   colors,
 } from "@/components/ui";
@@ -28,10 +27,16 @@ import { useStore } from "@/lib/store";
  * explaining the weekly settlement.
  */
 
+const FILTERS = ["All", "Processing", "Success", "Failed"] as const;
+
 export default function PayoutSummary() {
   const router = useRouter();
   const { rider, payouts, payoutTotals } = useStore();
-  const next = payouts.at(0);
+  // Only one still on its way is "next"; the newest may be paid or refused.
+  const next = payouts.find((payout) => payout.status === "Processing");
+  const [filter, setFilter] = React.useState<(typeof FILTERS)[number]>("All");
+  const shown = payouts.filter((payout) => filter === "All" || payout.status === filter);
+  const hasBank = Boolean(rider.bank.accountMasked);
 
   const overview = [
     { icon: "business" as const, tint: "green" as const, label: "Total Payouts", value: money(payoutTotals.total) },
@@ -65,17 +70,14 @@ export default function PayoutSummary() {
 
           <View className="min-w-0 flex-1">
             <Txt size="tiny" tone="soft" numberOfLines={1}>
-              Expected On
+              Requested On
             </Txt>
             <View className="mt-1 flex-row items-center gap-1">
               <Ionicons name="calendar-outline" size={14} color={colors.info.default} />
               <Txt size="sm" weight="bold" numberOfLines={1}>
-                {next.expected}
+                {next.day}
               </Txt>
             </View>
-            <Txt size="micro" tone="muted">
-              {next.expectedDay}
-            </Txt>
           </View>
 
           <Button
@@ -97,10 +99,24 @@ export default function PayoutSummary() {
 
         <Panel
           title="Payout History"
-          right={<ToolButton label="Filter" icon="funnel-outline" className="h-9 px-3" />}
           bodyClassName="pb-1"
         >
-          {payouts.map((payout, index) => (
+          <View className="flex-row flex-wrap gap-2 px-4 pb-3">
+            {FILTERS.map((name) => (
+              <FilterChip
+                key={name}
+                label={name}
+                active={filter === name}
+                onPress={() => setFilter(name)}
+              />
+            ))}
+          </View>
+          {shown.length === 0 && (
+            <Txt size="sm" tone="muted" className="px-4 pb-3">
+              {payouts.length === 0 ? "No payouts yet." : "No payouts match this filter."}
+            </Txt>
+          )}
+          {shown.map((payout, index) => (
             <Pressable
               key={payout.id}
               onPress={() => router.push(`/payout/${payout.id}` as never)}
@@ -117,7 +133,7 @@ export default function PayoutSummary() {
                   Payout to Bank
                 </Txt>
                 <Txt size="micro" tone="muted" numberOfLines={1}>
-                  A/c No. {rider.bank.accountMasked || "Not added"}
+                  A/c No. {payout.bank.accountMasked || "—"}
                 </Txt>
               </View>
 
@@ -144,10 +160,9 @@ export default function PayoutSummary() {
 
         <Panel
           title="Payout Bank Details"
-          action="Update"
+          action={hasBank ? "View / Change" : "Add Bank"}
+          onAction={() => router.push("/bank-details" as never)}
           accent="green"
-          actionIcon="none"
-          right={<Ionicons name="create-outline" size={15} color={colors.green[600]} />}
           bodyClassName="px-4 pb-4"
         >
           <View className="flex-row items-center gap-3">
@@ -155,21 +170,17 @@ export default function PayoutSummary() {
 
             <View className="min-w-0 flex-1">
               <Txt weight="bold" numberOfLines={1}>
-                {rider.bank.name}
+                {rider.bank.name || "No bank account added"}
               </Txt>
               <Txt size="tiny" tone="muted">
                 A/c No. {rider.bank.accountMasked || "Not added"}
               </Txt>
               <Txt size="tiny" tone="muted">
-                IFSC: {rider.bank.ifsc}
+                IFSC: {rider.bank.ifsc || "Not added"}
               </Txt>
               <Txt size="tiny" tone="muted">
                 Account Holder Name: {rider.bank.holder || "Not added"}
               </Txt>
-            </View>
-
-            <View className="rounded-tile border border-green-500 px-3 py-2">
-              <ActionLink label="View / Change Bank" accent="green" size="tiny" />
             </View>
           </View>
         </Panel>

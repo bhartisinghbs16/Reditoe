@@ -1,5 +1,5 @@
 import React from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { ActivityIndicator, ScrollView, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -12,19 +12,20 @@ import {
   Card,
   Divider,
   EmptyState,
-  IconButton,
   IconPlate,
   Panel,
   Txt,
   colors,
 } from "@/components/ui";
-import { ago, money, time } from "@/lib/format";
-import { img } from "@/lib/images";
+import { ago, friendlyDateTime, money, time } from "@/lib/format";
+import { useSafeBack } from "@/lib/navigation";
 import { categoryTint, stageStyle } from "@/lib/theme";
 import {
   NEXT_STAGE,
   estimatedDelivery,
+  itemCount,
   orderTotals,
+  paymentLabel,
   useStore,
   type OrderStage,
   type VendorOrder,
@@ -41,43 +42,65 @@ import { callNumber } from "@/lib/call";
  * timestamps cannot be read side by side at phone width.
  */
 
-const STEPS: { label: string; icon: keyof typeof Ionicons.glyphMap; offset: number }[] = [
-  { label: "Order Placed", icon: "bag-check-outline", offset: 0 },
-  { label: "Confirmed", icon: "checkmark", offset: 1 },
-  { label: "Preparing", icon: "restaurant-outline", offset: 9 },
-  { label: "Out for Delivery", icon: "bicycle-outline", offset: 19 },
-  { label: "Delivered", icon: "home-outline", offset: 34 },
+const STEPS: {
+  label: string;
+  icon: keyof typeof Ionicons.glyphMap;
+  /** The server statuses that mean this step was reached. */
+  statuses: string[];
+}[] = [
+  { label: "Order Placed", icon: "bag-check-outline", statuses: [] },
+  { label: "Accepted", icon: "checkmark", statuses: ["Order Confirmed"] },
+  { label: "Preparing", icon: "restaurant-outline", statuses: ["Processing", "Preparing"] },
+  { label: "Ready for Pickup", icon: "bag-handle-outline", statuses: ["Ready"] },
+  { label: "Out for Delivery", icon: "bicycle-outline", statuses: ["OnWay"] },
+  { label: "Delivered", icon: "home-outline", statuses: ["Delivered"] },
 ];
 
-/** How far down the five steps a given stage has reached. */
-function reachedCount(stage: OrderStage): number {
-  const reached: Record<OrderStage, number> = {
-    new: 1,
-    preparing: 3,
-    ready: 3,
-    picked: 4,
-    delivered: 5,
-    cancelled: 1,
-  };
-  return reached[stage];
-}
+/** How far down the steps a given stage has reached. */
+const REACHED: Record<OrderStage, number> = {
+  new: 1,
+  preparing: 3,
+  ready: 4,
+  picked: 5,
+  delivered: 6,
+  cancelled: 1,
+};
+
+const FINISHED: OrderStage[] = ["delivered", "cancelled"];
 
 function Timeline({ order }: { order: VendorOrder }) {
-  const reached = reachedCount(order.stage);
-  const placed = new Date(order.placedAt).getTime();
+  /** When the server recorded it. Nothing is made up for a step it did not. */
+  const happened = (statuses: string[]) =>
+    order.timeline.findLast((event) => statuses.includes(event.status))?.at;
+  const cancelled = order.stage === "cancelled";
+
+  const rows = STEPS.map((step, index) => {
+    const at = index === 0 ? order.placedAt : happened(step.statuses);
+    return { ...step, at, done: cancelled ? Boolean(at) : index < REACHED[order.stage], bad: false };
+  }).filter((row) => !cancelled || row.done);
+  if (cancelled) {
+    rows.push({
+      label: "Cancelled",
+      icon: "close",
+      statuses: [],
+      at: happened(["Cancelled"]),
+      done: true,
+      bad: true,
+    });
+  }
 
   return (
     <View className="px-4 pb-1">
-      {STEPS.map((step, index) => {
-        const done = index < reached;
-        const last = index === STEPS.length - 1;
-        const at = new Date(placed + step.offset * 60_000);
+      {rows.map((step, index) => {
+        const { done } = step;
+        const last = index === rows.length - 1;
+        const fill = step.bad ? colors.bad.default : colors.ok.default;
 
         return (
           <View key={step.label} className="flex-row gap-3">
             <View className="items-center">
               <View
-                style={{ backgroundColor: done ? colors.ok.default : "#eef1f6" }}
+                style={{ backgroundColor: done ? fill : "#eef1f6" }}
                 className="h-8 w-8 items-center justify-center rounded-full"
               >
                 <Ionicons
@@ -88,7 +111,7 @@ function Timeline({ order }: { order: VendorOrder }) {
               </View>
               {!last && (
                 <View
-                  style={{ backgroundColor: index + 1 < reached ? colors.ok.default : colors.line.default }}
+                  style={{ backgroundColor: rows[index + 1].done ? colors.ok.default : colors.line.default }}
                   className="w-0.5 flex-1"
                 />
               )}
@@ -98,13 +121,13 @@ function Timeline({ order }: { order: VendorOrder }) {
               <Txt
                 size="sm"
                 weight="semibold"
-                tone={done ? "ok" : "muted"}
+                tone={step.bad ? "bad" : done ? "ok" : "muted"}
                 numberOfLines={1}
               >
                 {step.label}
               </Txt>
               <Txt size="micro" tone="faint">
-                {done ? `18 May, ${time(at)}` : "Pending"}
+                {!done ? "Pending" : step.at ? friendlyDateTime(step.at) : "Done"}
               </Txt>
             </View>
           </View>
@@ -120,6 +143,8 @@ function SummaryCard({ order }: { order: VendorOrder }) {
   const eta = estimatedDelivery(order);
   const minutesLeft = Math.round((eta.getTime() - Date.now()) / 60_000);
   const cod = order.payment === "COD";
+  const finished = FINISHED.includes(order.stage);
+  const deliveredAt = order.timeline.findLast((event) => event.status === "Delivered")?.at;
 
   return (
     <Card className="mx-4 mt-3 p-4">
@@ -132,7 +157,7 @@ function SummaryCard({ order }: { order: VendorOrder }) {
         #{order.reference}
       </Txt>
       <Txt size="tiny" tone="muted" className="mt-0.5">
-        18 May 2024, {time(order.placedAt)}
+        {friendlyDateTime(order.placedAt)}
       </Txt>
       <View className="mt-1.5 self-start rounded-chip bg-surface-sunken px-2 py-1">
         <Txt size="micro" tone="soft">
@@ -145,14 +170,26 @@ function SummaryCard({ order }: { order: VendorOrder }) {
       <View className="flex-row gap-3">
         <View className="flex-1 items-center">
           <Txt size="tiny" tone="muted">
-            Estimated Delivery
+            {order.stage === "delivered"
+              ? "Delivered"
+              : order.stage === "cancelled"
+                ? "Items"
+                : "Estimated Delivery"}
           </Txt>
           <Txt size="xl" weight="bold" tone="indigo" className="mt-0.5">
-            {time(eta)}
+            {order.stage === "delivered"
+              ? deliveredAt
+                ? time(deliveredAt)
+                : "Done"
+              : order.stage === "cancelled"
+                ? String(itemCount(order))
+                : time(eta)}
           </Txt>
-          <Txt size="micro" tone="muted">
-            {minutesLeft > 0 ? `(${minutesLeft} mins left)` : "(due now)"}
-          </Txt>
+          {!finished && (
+            <Txt size="micro" tone="muted">
+              {minutesLeft > 0 ? `(${minutesLeft} mins left)` : "(due now)"}
+            </Txt>
+          )}
         </View>
 
         <View className="w-px bg-line" />
@@ -171,7 +208,7 @@ function SummaryCard({ order }: { order: VendorOrder }) {
               color={cod ? colors.info.default : colors.ok.default}
             />
             <Txt size="micro" weight="semibold" tone={cod ? "info" : "ok"}>
-              {cod ? "COD" : order.payment}
+              {paymentLabel(order)}
             </Txt>
           </View>
         </View>
@@ -181,10 +218,18 @@ function SummaryCard({ order }: { order: VendorOrder }) {
           screen in the vendor app to send it to — where the order has got to
           is the timeline above, which updates as the rider moves it on. */}
 
-      {cod && (
+      {order.stage === "cancelled" && (
+        <View className="mt-2.5 rounded-tile bg-bad-soft px-3 py-2">
+          <Txt size="tiny" weight="medium" className="text-bad-ink">
+            {order.cancelReason ? `Cancelled: ${order.cancelReason}` : "This order was cancelled."}
+          </Txt>
+        </View>
+      )}
+
+      {cod && !order.paid && !finished && (
         <View className="mt-2.5 rounded-tile bg-info-soft px-3 py-2">
           <Txt size="tiny" tone="info" weight="medium">
-            Payment to be collected from customer
+            The delivery partner collects the payment from the customer
           </Txt>
         </View>
       )}
@@ -195,11 +240,21 @@ function SummaryCard({ order }: { order: VendorOrder }) {
 function Bill({ order }: { order: VendorOrder }) {
   const totals = orderTotals(order);
   const rows = [
-    { label: "Item Total", value: totals.items },
-    { label: "Delivery Fee", value: totals.delivery },
-    { label: "Packaging Fee", value: totals.packaging },
-    { label: "GST (5%)", value: totals.gst, tone: "ok" as const },
-  ];
+    { label: "Item Total", value: totals.items, always: true },
+    { label: "Delivery Fee", value: totals.delivery, always: true },
+    { label: "Packaging Fee", value: totals.packaging, always: true },
+    { label: "Platform Fee", value: order.platformFee },
+    // Food, delivery and platform fee are taxed at different rates, so the
+    // line is their sum and carries no single percentage.
+    { label: "GST", value: totals.gst, always: true },
+    { label: "Tip for the delivery partner", value: order.tip },
+    {
+      label: order.couponCode ? `Discount (${order.couponCode})` : "Discount",
+      value: -order.discount,
+      tone: "ok" as const,
+    },
+    { label: "Paid from wallet", value: -order.walletUsed, tone: "ok" as const },
+  ].filter((row) => row.always || row.value !== 0);
 
   /*
    * No "View Invoice" button: it had no handler and there is no separate
@@ -209,7 +264,7 @@ function Bill({ order }: { order: VendorOrder }) {
    */
   return (
     <Panel
-      title={`Order Items (${order.lines.length})`}
+      title={`Order Items (${itemCount(order)})`}
       className="mx-4 mt-3"
     >
       <View className="border-t border-line px-4 pb-4 pt-1">
@@ -226,9 +281,11 @@ function Bill({ order }: { order: VendorOrder }) {
               <Txt size="sm" weight="semibold" numberOfLines={2}>
                 {line.name}
               </Txt>
-              <Txt size="micro" tone={line.note ? "warn" : "info"} numberOfLines={1}>
-                {line.note ?? "No Special Instructions"}
-              </Txt>
+              {line.note && (
+                <Txt size="micro" tone="warn">
+                  {line.note}
+                </Txt>
+              )}
             </View>
             <Txt size="tiny" tone="muted">
               x{line.quantity}
@@ -247,7 +304,8 @@ function Bill({ order }: { order: VendorOrder }) {
               {row.label}
             </Txt>
             <Txt size="sm" weight="medium" tone={row.tone ?? "default"}>
-              {money(row.value)}
+              {row.value < 0 ? "- " : ""}
+              {money(Math.abs(row.value))}
             </Txt>
           </View>
         ))}
@@ -266,7 +324,7 @@ function Bill({ order }: { order: VendorOrder }) {
             Payment Method
           </Txt>
           <Txt size="sm" weight="bold" tone={order.payment === "COD" ? "info" : "ok"}>
-            {order.payment === "COD" ? "COD" : order.paid ? "Prepaid" : "Online (unpaid)"}
+            {paymentLabel(order)}
           </Txt>
         </View>
       </View>
@@ -285,9 +343,9 @@ function ContextCards({ order }: { order: VendorOrder }) {
         <View className="mt-3 gap-2">
           <Detail icon="person-outline" text={order.customer} />
           <Detail icon="call-outline" text={order.phone} />
-          <Detail icon="location-outline" text={order.address} lines={2} />
+          <Detail icon="location-outline" text={order.address} lines={4} />
         </View>
-          <Button
+        <Button
           label="Call Customer"
           icon="call-outline"
           variant="outline"
@@ -307,9 +365,10 @@ function ContextCards({ order }: { order: VendorOrder }) {
           <>
             <View className="mt-3 gap-2">
               <Detail icon="person-outline" text={order.rider.name} />
-              <Detail icon="call-outline" text={order.rider.phone} />
-              <Detail icon="bicycle-outline" text="TVS Apache 160" />
-              <Detail icon="car-outline" text="AP39 K 1234" />
+              <Detail icon="call-outline" text={order.rider.phone || "No number"} />
+              {!!order.rider.vehicle && (
+                <Detail icon="bicycle-outline" text={order.rider.vehicle} />
+              )}
             </View>
             <Button
               label="Call Rider"
@@ -323,7 +382,9 @@ function ContextCards({ order }: { order: VendorOrder }) {
           </>
         ) : (
           <Txt size="tiny" tone="muted" className="mt-2">
-            A delivery partner is assigned once the order is marked ready.
+            {order.stage === "cancelled"
+              ? "No delivery partner was assigned."
+              : "The delivery partner's details appear here once one accepts the order."}
           </Txt>
         )}
       </Card>
@@ -340,7 +401,7 @@ function ContextCards({ order }: { order: VendorOrder }) {
         {order.notes?.length ? (
           <View className="mt-3 gap-2">
             {order.notes.map((note, index) => (
-              <View key={note} className="flex-row items-start gap-2">
+              <View key={`${index}-${note}`} className="flex-row items-start gap-2">
                 <Ionicons
                   name={index === 0 ? "chatbox-outline" : "restaurant-outline"}
                   size={14}
@@ -398,7 +459,7 @@ function PickupStatus({ order }: { order: VendorOrder }) {
           <Txt weight="bold">Picked up</Txt>
         </View>
         <Txt size="tiny" tone="muted" className="mt-2">
-          The delivery partner has collected this order.
+          {order.rider?.name ?? "The delivery partner"} has collected this order.
         </Txt>
       </Card>
     );
@@ -435,8 +496,21 @@ function badgeTone(stage: OrderStage) {
 export default function OrderDetails() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
-  const { orders, advance } = useStore();
+  const back = useSafeBack("/orders");
+  const { orders, advance, loaded, error } = useStore();
   const order = orders.find((entry) => entry.id === id);
+
+  // Opened from a notification, this is on screen before the orders are.
+  if (!order && !loaded && !error) {
+    return (
+      <SafeAreaView edges={["top"]} className="flex-1 bg-surface-sunken">
+        <View className="border-b border-line bg-surface">
+          <PageBar title="Order Details" leading="back" />
+        </View>
+        <ActivityIndicator className="mt-16" color={colors.brand[600]} />
+      </SafeAreaView>
+    );
+  }
 
   if (!order) {
     return (
@@ -447,9 +521,9 @@ export default function OrderDetails() {
         <EmptyState
           icon="receipt-outline"
           title="Order not found"
-          detail={`No order matches #${id}.`}
+          detail={error ?? "It may belong to another account."}
           action="Back to orders"
-          onAction={() => router.back()}
+          onAction={back}
         />
       </SafeAreaView>
     );
@@ -464,13 +538,6 @@ export default function OrderDetails() {
           title="Order Details"
           subtitle="Orders › Order Details"
           leading="back"
-          right={
-            /* "Print" and an overflow menu stood here, neither with a
-               handler: there is no printer integration in this app and no
-               menu behind the dots. The actions this screen offers are the
-               ones on the cards below. */
-            undefined
-          }
         />
       </View>
 
@@ -479,20 +546,19 @@ export default function OrderDetails() {
 
         <Panel
           title="Order Status"
-          action="View History"
-          onAction={() => {}}
-          accent="indigo"
           className="mx-4 mt-3"
         >
           <View className="border-t border-line pt-3.5">
             <Timeline order={order} />
           </View>
 
-          {order.rider && (
+          {order.rider && !FINISHED.includes(order.stage) && (
             <View className="mx-4 mb-4 mt-1 flex-row items-center gap-2.5 rounded-tile bg-info-soft px-3 py-2.5">
               <IconPlate icon="bicycle" tint="blue" size={30} background="#ffffff" />
               <Txt size="tiny" tone="soft" className="flex-1">
-                {order.rider.name} is on the way with your order
+                {order.stage === "picked"
+                  ? `${order.rider.name} is taking it to the customer`
+                  : `${order.rider.name} is coming to collect it`}
               </Txt>
               <Button
                 label="Call"
@@ -500,7 +566,7 @@ export default function OrderDetails() {
                 variant="outline"
                 accent="indigo"
                 size="sm"
-                onPress={() => callNumber(order.rider?.phone ?? order.phone)}
+                onPress={() => callNumber(order.rider?.phone)}
               />
             </View>
           )}
@@ -515,26 +581,18 @@ export default function OrderDetails() {
               label={next.label}
               icon="checkmark-circle-outline"
               accent="indigo"
-              onPress={() => {
-                advance(order.id, next.to);
-                router.back();
-              }}
+              onPress={() => advance(order.id, next.to)}
             />
           )}
           <View className="flex-row gap-2.5">
             {(order.stage === "new" || order.stage === "preparing" || order.stage === "ready") && (
             <Button
-              label="Cancel Order"
+              label={order.stage === "new" ? "Reject Order" : "Cancel Order"}
               icon="close-circle-outline"
               variant="outline"
               accent="brand"
               className="flex-1"
-              onPress={() =>
-                confirmReject((id, stage, reason) => {
-                  advance(id, stage, reason);
-                  router.back();
-                }, order.id)
-              }
+              onPress={() => confirmReject(advance, order.id, order.stage !== "new")}
             />
             )}
             <Button

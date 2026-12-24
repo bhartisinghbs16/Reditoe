@@ -1,6 +1,8 @@
 import React from "react";
-import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, Share, View } from "react-native";
-import { useFocusEffect, useRouter } from "expo-router";
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, View } from "react-native";
+import { useFocusEffect } from "expo-router";
+import { shareText } from "@/lib/share";
+import { useGoBack } from "@/components/screen-header";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Card, Txt, colors } from "@/components/ui";
@@ -16,7 +18,7 @@ const targets: Array<{ key: Target; label: string; icon: keyof typeof Ionicons.g
 type Invite = { code: string; targetType: string; rewardAmount: number; link: string; status: string };
 
 export default function ReferralsScreen() {
-  const router = useRouter();
+  const goBack = useGoBack();
   const [selected, setSelected] = React.useState<Target>("user");
   const [data, setData] = React.useState<any>(null);
   const [invites, setInvites] = React.useState<Partial<Record<Target, Invite>>>({});
@@ -84,14 +86,7 @@ export default function ReferralsScreen() {
   async function shareSelected() {
     const invite = await ensureInvite(selected);
     if (!invite) return;
-    try {
-      await Share.share({
-        title: `Refer Reditoe ${targets.find(t => t.key === selected)?.label ?? "User"}`,
-        message: `Join Reditoe as a ${targets.find(t => t.key === selected)?.label ?? "User"}. Use my referral code ${invite.code}. Reward: ₹${invite.rewardAmount}.\n\n${invite.link}`,
-      });
-    } catch (e) {
-      Alert.alert("Share failed", e instanceof Error ? e.message : "Please try again.");
-    }
+    await shareText(`Join Reditoe as a ${targets.find(t => t.key === selected)?.label ?? "User"}. Use my referral code ${invite.code}. Reward: ₹${invite.rewardAmount}.\n\n${invite.link}`);
   }
 
   const current = invites[selected];
@@ -99,7 +94,7 @@ export default function ReferralsScreen() {
   return (
     <SafeAreaView edges={["top"]} className="flex-1 bg-surface">
       <View className="flex-row items-center border-b border-line px-4 py-3">
-        <Pressable onPress={() => router.back()} className="mr-3 h-10 w-10 items-center justify-center rounded-full bg-surface-sunken">
+        <Pressable onPress={goBack} accessibilityLabel="Go back" className="mr-3 h-10 w-10 items-center justify-center rounded-full bg-surface-sunken">
           <Ionicons name="arrow-back" size={22} color={colors.ink.default} />
         </Pressable>
         <View>

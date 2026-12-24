@@ -7,12 +7,12 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Txt, colors } from "@/components/ui";
 import { ScreenHeader } from "@/components/screen-header";
-import { api, type OrderChat } from "@/lib/api";
+import { api, ApiError, type OrderChat } from "@/lib/api";
 import { KeyboardAvoider } from "@/components/keyboard";
 
 /**
@@ -31,11 +31,12 @@ const POLL_MS = 6_000;
 
 export default function OrderChatScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const router = useRouter();
 
   const [chat, setChat] = React.useState<OrderChat | null>(null);
   const [draft, setDraft] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
+  /** Nobody has accepted the delivery yet, so there is nobody to write to. */
+  const [waiting, setWaiting] = React.useState(false);
   const [sending, setSending] = React.useState(false);
   const scroller = React.useRef<ScrollView | null>(null);
 
@@ -43,8 +44,14 @@ export default function OrderChatScreen() {
     if (!id) return;
     try {
       setChat(await api.orderChat(id));
+      setWaiting(false);
       setError(null);
     } catch (reason) {
+      if (reason instanceof ApiError && reason.code === "NO_RIDER_YET") {
+        setWaiting(true);
+        setError(null);
+        return;
+      }
       setError(reason instanceof Error ? reason.message : "Could not open this chat.");
     }
   }, [id]);
@@ -80,7 +87,6 @@ export default function OrderChatScreen() {
       <ScreenHeader
         title="Delivery partner"
         subtitle={chat?.orderNumber ? `Order ${chat.orderNumber}` : undefined}
-        onBack={() => router.back()}
       />
 
       <KeyboardAvoider
@@ -89,7 +95,21 @@ export default function OrderChatScreen() {
         className="flex-1"
       >
         {!chat ? (
-          <ActivityIndicator className="mt-12" color={colors.brand[600]} />
+          <View className="flex-1 items-center px-8 pt-12">
+            {waiting ? (
+              <>
+                <Ionicons name="bicycle-outline" size={30} color={colors.ink.faint} />
+                <Txt weight="bold" className="mt-2">
+                  No delivery partner yet
+                </Txt>
+                <Txt size="tiny" tone="muted" className="mt-0.5 text-center">
+                  You can write to them here as soon as one accepts your order.
+                </Txt>
+              </>
+            ) : error ? null : (
+              <ActivityIndicator color={colors.brand[600]} />
+            )}
+          </View>
         ) : (
           <ScrollView
             ref={scroller}
@@ -142,7 +162,7 @@ export default function OrderChatScreen() {
               still need help.
             </Txt>
           </View>
-        ) : (
+        ) : !chat ? null : (
           <View className="flex-row items-end gap-2 border-t border-line bg-surface px-3 py-2.5">
             <TextInput
               value={draft}
@@ -155,6 +175,7 @@ export default function OrderChatScreen() {
             <Pressable
               onPress={send}
               disabled={!draft.trim() || sending}
+              accessibilityLabel="Send message"
               className={`h-11 w-11 items-center justify-center rounded-full ${
                 draft.trim() && !sending ? "bg-brand-600" : "bg-line"
               }`}

@@ -1187,7 +1187,7 @@ export function UploadBox({
           accent="green"
           size="sm"
           icon="folder-open-outline"
-          onPress={onAction}
+          onPress={onAction ?? onPress}
           className="mt-3"
         />
       )}
@@ -1559,10 +1559,10 @@ export function Rating({
       <Text
         className={`font-bold text-ink ${size === "md" ? "text-[15px]" : "text-[13px]"}`}
       >
-        {value.toFixed(1)}
+        {value > 0 ? value.toFixed(1) : "New"}
       </Text>
       {count !== undefined && (
-        <Text className="text-xs text-ink-muted">({count} Orders)</Text>
+        <Text className="text-xs text-ink-muted">({count} {count === 1 ? "Order" : "Orders"})</Text>
       )}
     </View>
   );

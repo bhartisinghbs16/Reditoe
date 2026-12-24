@@ -1,6 +1,6 @@
 import React from "react";
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, Share, View } from "react-native";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Badge, Button, Card, IconPlate, NoteBar, Txt, colors } from "@/components/ui";
@@ -50,7 +50,6 @@ const STATUS_LABEL: Record<string, { label: string; tone: "ok" | "warn" | "info"
 };
 
 export default function ReferScreen() {
-  const router = useRouter();
   const [enabled, setEnabled] = React.useState<boolean | null>(null);
   const [status, setStatus] = React.useState<Status | null>(null);
   const [selected, setSelected] = React.useState<Target>("delivery_partner");
@@ -122,7 +121,7 @@ export default function ReferScreen() {
 
   return (
     <SafeAreaView edges={["top"]} className="flex-1 bg-surface-sunken">
-      <ScreenHeader title="Refer & Earn" trailing="none" onBack={() => router.back()} />
+      <ScreenHeader title="Refer & Earn" trailing="none" />
       <ScrollView
         contentContainerClassName="gap-3 p-4 pb-10"
         refreshControl={<RefreshControl refreshing={false} onRefresh={() => void load()} />}

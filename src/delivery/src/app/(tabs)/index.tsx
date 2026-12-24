@@ -20,7 +20,8 @@ import { PartnerCard } from "@/components/partner-card";
 import { OrderCard } from "@/components/order-card";
 import { OrderProgress } from "@/components/order-progress";
 import { LinearGradient } from "@/components/photo";
-import { money } from "@/lib/format";
+import { minutesAgo, money } from "@/lib/format";
+import { api } from "@/lib/api";
 import { greenHeader, tints, type TintName } from "@/lib/theme";
 import { useStore } from "@/lib/store";
 
@@ -142,9 +143,65 @@ function MyPerformance() {
   );
 }
 
+function greeting(hour = new Date().getHours()) {
+  if (hour < 5 || hour >= 21) return "Good Night! 🌙";
+  if (hour < 12) return "Good Morning! 👋";
+  if (hour < 17) return "Good Afternoon! ☀️";
+  return "Good Evening! 👋";
+}
+
+/** The newest thing Reditoe told this partner; nothing when there is none. */
+function LatestNotification() {
+  const router = useRouter();
+  const { unread } = useStore();
+  const [latest, setLatest] = React.useState<{ title: string; body: string; time: string } | null>(
+    null
+  );
+
+  React.useEffect(() => {
+    let left = false;
+    api
+      .notifications()
+      .then((answer) => {
+        if (!left) setLatest(answer.notifications?.[0] ?? null);
+      })
+      .catch(() => {
+        // The bell still opens the full list.
+      });
+    return () => {
+      left = true;
+    };
+  }, [unread]);
+
+  if (!latest) return null;
+  return (
+    <Pressable
+      onPress={() => router.push("/notifications")}
+      accessibilityRole="button"
+      className="active:opacity-70"
+    >
+      <Card className="flex-row items-center gap-3 p-4">
+        <IconPlate icon="notifications" tint="violet" size={42} />
+        <View className="min-w-0 flex-1">
+          <Txt weight="bold" numberOfLines={1}>
+            {latest.title}
+          </Txt>
+          <Txt size="tiny" tone="muted" numberOfLines={2}>
+            {latest.body}
+          </Txt>
+        </View>
+        <Txt size="tiny" tone="muted">
+          {minutesAgo(latest.time)}
+        </Txt>
+        <Ionicons name="chevron-forward" size={17} color={colors.ink.faint} />
+      </Card>
+    </Pressable>
+  );
+}
+
 export default function Dashboard() {
   const router = useRouter();
-  const { orders, unread } = useStore();
+  const { orders, unread, wallet } = useStore();
 
   /*
    * Everything waiting on the rider, offers first.
@@ -171,7 +228,7 @@ export default function Dashboard() {
           onTrailing={() => router.push("/notifications")}
         />
 
-        <PartnerCard greeting="Good Morning! 👋" card={false} className="bg-surface pb-2" />
+        <PartnerCard greeting={greeting()} card={false} className="bg-surface pb-2" />
 
         {/*
           The home screen shows the day, not the account.
@@ -220,23 +277,18 @@ export default function Dashboard() {
             icon="shield-checkmark"
             title="Safety First"
             detail="Follow safety guidelines and wear your helmet. Your safety is our priority."
-            right={<ActionLink label="Safety Guidelines" accent="info" />}
+            right={
+              <ActionLink
+                label="Safety Guidelines"
+                accent="info"
+                onPress={() => router.push("/safety" as never)}
+              />
+            }
           />
 
-          <Card className="flex-row items-center gap-3 p-4">
-            <IconPlate icon="notifications" tint="violet" size={42} />
-            <View className="min-w-0 flex-1">
-              <Txt weight="bold">Recent Notifications</Txt>
-              <Txt size="tiny" tone="muted" numberOfLines={2}>
-                Fuel cashback of {money(25)} on 3 orders today! Check your wallet for details.
-              </Txt>
-            </View>
-            <Txt size="tiny" tone="muted">
-              5m ago
-            </Txt>
-            <Ionicons name="chevron-forward" size={17} color={colors.ink.faint} />
-          </Card>
+          <LatestNotification />
 
+          {wallet.today.orders > 0 && (
           <View
             style={{ backgroundColor: tints.amber.bg, borderColor: "#fbe3b8" }}
             className="flex-row items-center gap-3 rounded-card border p-4"
@@ -247,11 +299,11 @@ export default function Dashboard() {
             <View className="min-w-0 flex-1">
               <Txt weight="bold">Great Job! You&apos;re doing awesome! 🎉</Txt>
               <Txt size="tiny" tone="muted" className="mt-0.5">
-                Keep it up and achieve more.
+                {wallet.today.orders} {wallet.today.orders === 1 ? "delivery" : "deliveries"} done today. Keep it up!
               </Txt>
             </View>
-            <Ionicons name="chevron-forward" size={17} color={colors.ink.faint} />
           </View>
+          )}
         </View>
       </ScrollView>
     </SafeAreaView>

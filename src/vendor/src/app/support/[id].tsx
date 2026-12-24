@@ -7,10 +7,11 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Badge, Txt, colors } from "@/components/ui";
+import { Badge, Button, Txt, colors } from "@/components/ui";
+import { useSafeBack } from "@/lib/navigation";
 import * as api from "@/lib/api";
 import type { SupportTicket } from "@/lib/api";
 import { KeyboardAvoider } from "@/components/keyboard";
@@ -35,20 +36,23 @@ const STATUS_TONE = {
 
 export default function SupportThread() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const router = useRouter();
+  const back = useSafeBack("/support");
 
   const [ticket, setTicket] = React.useState<SupportTicket | null>(null);
   const [draft, setDraft] = React.useState("");
   const [sending, setSending] = React.useState(false);
+  /** The last message did not send. */
   const [error, setError] = React.useState<string | null>(null);
+  const [loadError, setLoadError] = React.useState<string | null>(null);
   const scroller = React.useRef<ScrollView | null>(null);
 
   const load = React.useCallback(async () => {
     if (!id) return;
     try {
       setTicket(await api.supportTicket(id));
+      setLoadError(null);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not load this request.");
+      setLoadError(reason instanceof Error ? reason.message : "Could not load this request.");
     }
   }, [id]);
 
@@ -83,12 +87,17 @@ export default function SupportThread() {
       : [];
 
   const badge = ticket ? (STATUS_TONE[ticket.status] ?? STATUS_TONE.open) : null;
-  const closed = ticket?.status === "closed";
+  // The server takes no more messages on either.
+  const closed = ticket?.status === "closed" || ticket?.status === "resolved";
 
   return (
     <SafeAreaView edges={["top"]} className="flex-1 bg-surface-sunken">
       <View className="flex-row items-center gap-3 bg-surface px-4 py-3">
-        <Pressable onPress={() => router.back()} hitSlop={10}>
+        <Pressable onPress={back}
+          hitSlop={10}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+        >
           <Ionicons name="chevron-back" size={22} color={colors.ink.default} />
         </Pressable>
         <Txt size="lg" weight="bold" numberOfLines={1} className="min-w-0 flex-1">
@@ -102,8 +111,15 @@ export default function SupportThread() {
         keyboardVerticalOffset={Platform.OS === "ios" ? 90 : 0}
         className="flex-1"
       >
-        {!ticket ? (
-          <ActivityIndicator className="mt-12" color={colors.brand[600]} />
+        {!ticket && loadError ? (
+          <View className="flex-1 items-center gap-3 px-8 pt-16">
+            <Txt size="sm" tone="muted" className="text-center">
+              {loadError}
+            </Txt>
+            <Button label="Try again" icon="refresh-outline" onPress={() => void load()} />
+          </View>
+        ) : !ticket ? (
+          <ActivityIndicator className="mt-12 flex-1" color={colors.brand[600]} />
         ) : (
           <ScrollView
             ref={scroller}
@@ -149,7 +165,7 @@ export default function SupportThread() {
           </View>
         )}
 
-        {closed ? (
+        {!ticket ? null : closed ? (
           <View className="border-t border-line bg-surface px-4 py-3">
             <Txt size="tiny" tone="muted" className="text-center">
               This request is closed. Raise a new one if you still need help.
@@ -167,6 +183,8 @@ export default function SupportThread() {
             />
             <Pressable
               onPress={send}
+              accessibilityRole="button"
+              accessibilityLabel="Send message"
               disabled={!draft.trim() || sending}
               className={`h-11 w-11 items-center justify-center rounded-full ${
                 draft.trim() && !sending ? "bg-brand-600" : "bg-line"

@@ -21,6 +21,7 @@ import {
   type SessionUser,
 } from "@/lib/api";
 import { registerForPush, unregisterForPush } from "@/lib/push";
+import { Alert } from "@/lib/alert";
 import {
   STATUS_BY_STAGE,
   fromMenuItemDraft,
@@ -54,7 +55,15 @@ export interface OrderLine {
   veg: boolean;
   /** Resolved URL — an uploaded photo, or a deterministic stand-in. */
   image: string;
+  /** The size and extras chosen, and anything the customer asked for. */
   note?: string;
+}
+
+/** One step the server recorded against an order. */
+export interface OrderEvent {
+  status: string;
+  at: string;
+  message: string;
 }
 
 export interface VendorOrder {
@@ -77,16 +86,23 @@ export interface VendorOrder {
   tax: number;
   deliveryFee: number;
   packaging: number;
+  platformFee: number;
+  tip: number;
+  discount: number;
+  couponCode: string;
+  walletUsed: number;
   total: number;
-  payment: "Online" | "COD";
+  payment: "Online" | "COD" | "Wallet";
   paid: boolean;
   prepMinutes: number;
-  rider?: { name: string; phone: string };
+  rider?: { name: string; phone: string; vehicle: string };
+  timeline: OrderEvent[];
   cancelReason?: string;
   notes?: string[];
 }
 
-export type ItemTag = "Bestseller" | "Popular" | "New" | "Chef's Special";
+/** The labels the item form offers. Stored as text, so an unknown one still shows. */
+export type ItemTag = string;
 
 /** Matches FoodItem.foodType on the API. */
 export type FoodType = "veg" | "non-veg" | "egg";
@@ -118,6 +134,8 @@ export interface MenuItem {
   available: boolean;
   inStock: boolean;
   image: string;
+  /** False when `image` is only a stand-in for a dish with no photo yet. */
+  hasPhoto: boolean;
   prepMinutes: number;
   /**
    * The daily window this dish can be ordered in, as "HH:mm" in the store's own
@@ -132,8 +150,8 @@ export interface MenuItem {
   variants: ItemVariantGroup[];
   createdAt?: string;
   updatedAt?: string;
-  soldToday: number;
-  tag?: ItemTag;
+  tags: ItemTag[];
+  spiceLevel: string;
 }
 
 /** What the wizard sends when creating or editing an item. */
@@ -149,8 +167,10 @@ export interface MenuItemDraft {
   /** Days of the week this item is sold on; empty means every day. */
   availableDays?: string[];
   availableTo: string;
-  /** Address of the uploaded dish photo; left out to keep whatever the item has. */
+  /** Address of the uploaded dish photo; left out to keep whatever the item has, "" to remove it. */
   image?: string;
+  tags: ItemTag[];
+  spiceLevel: string;
   addons: ItemAddon[];
   variants: ItemVariantGroup[];
 }
@@ -170,6 +190,16 @@ export function orderTotals(order: VendorOrder) {
 export function estimatedDelivery(order: VendorOrder) {
   return new Date(new Date(order.placedAt).getTime() + (order.prepMinutes + 15) * 60_000);
 }
+
+/** How it is being paid for, and whether the money is in. */
+export function paymentLabel(order: VendorOrder) {
+  if (order.payment === "COD") return order.paid ? "COD (paid)" : "COD";
+  return order.paid ? "Prepaid" : `${order.payment} (unpaid)`;
+}
+
+/** Every dish on it, counting quantities. */
+export const itemCount = (order: VendorOrder) =>
+  order.lines.reduce((sum, line) => sum + line.quantity, 0);
 
 /**
  * What the next button says, and what it does. One place decides.
@@ -203,7 +233,6 @@ export interface Offer {
   description: string;
   validityLabel: "Valid till" | "Starts on";
   validity: string;
-  time: string;
   minOrder: number;
   used: number;
   discountGiven: number;
@@ -241,13 +270,12 @@ export interface OfferDraft {
 
 export interface Payments {
   walletBalance: number;
-  today: { earnings: number; orders: number; items: number; deltaPct: number };
+  today: { earnings: number; orders: number; items: number };
   availableBalance: number;
   week: { earnings: number; orders: number };
   month: { earnings: number; orders: number };
   lifetime: number;
-  nextPayoutDate: string;
-  bank: { name: string; account: string; ifsc: string };
+  bank: { name: string; account: string; ifsc: string; holder: string } | null;
   weekSeries: { label: string; value: number }[];
   breakup: { label: string; value: number }[];
   /** The platform's own bottom line, not a figure this app computed. */
@@ -260,7 +288,11 @@ export interface Payments {
     type: string;
     sub: string;
     amount: number;
-    status: "Completed" | "Settled" | "Pending";
+    status: "Completed" | "Paid" | "Processing" | "Pending" | "Rejected";
+    /** Why a payout was refused, or the bank's reference once it is paid. */
+    detail?: string;
+    /** When, as a number, for narrowing by date. */
+    when: number;
   }[];
 }
 
@@ -273,13 +305,12 @@ export interface PerformanceCell {
 
 const emptyPayments: Payments = {
   walletBalance: 0,
-  today: { earnings: 0, orders: 0, items: 0, deltaPct: 0 },
+  today: { earnings: 0, orders: 0, items: 0 },
   availableBalance: 0,
   week: { earnings: 0, orders: 0 },
   month: { earnings: 0, orders: 0 },
   lifetime: 0,
-  nextPayoutDate: "—",
-  bank: { name: "—", account: "—", ifsc: "—" },
+  bank: null,
   weekSeries: [{ label: "—", value: 0 }],
   breakup: [],
   netLabel: "Available to withdraw",
@@ -304,7 +335,9 @@ const emptyProfile = {
   image: undefined as string | undefined,
   verified: false,
   isOpen: true,
-  profileViews: 0,
+
+  /** The payout account, its number cut to the last four digits. */
+  bank: null as { name: string; account: string; ifsc: string; holder: string } | null,
 
   /** Minutes the kitchen needs before a rider should arrive. */
   prepMinutes: null as number | null,
@@ -329,6 +362,13 @@ const emptyProfile = {
 interface StoreValue {
   /** The initial session check has finished — render the app or the login. */
   authReady: boolean;
+  /** Signed in, but the server could not be reached to say so. Try again, not log in again. */
+  restoreError: string | null;
+  retryRestore: () => void;
+  /** Said on the sign-in screen when the session ended on its own. */
+  sessionNotice: string | null;
+  /** Signs in with the token sign-up has just been given. */
+  adoptSession: () => Promise<boolean>;
   session: SessionUser | null;
   /** Asks the server to text a one-time code to a mobile number. */
   requestOtp: (phone: string) => Promise<{ devOtp?: string; resendAfterSeconds?: number }>;
@@ -354,6 +394,9 @@ interface StoreValue {
   signOut: () => Promise<void>;
 
   loading: boolean;
+  /** True once the restaurant's own record has arrived; forms fill from it. */
+  loaded: boolean;
+  /** Why the last refresh failed, until one succeeds. */
   error: string | null;
   refresh: () => Promise<void>;
 
@@ -379,7 +422,17 @@ interface StoreValue {
   deleteOffer: (id: string) => Promise<void>;
   weekPerformance: PerformanceCell[];
   notifications: number;
-  today: { orders: number; earnings: number; averageOrder: number; itemsSold: number };
+  today: DayTotals & { yesterday: DayTotals };
+}
+
+/** One day's trade, counted from the orders placed on it. Cancelled ones aside. */
+export interface DayTotals {
+  orders: number;
+  earnings: number;
+  averageOrder: number;
+  itemsSold: number;
+  /** Per cent of the day's orders that were cancelled. */
+  cancelRate: number;
 }
 
 const StoreContext = createContext<StoreValue | null>(null);
@@ -397,7 +450,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [orders, setOrders] = useState<VendorOrder[]>([]);
   const [menu, setMenu] = useState<MenuItem[]>([]);
   const [vendor, setVendor] = useState(emptyProfile);
-  const [stats, setStats] = useState<{ totalSales: number; completedOrderCount: number } | null>(null);
   const [offers, setOffers] = useState<Offer[]>([]);
   const [payments, setPayments] = useState<Payments>(emptyPayments);
 
@@ -408,6 +460,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [restoreError, setRestoreError] = useState<string | null>(null);
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
 
   /* ── Session ──────────────────────────────────────────────────────── */
 
@@ -423,10 +478,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setOrders([]);
     setMenu([]);
     setVendor(emptyProfile);
-    setStats(null);
     setOffers([]);
     setPayments(emptyPayments);
+    setLoaded(false);
     setError(null);
+    setRestoreError(null);
+    setSessionNotice(null);
   }, []);
 
   /**
@@ -439,7 +496,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     // moment is newer than whatever these requests come back with.
     const startedAt = Date.now();
     if (!background) setLoading(true);
-    setError(null);
     try {
       // One failure shouldn't blank the whole app, so each is settled
       // separately and the first real error is reported.
@@ -447,7 +503,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         api.get<any>("/vendor/restaurant"),
         api.get<any>("/vendor/orders"),
         api.get<any>("/vendor/menu"),
-        api.get<any>("/vendor/stats"),
         api.get<any>("/vendor/coupons"),
         api.get<any>("/vendor/withdrawals/summary"),
         api.get<any>("/vendor/withdrawals"),
@@ -457,15 +512,20 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         restaurantResult,
         ordersResult,
         menuResult,
-        statsResult,
         couponsResult,
         summaryResult,
         withdrawalsResult,
       ] = results;
 
+      // The kitchen's own prep time stands in for dishes that carry none.
+      let prepMinutes = 20;
+      let bank: Payments["bank"] = null;
       if (restaurantResult.status === "fulfilled") {
         const raw = restaurantResult.value?.restaurant ?? restaurantResult.value;
         const fresh = toVendorProfile(raw, session?.email ?? "—");
+        prepMinutes = fresh.prepMinutes || prepMinutes;
+        bank = fresh.bank;
+        setLoaded(true);
         setVendor((current) =>
           // A poll that was already in flight when the vendor flipped the
           // switch carries the *old* status. Letting it land flipped the
@@ -478,7 +538,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       // the state update having landed.
       let loadedOrders: VendorOrder[] = [];
       if (ordersResult.status === "fulfilled") {
-        loadedOrders = (ordersResult.value?.orders ?? []).map(toOrder);
+        loadedOrders = (ordersResult.value?.orders ?? []).map((raw: any) =>
+          toOrder(raw, prepMinutes)
+        );
         // An order the vendor changed after this fetch began is newer than
         // what came back; keep the local copy so a tap on Accept or Reject
         // is not undone by a poll that was already in flight.
@@ -498,29 +560,28 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         setMenu(list.map(toMenuItem));
       }
 
-      const statsValue = statsResult.status === "fulfilled" ? statsResult.value : null;
-      if (statsValue) {
-        setStats({
-          totalSales: Number(statsValue?.totalSales ?? 0),
-          completedOrderCount: Number(statsValue?.completedOrderCount ?? 0),
-        });
-      }
-
       if (couponsResult.status === "fulfilled") {
         const list: any[] = couponsResult.value?.coupons ?? [];
         setOffers(list.map(toOffer));
       }
 
-      setPayments(
-        toPayments(
-          statsValue,
-          summaryResult.status === "fulfilled" ? summaryResult.value : null,
-          withdrawalsResult.status === "fulfilled"
-            ? (withdrawalsResult.value?.withdrawals ?? [])
-            : [],
+      // Built only from a complete answer: with one part missing the balance
+      // would drop to zero on a bad connection and frighten somebody.
+      if (
+        ordersResult.status === "fulfilled" &&
+        summaryResult.status === "fulfilled" &&
+        withdrawalsResult.status === "fulfilled"
+      ) {
+        const fresh = toPayments(
+          summaryResult.value,
+          withdrawalsResult.value?.withdrawals ?? [],
           loadedOrders
-        )
-      );
+        );
+        setPayments((current) => ({
+          ...fresh,
+          bank: restaurantResult.status === "fulfilled" ? bank : current.bank,
+        }));
+      }
 
       const failure = results.find(
         (result): result is PromiseRejectedResult => result.status === "rejected"
@@ -533,6 +594,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           return;
         }
         setError(reason?.message ?? "Something went wrong loading your data.");
+      } else {
+        setError(null);
       }
     } finally {
       setLoading(false);
@@ -548,38 +611,62 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
    */
   useEffect(() => {
     setUnauthorizedHandler(() => {
-      void signOut();
-      setError("Your session has ended. Please sign in again.");
+      // After, not before: signing out clears what was on screen, and this
+      // message with it - so nobody ever learned why they were signed out.
+      void signOut().then(() =>
+        setSessionNotice("Your session has ended. Please sign in again.")
+      );
     });
     return () => setUnauthorizedHandler(null);
   }, [signOut]);
 
-  // Restore a saved session on boot.
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      const token = await loadToken();
-      if (cancelled) return;
-      if (!token) {
-        setAuthReady(true);
-        return;
-      }
-      try {
-        const me = await api.get<any>("/auth/me");
-        if (cancelled) return;
-        const user = me?.user ?? me;
-        if (user?.role === "vendor") setSession(user as SessionUser);
-        else await setToken(null);
-      } catch {
-        await setToken(null);
-      } finally {
-        if (!cancelled) setAuthReady(true);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
+  /** Turns the stored token into a session. False when there is none to have. */
+  const adoptSession = useCallback(async () => {
+    const token = await loadToken();
+    if (!token) return false;
+    const me = await api.get<any>("/auth/me");
+    const user = me?.user ?? me;
+    if (user?.role !== "vendor") {
+      await setToken(null);
+      return false;
+    }
+    setSession(user as SessionUser);
+    return true;
   }, []);
+
+  /**
+   * Restore a saved session on boot.
+   *
+   * Only the server saying no ends it. Any failure used to, so opening the app
+   * in a lift or with the server restarting signed the vendor out and asked
+   * for a new code.
+   */
+  const restore = useCallback(async () => {
+    setRestoreError(null);
+    try {
+      await adoptSession();
+    } catch (reason) {
+      const refused =
+        reason instanceof ApiError && [401, 403, 404].includes(reason.status);
+      if (refused) await setToken(null);
+      else {
+        setRestoreError(
+          reason instanceof Error ? reason.message : "Couldn't reach the server."
+        );
+      }
+    } finally {
+      setAuthReady(true);
+    }
+  }, [adoptSession]);
+
+  useEffect(() => {
+    void restore();
+  }, [restore]);
+
+  const retryRestore = useCallback(() => {
+    setAuthReady(false);
+    void restore();
+  }, [restore]);
 
   // Load data whenever a session appears.
   useEffect(() => {
@@ -661,6 +748,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       return "new" as const;
     }
     setPendingSignup(null);
+    setSessionNotice(null);
     setSession(result.user);
     return "signed-in" as const;
   }, []);
@@ -699,21 +787,30 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       api
         .patch<any>("/vendor/restaurant/availability", {
           isOpen: open,
-          ...(open ? { prepMinutes: prepMinutes ?? 20 } : {}),
+          // The server takes 5 to 180.
+          ...(open ? { prepMinutes: Math.min(180, Math.max(5, prepMinutes || 20)) } : {}),
         })
         .then((saved) => {
           // Take the server's word for where it ended up, and mark the moment
           // so a poll that started before this reply cannot undo it.
           statusChangedAt.current = Date.now();
-          const confirmed = saved?.restaurant?.isOpen ?? saved?.data?.restaurant?.isOpen;
-          if (typeof confirmed === "boolean") {
-            setVendor((current) => ({ ...current, isOpen: confirmed }));
+          const confirmed = saved?.restaurant ?? saved?.data?.restaurant;
+          if (typeof confirmed?.isOpen === "boolean") {
+            setVendor((current) => ({
+              ...current,
+              isOpen: confirmed.isOpen,
+              prepMinutes: Number(confirmed.currentPrepTimeMinutes) || current.prepMinutes,
+              eta: confirmed.deliveryTime || current.eta,
+            }));
           }
         })
         .catch((reason) => {
           statusChangedAt.current = Date.now();
           setVendor((current) => ({ ...current, isOpen: !open }));
-          setError(reason?.message ?? "Couldn't change your store status.");
+          Alert.alert(
+            "Couldn't change your store status",
+            reason?.message ?? "Please try again."
+          );
         });
     },
     []
@@ -728,7 +825,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const path = transitionPath(order.apiStatus, target);
 
       if (path === null) {
-        setError(`This order can't move from ${order.apiStatus} to ${target}.`);
+        Alert.alert("Couldn't update that order", "It has already moved on. Pull down to refresh.");
         return;
       }
       if (path.length === 0) return;
@@ -757,7 +854,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           current.map((entry) => (entry.id === id ? { ...entry, ...previous } : entry))
         );
         orderChangedAt.current.set(id, Date.now());
-        setError(failure?.message ?? "Couldn't update that order.");
+        Alert.alert("Couldn't update that order", failure?.message ?? "Please try again.");
         // The order may have moved part-way; re-read rather than guess.
         void load();
       });
@@ -767,12 +864,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const markPickedUp = useCallback(
     async (id: string) => {
-      try {
-        await api.post(`/vendor/orders/${id}/pickup-done`, {});
-      } catch (reason: any) {
-        setError(reason?.message ?? "Couldn't record the pickup.");
-        throw reason;
-      }
+      await api.post(`/vendor/orders/${id}/pickup-done`, {});
+      orderChangedAt.current.set(id, Date.now());
       setOrders((current) =>
         current.map((entry) =>
           entry.id === id ? { ...entry, stage: "picked", apiStatus: "OnWay" } : entry
@@ -801,7 +894,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             entry.id === id ? { ...entry, available: !next, inStock: !next } : entry
           )
         );
-        setError(reason?.message ?? `Couldn't update ${item.name}.`);
+        Alert.alert(`Couldn't update ${item.name}`, reason?.message ?? "Please try again.");
       });
     },
     [menu]
@@ -841,7 +934,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       await api.delete(`/vendor/menu/${id}`);
     } catch (reason: any) {
       if (removed) setMenu((current) => [removed, ...current]);
-      setError(reason?.message ?? "Couldn't delete that item.");
+      Alert.alert("Couldn't delete that item", reason?.message ?? "Please try again.");
       throw reason;
     }
   }, [menu]);
@@ -906,7 +999,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
    * as authoritative as the real numbers beside them.
    */
   const weekPerformance = useMemo<PerformanceCell[]>(() => {
-    const live = orders.filter((order) => order.stage !== "cancelled");
+    const from = new Date();
+    from.setHours(0, 0, 0, 0);
+    from.setDate(from.getDate() - 6);
+    const live = orders.filter(
+      (order) => order.stage !== "cancelled" && new Date(order.placedAt) >= from
+    );
     const awaiting = orders.filter(
       (order) => order.stage === "new" || order.stage === "preparing"
     ).length;
@@ -921,7 +1019,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       },
       {
         label: "Completed",
-        value: String(orders.filter((order) => order.stage === "delivered").length),
+        value: String(live.filter((order) => order.stage === "delivered").length),
         icon: "checkmark-circle",
         tint: "violet",
       },
@@ -929,37 +1027,72 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     ];
   }, [orders, payments.week.earnings]);
 
-  /** Programme totals, summed from the coupons themselves. */
-  const offerStats = useMemo(
-    () => ({
-      couponsUsed: offers.reduce((sum, offer) => sum + offer.used, 0),
-      discountGiven: offers.reduce((sum, offer) => sum + offer.discountGiven, 0),
-      revenueFromOffers: orders
+  /**
+   * What each code has actually given away, from the orders it was used on.
+   *
+   * It was an estimate - redemptions times the cap, and for a "10% off" with no
+   * cap, ten rupees a time - and the revenue beside it was every order ever
+   * delivered, offer or no offer.
+   */
+  const offersWithTotals = useMemo(() => {
+    const given = new Map<string, { used: number; discount: number }>();
+    for (const order of orders) {
+      if (!order.couponCode || order.stage === "cancelled") continue;
+      const sofar = given.get(order.couponCode) ?? { used: 0, discount: 0 };
+      given.set(order.couponCode, {
+        used: sofar.used + 1,
+        discount: sofar.discount + order.discount,
+      });
+    }
+    // Counted here too: a Reditoe-wide code's own counter covers every
+    // restaurant, and disagreed with the total at the top of the screen.
+    return offers.map((offer) => ({
+      ...offer,
+      used: given.get(offer.code)?.used ?? 0,
+      discountGiven: given.get(offer.code)?.discount ?? 0,
+    }));
+  }, [offers, orders]);
+
+  const offerStats = useMemo(() => {
+    const used = orders.filter((order) => order.couponCode && order.stage !== "cancelled");
+    return {
+      couponsUsed: used.length,
+      discountGiven: used.reduce((sum, order) => sum + order.discount, 0),
+      revenueFromOffers: used
         .filter((order) => order.stage === "delivered")
         .reduce((sum, order) => sum + order.total, 0),
-    }),
-    [offers, orders]
-  );
+    };
+  }, [orders]);
 
   const today = useMemo(() => {
-    const billed = orders.filter((order) => order.stage !== "cancelled");
-    const earnings = stats?.totalSales ?? billed.reduce((sum, order) => sum + order.total, 0);
-    const count = billed.length;
-    const itemsSold = billed.reduce(
-      (sum, order) => sum + order.lines.reduce((lines, line) => lines + line.quantity, 0),
-      0
-    );
-    return {
-      orders: count,
-      earnings,
-      averageOrder: count > 0 ? Math.round(earnings / count) : 0,
-      itemsSold,
+    const on = (daysAgo: number) => {
+      const day = new Date();
+      day.setDate(day.getDate() - daysAgo);
+      const placed = orders.filter(
+        (order) => new Date(order.placedAt).toDateString() === day.toDateString()
+      );
+      const billed = placed.filter((order) => order.stage !== "cancelled");
+      const earnings = billed.reduce((sum, order) => sum + order.total, 0);
+      return {
+        orders: billed.length,
+        earnings,
+        averageOrder: billed.length > 0 ? Math.round(earnings / billed.length) : 0,
+        itemsSold: billed.reduce((sum, order) => sum + itemCount(order), 0),
+        cancelRate: placed.length
+          ? ((placed.length - billed.length) / placed.length) * 100
+          : 0,
+      };
     };
-  }, [orders, stats]);
+    return { ...on(0), yesterday: on(1) };
+  }, [orders]);
 
   const value = useMemo<StoreValue>(
     () => ({
       authReady,
+      restoreError,
+      retryRestore,
+      sessionNotice,
+      adoptSession,
       session,
       requestOtp,
       verifyOtp,
@@ -967,6 +1100,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       cancelSignUp,
       signOut,
       loading,
+      loaded,
       error,
       refresh: () => load(),
       storeOpen: vendor.isOpen,
@@ -980,7 +1114,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       deleteItem,
       vendor,
       payments,
-      offers,
+      offers: offersWithTotals,
       offerStats,
       toggleOffer,
       saveOffer,
@@ -991,6 +1125,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }),
     [
       authReady,
+      restoreError,
+      retryRestore,
+      sessionNotice,
+      adoptSession,
       session,
       requestOtp,
       verifyOtp,
@@ -998,6 +1136,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       cancelSignUp,
       signOut,
       loading,
+      loaded,
       error,
       load,
       vendor,

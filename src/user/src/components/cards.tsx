@@ -18,6 +18,7 @@ import { categoryTint } from "@/lib/theme";
 import { currency, compactCount } from "@/lib/format";
 import { hero, img, photoUri } from "@/lib/images";
 import { useDishQuantity, useStore } from "@/lib/store";
+import { useAddDish } from "@/lib/add-dish";
 import type { Dish, Restaurant } from "@/lib/data";
 
 /**
@@ -273,7 +274,7 @@ export function RestaurantCard({
               <View className="flex-row items-center gap-0.5 rounded bg-leaf-600 px-1.5 py-0.5">
                 <Ionicons name="star" size={10} color="#ffffff" />
                 <Txt size="micro" weight="bold" tone="white">
-                  {restaurant.rating.toFixed(1)}
+                  {restaurant.rating > 0 ? restaurant.rating.toFixed(1) : "New"}
                 </Txt>
               </View>
             </View>
@@ -287,17 +288,16 @@ export function RestaurantCard({
               <Txt size="tiny" tone="muted">
                 {restaurant.etaMinutes[0]}-{restaurant.etaMinutes[1]} mins
               </Txt>
-              <Txt size="tiny" tone="faint">
-                |
-              </Txt>
-              <Txt size="tiny" tone="muted">
-                {restaurant.distanceKm.toFixed(1)} km
-              </Txt>
-              <Txt size="tiny" tone="faint">
-                |
-              </Txt>
+              {/* Only what is known: without a location there is no distance. */}
               <Txt size="tiny" tone="muted" numberOfLines={1} className="min-w-0 flex-1">
-                {currency(restaurant.priceForTwo)} for two
+                {[
+                  restaurant.distanceKm > 0 ? `${restaurant.distanceKm.toFixed(1)} km` : null,
+                  restaurant.priceForTwo > 0 ? `${currency(restaurant.priceForTwo)} for two` : null,
+                  restaurant.isOpen === false ? "Closed now" : null,
+                ]
+                  .filter(Boolean)
+                  .map((fact) => `|  ${fact}`)
+                  .join("  ")}
               </Txt>
             </View>
           </View>
@@ -319,7 +319,11 @@ export function RestaurantCard({
             </View>
 
             <Txt size="tiny" tone="muted" className="h-4">
-              {currency(restaurant.priceForTwo)} for two
+              {restaurant.isOpen === false
+                ? "Closed now"
+                : restaurant.priceForTwo > 0
+                  ? `${currency(restaurant.priceForTwo)} for two`
+                  : ""}
             </Txt>
           </View>
         )}
@@ -362,7 +366,11 @@ export function RestaurantRow({
                 {restaurant.name}
               </Txt>
             </View>
-            <Pressable onPress={() => toggleFavourite(restaurant.id)} hitSlop={10}>
+            <Pressable
+              onPress={() => toggleFavourite(restaurant.id)}
+              hitSlop={10}
+              accessibilityLabel={isFavourite ? "Remove from favourites" : "Add to favourites"}
+            >
               <Ionicons
                 name={isFavourite ? "heart" : "heart-outline"}
                 size={19}
@@ -372,13 +380,14 @@ export function RestaurantRow({
           </View>
 
           <Txt size="tiny" tone="muted" numberOfLines={1}>
-            {restaurant.cuisines.join(", ")} · {restaurant.area}
+            {[restaurant.cuisines.join(", "), restaurant.area].filter(Boolean).join(" · ")}
           </Txt>
 
           <View className="mt-0.5 flex-row items-center gap-2">
             <Rating value={restaurant.rating} count={compactCount(restaurant.ratingCount)} />
             <Txt size="tiny" tone="muted">
               {restaurant.etaMinutes[0]}-{restaurant.etaMinutes[1]} mins
+              {restaurant.isOpen === false ? " · Closed now" : ""}
             </Txt>
           </View>
 
@@ -404,9 +413,11 @@ export function RestaurantRow({
  */
 export function DishCard({ dish, index }: { dish: Dish; index: number }) {
   const router = useRouter();
-  const { addLine } = useStore();
+  const { lines, setQuantity } = useStore();
+  const addDish = useAddDish();
   const quantity = useDishQuantity(dish.id);
-  const hasOptions = Boolean(dish.portions?.length || dish.extras?.length);
+  const forDish = lines.filter((l) => l.dishId === dish.id);
+  const single = forDish.length === 1 ? forDish[0] : null;
 
   return (
     <Pressable
@@ -432,13 +443,15 @@ export function DishCard({ dish, index }: { dish: Dish; index: number }) {
             <View className="rounded-lg bg-white">
               <Stepper
                 quantity={quantity}
-                onChange={() => router.push(`/dish/${dish.id}`)}
+                onChange={(next) =>
+                  single ? setQuantity(single.key, next) : router.push(`/dish/${dish.id}`)
+                }
                 compact
               />
             </View>
           ) : (
             <Pressable
-              onPress={() => (hasOptions ? router.push(`/dish/${dish.id}`) : addLine(dish))}
+              onPress={() => addDish(dish)}
               className="h-8 w-8 items-center justify-center rounded-lg border border-leaf-500 bg-white active:opacity-70"
               style={{
                 shadowColor: "#0f172a",
@@ -463,7 +476,7 @@ export function DishCard({ dish, index }: { dish: Dish; index: number }) {
           <Txt size="sm" weight="bold">
             {currency(dish.price)}
           </Txt>
-          <Rating value={dish.rating} />
+          {dish.rating > 0 && <Rating value={dish.rating} />}
         </View>
       </View>
     </Pressable>
@@ -476,11 +489,11 @@ export function DishCard({ dish, index }: { dish: Dish; index: number }) {
  */
 export function MenuDishCard({ dish, index }: { dish: Dish; index: number }) {
   const router = useRouter();
-  const { addLine, setQuantity, lines } = useStore();
+  const { setQuantity, lines } = useStore();
+  const addDish = useAddDish();
   const quantity = useDishQuantity(dish.id);
   const forDish = lines.filter((l) => l.dishId === dish.id);
   const single = forDish.length === 1 ? forDish[0] : null;
-  const hasOptions = Boolean(dish.portions?.length || dish.extras?.length);
 
   return (
     <Pressable
@@ -528,9 +541,7 @@ export function MenuDishCard({ dish, index }: { dish: Dish; index: number }) {
               </View>
             ) : (
               <Pressable
-                onPress={() =>
-                  hasOptions ? router.push(`/dish/${dish.id}`) : addLine(dish)
-                }
+                onPress={() => addDish(dish)}
                 className="h-10 flex-row items-center justify-center gap-2 rounded-tile border border-leaf-500 bg-surface active:opacity-70"
               >
                 <Txt size="sm" weight="bold" className="text-leaf-600">
@@ -560,7 +571,8 @@ export function MenuDishRow({
   showRestaurant?: string;
 }) {
   const router = useRouter();
-  const { addLine, setQuantity, lines } = useStore();
+  const { setQuantity, lines } = useStore();
+  const addDish = useAddDish();
   const quantity = useDishQuantity(dish.id);
   const forDish = lines.filter((l) => l.dishId === dish.id);
   const single = forDish.length === 1 ? forDish[0] : null;
@@ -611,7 +623,7 @@ export function MenuDishRow({
           />
         ) : (
           <Pressable
-            onPress={() => (hasOptions ? router.push(`/dish/${dish.id}`) : addLine(dish))}
+            onPress={() => addDish(dish)}
             className="h-10 w-[104px] flex-row items-center justify-center gap-1.5 rounded-tile border border-brand-500 bg-surface active:opacity-70"
           >
             <Txt size="sm" weight="bold" tone="brand">
@@ -644,8 +656,7 @@ export function SmallDishTile({
   width?: number;
 }) {
   const router = useRouter();
-  const { addLine } = useStore();
-  const hasOptions = Boolean(dish.portions?.length || dish.extras?.length);
+  const addDish = useAddDish();
 
   return (
     <Pressable
@@ -665,7 +676,7 @@ export function SmallDishTile({
             </Txt>
           </View>
           <Pressable
-            onPress={() => (hasOptions ? router.push(`/dish/${dish.id}`) : addLine(dish))}
+            onPress={() => addDish(dish)}
             hitSlop={6}
             className="h-7 w-7 items-center justify-center rounded-md border border-leaf-500 bg-surface active:opacity-70"
             accessibilityLabel={`Add ${dish.name}`}

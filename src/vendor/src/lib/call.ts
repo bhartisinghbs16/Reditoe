@@ -1,4 +1,5 @@
-import { Alert, Linking } from "react-native";
+import { Linking } from "react-native";
+import { Alert } from "@/lib/alert";
 
 /**
  * Dials a number, or says why it cannot.
@@ -16,11 +17,8 @@ export async function callNumber(raw?: string | null): Promise<void> {
   }
   const url = `tel:${digits}`;
   try {
-    const canOpen = await Linking.canOpenURL(url);
-    if (!canOpen) {
-      Alert.alert("Can't dial", `This device cannot place calls. The number is ${raw}.`);
-      return;
-    }
+    // Opened without asking canOpenURL first: Android 11 and later answers "no"
+    // to that for tel: unless the app declares it, on phones that dial perfectly.
     await Linking.openURL(url);
   } catch {
     Alert.alert("Can't dial", `Please call ${raw} from your phone.`);

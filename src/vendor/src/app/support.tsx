@@ -12,6 +12,7 @@ import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Badge, Button, Card, Divider, Txt, colors } from "@/components/ui";
+import { useSafeBack } from "@/lib/navigation";
 import * as api from "@/lib/api";
 import type { SupportTicket } from "@/lib/api";
 import { KeyboardScroll } from "@/components/keyboard";
@@ -41,6 +42,7 @@ const TOPICS = [
 
 export default function VendorSupport() {
   const router = useRouter();
+  const back = useSafeBack("/more");
 
   const [tickets, setTickets] = React.useState<SupportTicket[] | null>(null);
   const [error, setError] = React.useState<string | null>(null);
@@ -58,7 +60,6 @@ export default function VendorSupport() {
       setError(null);
     } catch (reason: any) {
       setError(reason?.message ?? "Could not load your requests.");
-      setTickets([]);
     }
   }, []);
 
@@ -67,8 +68,9 @@ export default function VendorSupport() {
   }, [load]);
 
   const send = async () => {
-    if (!subject.trim() || !message.trim()) return;
+    if (!subject.trim() || !message.trim() || sending) return;
     setSending(true);
+    setError(null);
     try {
       const ticket = await api.openSupportTicket({
         subject: subject.trim(),
@@ -90,7 +92,11 @@ export default function VendorSupport() {
   return (
     <SafeAreaView edges={["top"]} className="flex-1 bg-surface-sunken">
       <View className="flex-row items-center gap-3 bg-surface px-4 py-3">
-        <Pressable onPress={() => router.back()} hitSlop={10}>
+        <Pressable onPress={back}
+          hitSlop={10}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+        >
           <Ionicons name="chevron-back" size={22} color={colors.ink.default} />
         </Pressable>
         <View className="min-w-0 flex-1">
@@ -172,7 +178,10 @@ export default function VendorSupport() {
                   label="Cancel"
                   variant="outline"
                   className="flex-1"
-                  onPress={() => setComposing(false)}
+                  onPress={() => {
+                    setComposing(false);
+                    setError(null);
+                  }}
                 />
                 <Button
                   label={sending ? "Sending…" : "Send"}
@@ -197,7 +206,20 @@ export default function VendorSupport() {
           )}
 
           {tickets === null ? (
-            <ActivityIndicator className="mt-10" color={colors.brand[600]} />
+            error ? (
+              <Button
+                label="Try again"
+                icon="refresh-outline"
+                variant="outline"
+                className="mt-3"
+                onPress={() => {
+                  setError(null);
+                  void load();
+                }}
+              />
+            ) : (
+              <ActivityIndicator className="mt-10" color={colors.brand[600]} />
+            )
           ) : tickets.length === 0 ? (
             <Card className="mt-4 items-center p-6">
               <Ionicons name="chatbubbles-outline" size={28} color={colors.ink.faint} />

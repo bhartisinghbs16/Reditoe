@@ -7,7 +7,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Badge, Txt, colors } from "@/components/ui";
@@ -35,7 +35,6 @@ const STATUS_TONE = {
 
 export default function SupportThread() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const router = useRouter();
 
   const [ticket, setTicket] = React.useState<SupportTicket | null>(null);
   const [draft, setDraft] = React.useState("");
@@ -47,6 +46,7 @@ export default function SupportThread() {
     if (!id) return;
     try {
       setTicket(await api.supportTicket(id));
+      setError(null);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not load this request.");
     }
@@ -89,7 +89,6 @@ export default function SupportThread() {
     <SafeAreaView edges={["top"]} className="flex-1 bg-surface-sunken">
       <ScreenHeader
         title={ticket?.subject ?? "Support"}
-        onBack={() => router.back()}
         right={badge ? <Badge tone={badge.tone} label={badge.label} /> : undefined}
       />
 
@@ -99,7 +98,9 @@ export default function SupportThread() {
         className="flex-1"
       >
         {!ticket ? (
-          <ActivityIndicator className="mt-12" color={colors.brand[600]} />
+          <View className="flex-1 pt-12">
+            {error ? null : <ActivityIndicator color={colors.brand[600]} />}
+          </View>
         ) : (
           <ScrollView
             ref={scroller}
@@ -151,7 +152,7 @@ export default function SupportThread() {
               This request is closed. Raise a new one if you still need help.
             </Txt>
           </View>
-        ) : (
+        ) : !ticket ? null : (
           <View className="flex-row items-end gap-2 border-t border-line bg-surface px-3 py-2.5">
             <TextInput
               value={draft}
@@ -164,6 +165,7 @@ export default function SupportThread() {
             <Pressable
               onPress={send}
               disabled={!draft.trim() || sending}
+              accessibilityLabel="Send message"
               className={`h-11 w-11 items-center justify-center rounded-full ${
                 draft.trim() && !sending ? "bg-brand-600" : "bg-line"
               }`}

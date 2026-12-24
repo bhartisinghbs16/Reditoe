@@ -107,7 +107,7 @@ export const helpSections: HelpSection[] = [
       },
       {
         q: "Can I move wallet money to my bank account?",
-        a: "Yes, the balance you added yourself, from the Wallet screen (minimum ₹100). Reditoe credit can only be used on orders.",
+        a: "No. Reditoe Money is spent on orders and cannot be withdrawn to a bank account. If you added money by mistake, contact support.",
       },
       {
         q: "Why is part of my balance on hold?",

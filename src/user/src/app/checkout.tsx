@@ -1,5 +1,6 @@
 import React from "react";
-import { Alert, Pressable, ScrollView, View } from "react-native";
+import { Pressable, ScrollView, View } from "react-native";
+import { Alert } from "@/lib/alert";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -28,6 +29,7 @@ import {
   type PaymentResult,
 } from "@/lib/payments";
 import { RazorpayCheckout } from "@/components/razorpay-checkout";
+import { dropReceipt, keepReceipt, wasRefused, type Receipt } from "@/lib/pending-payment";
 
 /**
  * The Payment screen, copied from the reference: delivery address, the savings
@@ -115,6 +117,33 @@ class BillChanged extends Error {
   }
 }
 
+/** The payment went through, but the server has not answered yet. */
+class NotConfirmedYet extends Error {}
+
+/**
+ * Sends the receipt until the server answers.
+ *
+ * It is on the phone first: the money has been taken, so losing the connection
+ * now must not lose the order. A refusal is final; silence is not.
+ */
+async function confirmPayment(receipt: Receipt) {
+  await keepReceipt(receipt);
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await api.verifyPayment(receipt);
+      await dropReceipt();
+      return;
+    } catch (error) {
+      if (wasRefused(error)) {
+        await dropReceipt();
+        throw error;
+      }
+      if (attempt >= 3) throw new NotConfirmedYet();
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+    }
+  }
+}
+
 export default function CheckoutScreen() {
   const router = useRouter();
   const {
@@ -129,6 +158,12 @@ export default function CheckoutScreen() {
     setUseWallet,
     billStatus,
     refreshBill,
+    cartRestaurantId,
+    restaurantById,
+    clearCart,
+    addresses,
+    usingHere,
+    reloadAuthedData,
   } = useStore();
 
   // Cash joins the list only for accounts the admin has allowed it for.
@@ -289,6 +324,22 @@ export default function CheckoutScreen() {
     // otherwise; this is for a tap that lands in the same instant.
     if (!billReady) return;
 
+    const kitchen = cartRestaurantId ? restaurantById(cartRestaurantId) : undefined;
+    if (kitchen?.isOpen === false) {
+      Alert.alert(
+        "Closed right now",
+        `${kitchen.name} is not taking orders at the moment. Your cart has been kept.`
+      );
+      return;
+    }
+    if (!usingHere && addresses.length === 0) {
+      Alert.alert("Where should we deliver?", "Add a delivery address to place this order.", [
+        { text: "Not now", style: "cancel" },
+        { text: "Add address", onPress: () => router.push("/addresses") },
+      ]);
+      return;
+    }
+
     setPlacing(true);
     // Held before the basket is emptied, so the sheet and the bottom bar keep
     // showing the amount actually being charged.
@@ -360,7 +411,7 @@ export default function CheckoutScreen() {
 
       const intent = await api.createPayment(pending.id);
       const receipt = await collectPayment(intent.data);
-      await api.verifyPayment({ orderId: pending.id, ...receipt });
+      await confirmPayment({ orderId: pending.id, ...receipt });
 
       // Paid. Now it is an order: it joins the customer's list and the basket
       // is cleared, in that order so the screen never sees both empty.
@@ -368,13 +419,47 @@ export default function CheckoutScreen() {
       setOrdered(true);
       router.replace(`/order/${pending.id}?placed=1&paid=1`);
     } catch (error) {
+      if (error instanceof NotConfirmedYet) {
+        // Paid, so nothing is withdrawn and nothing may be paid for twice.
+        setOrdered(true);
+        clearCart();
+        void reloadAuthedData();
+        router.replace("/orders");
+        Alert.alert(
+          "Payment received",
+          "Your payment went through, but we could not confirm the order because the connection dropped. It will appear in My Orders as soon as it is confirmed. Please do not pay again."
+        );
+        return;
+      }
+
       // Withdraw the pending row so it cannot linger as a half-order. Failing
       // to cancel is not worth reporting - the row is already invisible
       // everywhere, and the customer needs to hear about the payment instead.
-      if (pending) {
-        await api
-          .abandonOrder(pending.id)
-          .catch(() => {});
+      if (pending?.status === "Payment Pending") {
+        const answer = await api.abandonOrder(pending.id).catch(() => null);
+        // The bank had taken the money after all (a UPI payment approved as
+        // the sheet closed), so the order stands.
+        if (answer?.data?.paid) {
+          commitPlacedOrder(pending);
+          setOrdered(true);
+          router.replace(`/order/${pending.id}?placed=1&paid=1`);
+          return;
+        }
+      } else if (pending) {
+        // Cash and wallet orders reach the restaurant at once, so this one has
+        // to be cancelled; withdrawing only works on an unpaid online order.
+        try {
+          await api.cancelOrder(pending.id, "The amount changed while ordering");
+        } catch {
+          commitPlacedOrder(pending);
+          setOrdered(true);
+          router.replace(`/order/${pending.id}?placed=1`);
+          Alert.alert(
+            "Order placed at a new amount",
+            `This order came to ${currencyExact(pending.totals.toPay)}, not the ${currencyExact(shown.toPay)} shown. You can cancel it from this screen until the restaurant accepts it.`
+          );
+          return;
+        }
       }
 
       // The basket is intact either way, so its bill goes back to tracking it
@@ -437,7 +522,13 @@ export default function CheckoutScreen() {
         title="Payment"
         subtitle="100% Secure Payments"
         subtitleIcon="lock-closed"
-        right={<HeaderAction icon="headset-outline" label="Support" />}
+        right={
+          <HeaderAction
+            icon="headset-outline"
+            label="Support"
+            onPress={() => router.push("/support")}
+          />
+        }
       />
 
       <ScrollView showsVerticalScrollIndicator={false} contentContainerClassName="pb-40">
@@ -555,7 +646,7 @@ export default function CheckoutScreen() {
         <Card className="mx-4 mt-2 overflow-hidden">
           {sections.map((section, index) => {
             const open = openSection === section.id;
-            const chosen = railFor(method) === section.rail;
+            const chosen = method === section.id;
             return (
               <React.Fragment key={section.id}>
                 {index > 0 && <Divider />}
@@ -696,7 +787,7 @@ export default function CheckoutScreen() {
               {placing
                 ? "Processing…"
                 : billReady
-                  ? useWallet && bill.toPay === 0
+                  ? (useWallet && bill.toPay === 0) || method === "cash"
                     ? "Place order"
                     : `Pay ${currencyExact(bill.toPay)}`
                   : billStatus === "pending"
@@ -705,7 +796,11 @@ export default function CheckoutScreen() {
             </Txt>
             {!placing && billReady && (
               <Txt size="micro" tone="white" className="opacity-90">
-                {useWallet && bill.toPay === 0 ? "Paid with Reditoe Money" : `via ${methodLabel()}`}
+                {useWallet && bill.toPay === 0
+                  ? "Paid with Reditoe Money"
+                  : method === "cash"
+                    ? `Pay ${currencyExact(bill.toPay)} in cash on delivery`
+                    : `via ${methodLabel()}`}
               </Txt>
             )}
           </Pressable>

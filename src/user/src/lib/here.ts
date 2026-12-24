@@ -24,6 +24,8 @@ import { locate } from "./locate";
  * again on the next launch — being asked on every open is how an app teaches
  * people to refuse permanently — but the permission is re-read every time, so
  * granting it later in Settings starts this working with no further prompt.
+ * Pressing "Use my current location" asks again, because then it was the
+ * customer who brought it up.
  */
 
 const ASKED_KEY = "reditoe.location.asked";
@@ -71,8 +73,24 @@ async function describe(point: { latitude: number; longitude: number }): Promise
   };
 }
 
-export function useHere(enabled = true) {
+export function useHere(enabled = true): {
+  here: Here | null;
+  /** Finds the customer now, asking for permission if need be. */
+  locateNow: () => Promise<boolean>;
+} {
   const [here, setHere] = React.useState<Here | null>(null);
+  const locateNow = React.useCallback(async () => {
+    try {
+      if (!(await requestLocationWithDisclosure())) return false;
+      await AsyncStorage.removeItem(ASKED_KEY).catch(() => {});
+      const fix = await locate();
+      const point = { latitude: fix.latitude, longitude: fix.longitude };
+      setHere(await describe(point));
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
 
   React.useEffect(() => {
     if (!enabled) return;
@@ -85,12 +103,14 @@ export function useHere(enabled = true) {
       const existing = await Location.getForegroundPermissionsAsync();
       if (existing.status === "granted") return true;
       if (existing.canAskAgain === false) return false;
+      if (await AsyncStorage.getItem(ASKED_KEY).catch(() => null)) return false;
       const asking = { status: (await requestLocationWithDisclosure()) ? "granted" : "denied" };
       if (asking.status === "granted") {
         await AsyncStorage.removeItem(ASKED_KEY);
         return true;
       }
-      await AsyncStorage.setItem(ASKED_KEY, "1");
+      // A phone whose storage is full must not lose the whole feature.
+      await AsyncStorage.setItem(ASKED_KEY, "1").catch(() => {});
       return false;
     };
 
@@ -145,5 +165,5 @@ export function useHere(enabled = true) {
     };
   }, [enabled]);
 
-  return here;
+  return { here, locateNow };
 }

@@ -10,7 +10,6 @@ import {
   IconPlate,
   Panel,
   StatCell,
-  ToolButton,
   Txt,
   colors,
 } from "@/components/ui";
@@ -21,6 +20,7 @@ import { AreaChart, Donut } from "@/components/chart";
 import { money } from "@/lib/format";
 import { docTone } from "@/lib/theme";
 import { useStore } from "@/lib/store";
+import { toEarningsBreakup, type PeriodName } from "@/lib/adapt";
 
 /**
  * Earnings, reproduced from the reference: the total with its four-figure
@@ -34,7 +34,7 @@ function TotalCard() {
     { icon: "wallet" as const, tint: "green" as const, value: money(earningsTotals.total), label: "Total Earnings" },
     { icon: "bag-handle" as const, tint: "blue" as const, value: money(earningsTotals.orders), label: "Order Earnings" },
     { icon: "gift" as const, tint: "amber" as const, value: money(earningsTotals.incentives), label: "Incentives" },
-    { icon: "briefcase" as const, tint: "violet" as const, value: money(earningsTotals.other), label: "Other Earnings" },
+    { icon: "remove-circle" as const, tint: "violet" as const, value: money(earningsTotals.penalties), label: "Penalties" },
   ];
 
   return (
@@ -45,8 +45,10 @@ function TotalCard() {
           <Txt size="3xl" weight="bold" tone="green" className="mt-1" numberOfLines={1}>
             {money(earningsTotals.total)}
           </Txt>
+          <Txt size="tiny" tone="muted">
+            Since you joined
+          </Txt>
         </View>
-        <ToolButton label="This Month" icon="calendar-outline" chevron className="h-10" />
       </View>
 
       <Divider />
@@ -66,26 +68,37 @@ function TotalCard() {
   );
 }
 
-function Overview() {
+const PERIODS: { name: PeriodName; label: string }[] = [
+  { name: "month", label: "This Month" },
+  { name: "lastMonth", label: "Last Month" },
+  { name: "week", label: "This Week" },
+  { name: "today", label: "Today" },
+];
+
+function Overview({
+  period,
+  setPeriod,
+}: {
+  period: PeriodName;
+  setPeriod: (next: PeriodName) => void;
+}) {
   const router = useRouter();
-  const { earningsTotals, earningsSeries, wallet } = useStore();
+  const { periods: figures, earningsSeries } = useStore();
 
   /*
    * The four periods are a filter now.
    *
    * They were four figures printed side by side with "This Month" always
    * highlighted, so tapping one did nothing - which is the filter the client
-   * reports as not working. Choosing one changes the headline total and the
-   * orders counted under it.
+   * reports as not working. Choosing one changes the headline total, the
+   * orders counted under it and the breakup below.
    */
-  const [period, setPeriod] = React.useState("This Month");
-  const periods = [
-    { label: "This Month", value: earningsTotals.total, orders: wallet.month.orders },
-    { label: "Last Month", value: earningsTotals.lastMonth, orders: null },
-    { label: "This Week", value: wallet.week.amount, orders: wallet.week.orders },
-    { label: "Today", value: wallet.today.amount, orders: wallet.today.orders },
-  ];
-  const chosen = periods.find((entry) => entry.label === period) ?? periods[0];
+  const periods = PERIODS.map((entry) => ({
+    ...entry,
+    value: figures[entry.name].total,
+    orders: figures[entry.name].orders,
+  }));
+  const chosen = periods.find((entry) => entry.name === period) ?? periods[0];
 
   /*
    * The overview is the detail - there is no deeper breakdown to open, and
@@ -106,25 +119,26 @@ function Overview() {
         <Txt size="2xl" weight="bold" tone="green">
           {money(chosen.value)}
         </Txt>
-        {chosen.orders !== null && (
-          <Txt size="tiny" tone="muted">
-            {chosen.orders} {chosen.orders === 1 ? "order" : "orders"}
-          </Txt>
-        )}
+        <Txt size="tiny" tone="muted">
+          {chosen.orders} {chosen.orders === 1 ? "order" : "orders"}
+        </Txt>
       </View>
 
       <View className="flex-row gap-3">
         <View className="min-w-0 flex-1">
           <AreaChart data={earningsSeries} />
+          <Txt size="micro" tone="muted" className="mt-1 text-center">
+            Last 7 days
+          </Txt>
         </View>
 
         <View className="w-[118px] gap-1.5 rounded-tile bg-surface-sunken p-2">
           {periods.map((entry) => {
-            const active = entry.label === period;
+            const active = entry.name === period;
             return (
               <Pressable
                 key={entry.label}
-                onPress={() => setPeriod(entry.label)}
+                onPress={() => setPeriod(entry.name)}
                 style={{ backgroundColor: active ? "#ffffff" : "transparent" }}
                 className="rounded-tile px-2 py-1.5 active:opacity-70"
               >
@@ -148,10 +162,21 @@ function Overview() {
   );
 }
 
-function Breakup() {
-  const { earningsBreakup } = useStore();
+function Breakup({ period }: { period: PeriodName }) {
+  const { periods } = useStore();
+  const earningsBreakup = toEarningsBreakup(periods[period]);
+  const label = PERIODS.find((entry) => entry.name === period)?.label;
+  if (earningsBreakup.length === 0) {
+    return (
+      <Panel title={`Earnings Breakup (${label})`} bodyClassName="px-4 pb-4">
+        <Txt size="sm" tone="muted">
+          Nothing earned in this period yet.
+        </Txt>
+      </Panel>
+    );
+  }
   return (
-    <Panel title="Earnings Breakup (This Month)" bodyClassName="px-4 pb-4">
+    <Panel title={`Earnings Breakup (${label})`} bodyClassName="px-4 pb-4">
       <View className="flex-row items-center gap-4">
         <Donut data={earningsBreakup}>
           <Txt size="lg" weight="bold" numberOfLines={1}>
@@ -192,8 +217,8 @@ function Transactions() {
   return (
     <Panel
       title="Recent Transactions"
-      action="View All"
-      onAction={() => router.push("/payout-summary")}
+      action="All Orders"
+      onAction={() => router.push("/orders")}
       bodyClassName="pb-1"
     >
       {/*
@@ -202,6 +227,11 @@ function Transactions() {
         payment landed on a page about something else. There is no per-
         transaction screen to open, and the row already says what happened.
       */}
+      {transactions.length === 0 && (
+        <Txt size="sm" tone="muted" className="px-4 pb-3">
+          Your deliveries and payouts will be listed here.
+        </Txt>
+      )}
       {transactions.map((entry, index) => (
         <View
           key={entry.id}
@@ -241,7 +271,8 @@ export default function Earnings() {
   const router = useRouter();
   const { payouts, unread } = useStore();
   // No settlement yet is a real state for a new partner, not an error.
-  const next = payouts.at(0);
+  const next = payouts.find((payout) => payout.status === "Processing");
+  const [period, setPeriod] = React.useState<PeriodName>("month");
 
   return (
     <SafeAreaView edges={["top"]} className="flex-1 bg-surface-sunken">
@@ -257,9 +288,9 @@ export default function Earnings() {
 
         <View className="gap-3.5 px-4 pt-3.5">
           <TotalCard />
-          <Overview />
+          <Overview period={period} setPeriod={setPeriod} />
           <PaymentStatements />
-          <Breakup />
+          <Breakup period={period} />
           <Transactions />
 
           {next && (
@@ -275,10 +306,10 @@ export default function Earnings() {
             <View className="min-w-0 flex-1">
               <Txt weight="bold">Payout Summary</Txt>
               <Txt size="tiny" tone="muted" className="mt-0.5">
-                Your next payout will be transferred to your bank account.
+                This payout is on its way to your bank account.
               </Txt>
               <Txt size="tiny" tone="muted">
-                Expected on: {next.expected}
+                Requested on: {next.day}
               </Txt>
             </View>
 

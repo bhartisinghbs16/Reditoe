@@ -1,5 +1,5 @@
 import React from "react";
-import { Alert } from "react-native";
+import { Alert } from "@/lib/alert";
 import { Button } from "@/components/ui";
 import { useStore } from "@/lib/store";
 
@@ -54,9 +54,11 @@ export function PickupDoneButton({ orderId, className = "" }: { orderId: string;
  */
 export function confirmReject(
   advance: (id: string, stage: "cancelled", reason?: string) => void,
-  orderId: string
+  orderId: string,
+  accepted = false
 ) {
-  Alert.alert("Reject this order?", "The customer will be told it was cancelled. This can't be undone.", [
+  const title = accepted ? "Cancel this order?" : "Reject this order?";
+  Alert.alert(title, "The customer will be told it was cancelled. This can't be undone.", [
     { text: "Keep order", style: "cancel" },
     { text: "Item unavailable", style: "destructive", onPress: () => advance(orderId, "cancelled", "Item unavailable") },
     { text: "Too busy", style: "destructive", onPress: () => advance(orderId, "cancelled", "Restaurant is too busy") },

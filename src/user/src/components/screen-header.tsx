@@ -5,6 +5,15 @@ import { Ionicons } from "@expo/vector-icons";
 import { Txt, colors } from "@/components/ui";
 
 /**
+ * Back, or home when there is nothing behind this screen: opened from a
+ * notification, a shared link, or refreshed in a browser, the arrow did nothing.
+ */
+export function useGoBack() {
+  const router = useRouter();
+  return () => (router.canGoBack() ? router.back() : router.replace("/"));
+}
+
+/**
  * The back bar every pushed screen in the reference uses: a plain arrow, a
  * 20px bold title with a grey line under it, and one or two actions on the
  * right — usually a red word with a small icon beside it.
@@ -25,7 +34,7 @@ export function ScreenHeader({
   /** The reference rules off the header only on the restaurant screen. */
   border?: boolean;
 }) {
-  const router = useRouter();
+  const goBack = useGoBack();
 
   return (
     <View
@@ -34,7 +43,7 @@ export function ScreenHeader({
       }`}
     >
       <Pressable
-        onPress={() => (onBack ? onBack() : router.back())}
+        onPress={() => (onBack ? onBack() : goBack())}
         hitSlop={10}
         className="h-9 w-9 items-center justify-center active:opacity-60"
         accessibilityLabel="Go back"

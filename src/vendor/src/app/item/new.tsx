@@ -10,7 +10,6 @@ import {
   KeyValue,
   NoteCard,
   RadioCard,
-  SelectField,
   TagToggle,
   TextField,
   UploadTile,
@@ -20,8 +19,8 @@ import {
   Badge,
   Button,
   Card,
+  Chip,
   Divider,
-  IconPlate,
   Toggle,
   Txt,
   VegMark,
@@ -30,7 +29,8 @@ import {
 import { currency, money } from "@/lib/format";
 import { photoFor } from "@/lib/adapters";
 import { pickAndUploadMenuImage } from "@/lib/pick-image";
-import { categoryTint, tints, type TintName } from "@/lib/theme";
+import { useSafeBack } from "@/lib/navigation";
+import { tints, type TintName } from "@/lib/theme";
 import {
   useStore,
   type FoodType,
@@ -38,7 +38,7 @@ import {
   type ItemVariantGroup,
   type MenuItem,
 } from "@/lib/store";
-import { KeyboardScroll } from "@/components/keyboard";
+import { KeyboardScroll, type KeyboardScrollRef } from "@/components/keyboard";
 
 /**
  * Add / Edit Menu Item — a copy of the reference five-step wizard.
@@ -50,8 +50,7 @@ import { KeyboardScroll } from "@/components/keyboard";
  * the final step POSTs a new one. Variants map to the API's modifierGroups
  * and add-ons to its addons array.
  *
- * Spice level, tags and the image strip are still presentational — FoodItem
- * has no field for any of them.
+ * Each step is checked as it is left, and all of them again on saving.
  */
 
 const STEPS = ["Item Details", "Variants / Add-ons", "Pricing", "Availability", "Review"];
@@ -65,6 +64,8 @@ const TAGS: { label: string; icon: keyof typeof Ionicons.glyphMap; tint: TintNam
   { label: "Jain Friendly", icon: "leaf", tint: "teal" },
 ];
 
+const SPICE_LEVELS = ["Mild", "Medium", "Spicy", "Extra spicy"];
+
 /* ── Step 1 — Item Details ──────────────────────────────────────────────── */
 
 function ItemDetailsStep({
@@ -76,6 +77,8 @@ function ItemDetailsStep({
   setType,
   tags,
   toggleTag,
+  spiceLevel,
+  setSpiceLevel,
   visible,
   setVisible,
   category,
@@ -92,6 +95,8 @@ function ItemDetailsStep({
   setType: (next: string) => void;
   tags: string[];
   toggleTag: (tag: string) => void;
+  spiceLevel: string;
+  setSpiceLevel: (next: string) => void;
   visible: boolean;
   setVisible: (next: boolean) => void;
   category: string;
@@ -145,7 +150,7 @@ function ItemDetailsStep({
 
         <TextField
           label="Description"
-          required
+          hint="(Optional)"
           placeholder="Describe the dish"
           value={description}
           onChangeText={setDescription}
@@ -189,14 +194,22 @@ function ItemDetailsStep({
           ))}
         </View>
 
-        <View className="mt-3 flex-row gap-2.5">
-          <SelectField
-            label="Spice Level"
-            value="Medium"
-            placeholder="Select"
-            icon="flame-outline"
-            className="flex-1"
-          />
+        <Txt size="sm" weight="bold" className="mt-4">
+          Spice Level{" "}
+          <Txt size="tiny" tone="muted">
+            (Optional)
+          </Txt>
+        </Txt>
+        <View className="mt-2 flex-row flex-wrap gap-2">
+          {SPICE_LEVELS.map((level) => (
+            <Chip
+              key={level}
+              label={level}
+              active={spiceLevel === level}
+              // Tapping the chosen one again clears it.
+              onPress={() => setSpiceLevel(spiceLevel === level ? "" : level)}
+            />
+          ))}
         </View>
       </Card>
 
@@ -310,7 +323,7 @@ function EditableRow({
           placeholder="₹0"
           keyboardType="numeric"
           value={price ? String(price) : ""}
-          onChangeText={(next) => onPrice(Number(next.replace(/[^0-9.]/g, "")) || 0)}
+          onChangeText={(next) => onPrice(Number(next.replace(/[^0-9]/g, "")) || 0)}
         />
       </View>
       {trailing}
@@ -579,7 +592,6 @@ function PricingStep({
 }) {
   const group = variants[0];
   const base = Number(price) || 0;
-  const addons = 0;
 
   return (
     <View className="gap-3">
@@ -622,12 +634,7 @@ function PricingStep({
                 label="Same Price for All Variants"
                 detail="Every variant sells at the base price"
                 selected={!perVariant}
-                onPress={() => {
-                  setPerVariant(false);
-                  setVariants([
-                    { ...group, options: group.options.map((o) => ({ ...o, price: base })) },
-                  ]);
-                }}
+                onPress={() => setPerVariant(false)}
               />
             </View>
 
@@ -666,18 +673,19 @@ function PricingStep({
                       placeholder="₹0"
                       keyboardType="numeric"
                       value={option.price ? String(option.price) : ""}
-                      onChangeText={(next) =>
+                      onChangeText={(next) => {
+                        setPerVariant(true);
                         setVariants([
                           {
                             ...group,
                             options: group.options.map((o, i) =>
                               i === index
-                                ? { ...o, price: Number(next.replace(/[^0-9.]/g, "")) || 0 }
+                                ? { ...o, price: Number(next.replace(/[^0-9]/g, "")) || 0 }
                                 : o
                             ),
                           },
-                        ])
-                      }
+                        ]);
+                      }}
                     />
                   </View>
                 </View>
@@ -752,16 +760,6 @@ function PricingStep({
           </View>
         ) : null}
 
-        <View className="mt-3 flex-row items-center justify-between">
-          <View className="flex-row items-center gap-1.5">
-            <Txt size="sm" weight="bold">
-              Taxes
-            </Txt>
-            <Ionicons name="information-circle-outline" size={14} color={colors.ink.faint} />
-          </View>
-          <SelectField value="Included in Price" placeholder="Select" className="w-[168px]" />
-        </View>
-
         <View
           style={{ backgroundColor: tints.green.bg }}
           className="mt-3 flex-row items-center gap-2.5 rounded-tile px-3 py-2.5"
@@ -769,47 +767,13 @@ function PricingStep({
           <Ionicons name="checkmark-circle" size={18} color={tints.green.fg} />
           <View className="min-w-0 flex-1">
             <Txt size="sm" weight="semibold">
-              GST will be calculated automatically
+              GST is added automatically
             </Txt>
             <Txt size="micro" tone="muted">
-              5% GST on food items, as per government norms.
+              5% on food items, added on the bill and not inside this price.
             </Txt>
           </View>
         </View>
-      </Card>
-
-      <Card className="p-4">
-        <Txt weight="bold">
-          Price Summary{" "}
-          <Txt size="tiny" tone="muted">
-            (Example)
-          </Txt>
-        </Txt>
-        {/*
-          The item's own price, without tax. GST was added here and the sum
-          labelled "Total Amount (Customer Pays)", which is not what a menu
-          price is - tax belongs on the bill, worked out once against the whole
-          order. The add-ons line also named two specific extras whatever the
-          item had against it.
-        */}
-        <Txt size="tiny" tone="muted" className="mt-0.5">
-          What this item is listed at
-        </Txt>
-        <View className="mt-2.5">
-          <KeyValue label="Item Price" value={money(base)} />
-        </View>
-        <View
-          style={{ borderTopWidth: 1, borderStyle: "dashed", borderColor: colors.line.strong }}
-          className="mt-2 flex-row justify-between pt-2.5"
-        >
-          <Txt weight="bold">Item total</Txt>
-          <Txt size="lg" weight="bold">
-            {money(base + addons)}
-          </Txt>
-        </View>
-        <Txt size="micro" tone="muted" className="mt-2">
-          GST is added once on the order invoice, not to this price.
-        </Txt>
       </Card>
 
       <NoteCard
@@ -831,7 +795,7 @@ function PricingStep({
 /** Reads a window back in words, so the saved meaning is visible before saving. */
 function availabilityHint(from: string, to: string) {
   if (!from && !to) return "Set both times to limit when this item can be ordered.";
-  if (!from || !to) return "Both times are needed — one on its own is ignored.";
+  if (!from || !to) return "Both times are needed.";
   if (from === to) return "Start and end are the same, so this item is never orderable.";
   // The API treats an end earlier than the start as running past midnight.
   if (to < from) return `Orderable ${from} until ${to} the next day.`;
@@ -993,32 +957,29 @@ function AvailabilityStep({
         icon="calendar"
         tint="amber"
         title="When can customers order this?"
-        detail="Set when this item can be ordered and the stock alert for it."
+        detail="Leave it always available, or limit it to certain hours or days."
       />
 
       <Card className="p-4">
         <Txt weight="bold">Available For</Txt>
-        <View className="mt-2.5 flex-row gap-2">
+        <View className="mt-2.5 gap-2">
           <RadioCard
             label="Always Available"
-            detail="Available all the time"
+            detail="Whenever your store is open"
             selected={mode === "always"}
             onPress={() => setMode("always")}
-            className="flex-1"
           />
           <RadioCard
             label="Specific Hours"
-            detail="Set daily time slots"
+            detail="The same hours every day"
             selected={mode === "hours"}
             onPress={() => setMode("hours")}
-            className="flex-1"
           />
           <RadioCard
             label="Specific Days"
-            detail="Choose days of week"
+            detail="Choose the days, and the hours if you like"
             selected={mode === "days"}
             onPress={() => setMode("days")}
-            className="flex-1"
           />
         </View>
 
@@ -1080,7 +1041,9 @@ function AvailabilityStep({
               />
             </View>
             <Txt size="micro" tone="faint" className="mt-1.5">
-              {availabilityHint(availableFrom, availableTo)}
+              {mode === "days" && !availableFrom && !availableTo
+                ? "All day on the days chosen, unless you set both times."
+                : availabilityHint(availableFrom, availableTo)}
             </Txt>
           </>
         )}
@@ -1098,6 +1061,7 @@ function ReviewStep({
   description,
   type,
   tags,
+  spiceLevel,
   category,
   price,
   prepMinutes,
@@ -1108,11 +1072,15 @@ function ReviewStep({
   days,
   availableFrom,
   availableTo,
+  onEdit,
 }: {
+  /** Back to the step a section was filled in on. */
+  onEdit: (step: number) => void;
   name: string;
   description: string;
   type: string;
   tags: string[];
+  spiceLevel: string;
   category: string;
   price: number;
   prepMinutes: number;
@@ -1125,11 +1093,6 @@ function ReviewStep({
   availableTo: string;
 }) {
   const base = price;
-  // Only extras that are actually on sale; a switched-off add-on is not part
-  // of what the customer can be charged.
-  const addons = addonList
-    .filter((addon) => addon.available)
-    .reduce((sum, addon) => sum + addon.price, 0);
 
   /* Read back from what was chosen in the previous step. This card used to be
      six fixed lines, so a vendor who set Specific Days was told, on the screen
@@ -1148,7 +1111,7 @@ function ReviewStep({
       ? "All day"
       : availableFrom && availableTo
         ? `${readableTime(availableFrom)} - ${readableTime(availableTo)}`
-        : "Not set";
+        : "All day";
 
   return (
     <View className="gap-3">
@@ -1156,15 +1119,23 @@ function ReviewStep({
         icon="checkmark-circle"
         tint="green"
         title="Almost done!"
-        detail="Please review all the details before adding this item to your menu."
+        detail="Check the details below before saving this item."
       />
 
       <Card className="p-4">
         <View className="flex-row items-center justify-between">
           <Txt weight="bold">Item Preview</Txt>
-          <Txt size="tiny" weight="semibold" tone="indigo">
-            Edit
-          </Txt>
+          <Pressable
+            onPress={() => onEdit(0)}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel="Edit item details"
+            className="active:opacity-60"
+          >
+            <Txt size="tiny" weight="semibold" tone="indigo">
+              Edit
+            </Txt>
+          </Pressable>
         </View>
         <View className="mt-3 flex-row gap-3">
           {/* The item's own photograph, not a stock curry: this preview is
@@ -1224,23 +1195,14 @@ function ReviewStep({
         <Txt weight="bold">Details</Txt>
         <Txt size="tiny" tone="soft" className="mt-1">
           {category || "No category"}  •  {type}  •  {prepMinutes} min prep
+          {spiceLevel ? `  •  ${spiceLevel}` : ""}
         </Txt>
       </Card>
 
       <Card className="p-4">
-        {/* The review step, showing the same item amount the pricing step did. */}
         <Txt weight="bold">Pricing Summary</Txt>
         <View className="mt-2">
           <KeyValue label="Item Price" value={money(base)} />
-        </View>
-        <View
-          style={{ borderTopWidth: 1, borderStyle: "dashed", borderColor: colors.line.strong }}
-          className="mt-2 flex-row justify-between pt-2.5"
-        >
-          <Txt weight="bold">Item total</Txt>
-          <Txt size="lg" weight="bold">
-            {money(base + addons)}
-          </Txt>
         </View>
         <Txt size="micro" tone="muted" className="mt-2">
           GST is added once on the order invoice, not to this price.
@@ -1263,7 +1225,7 @@ function ReviewStep({
         icon="shield-checkmark"
         tint="blue"
         title="Please double check!"
-        detail="Make sure all details are correct. You can always edit after adding the item."
+        detail="Make sure all details are correct. You can edit the item at any time."
       />
     </View>
   );
@@ -1294,7 +1256,7 @@ const FOOD_TO_TYPE: Record<FoodType, string> = {
  */
 export default function AddEditItem() {
   const { id } = useLocalSearchParams<{ id?: string }>();
-  const { menu, loading } = useStore();
+  const { menu, loaded, error } = useStore();
 
   if (!id) return <ItemForm key="new" />;
 
@@ -1307,7 +1269,7 @@ export default function AddEditItem() {
           <PageBar title="Edit Menu Item" leading="back" />
         </View>
         <View className="flex-1 items-center justify-center gap-2">
-          {loading || menu.length === 0 ? (
+          {!loaded && !error ? (
             <>
               <ActivityIndicator color={colors.brand[600]} />
               <Txt size="tiny" tone="muted">
@@ -1316,7 +1278,7 @@ export default function AddEditItem() {
             </>
           ) : (
             <Txt size="sm" tone="muted">
-              That item no longer exists.
+              {error ?? "That item no longer exists."}
             </Txt>
           )}
         </View>
@@ -1329,7 +1291,9 @@ export default function AddEditItem() {
 
 function ItemForm({ existing }: { existing?: MenuItem }) {
   const router = useRouter();
-  const { saveItem } = useStore();
+  const back = useSafeBack("/menu");
+  const { saveItem, vendor } = useStore();
+  const scroller = React.useRef<KeyboardScrollRef>(null);
 
   const [step, setStep] = React.useState(0);
   const [saving, setSaving] = React.useState(false);
@@ -1339,11 +1303,15 @@ function ItemForm({ existing }: { existing?: MenuItem }) {
   const [description, setDescription] = React.useState(existing?.description ?? "");
   const [category, setCategory] = React.useState(existing?.category ?? "");
   const [price, setPrice] = React.useState(String(existing?.price ?? ""));
-  const [prepMinutes, setPrepMinutes] = React.useState(String(existing?.prepMinutes ?? "20"));
+  const [prepMinutes, setPrepMinutes] = React.useState(
+    String(existing?.prepMinutes || vendor.prepMinutes || 20)
+  );
   const [type, setType] = React.useState(FOOD_TO_TYPE[existing?.foodType ?? "veg"]);
-  const [tags, setTags] = React.useState<string[]>([]);
-  // Only a photo chosen in this session is sent; an existing one is kept as is.
-  const [imageUri, setImageUri] = React.useState<string | null>(existing?.image ?? null);
+  const [tags, setTags] = React.useState<string[]>(existing?.tags ?? []);
+  const [spiceLevel, setSpiceLevel] = React.useState(existing?.spiceLevel ?? "");
+  // The dish's own photo, not the stock picture that stands in for a missing one.
+  const savedPhoto = existing?.hasPhoto ? existing.image : null;
+  const [imageUri, setImageUri] = React.useState<string | null>(savedPhoto);
   const [visible, setVisible] = React.useState(existing?.available ?? true);
   const [perVariant, setPerVariant] = React.useState(true);
   const [availableFrom, setAvailableFrom] = React.useState(existing?.availableFrom ?? "");
@@ -1353,7 +1321,11 @@ function ItemForm({ existing }: { existing?: MenuItem }) {
    * opens on "Specific Hours" rather than "Always".
    */
   const [mode, setMode] = React.useState<"always" | "hours" | "days">(
-    existing?.availableFrom && existing?.availableTo ? "hours" : "always"
+    existing?.availableDays?.length
+      ? "days"
+      : existing?.availableFrom && existing?.availableTo
+        ? "hours"
+        : "always"
   );
   const [days, setDays] = React.useState<string[]>(existing?.availableDays ?? []);
 
@@ -1368,18 +1340,83 @@ function ItemForm({ existing }: { existing?: MenuItem }) {
 
   const last = step === STEPS.length - 1;
 
-  /** The one field the API refuses without, plus a price it can store. */
-  const problem = !name.trim()
-    ? "Give the item a name before saving."
-    : !Number.isFinite(Number(price)) || Number(price) <= 0
-      ? "Enter a price greater than zero."
-      : null;
+  /** What every variant sells at, once "same price for all" is taken into account. */
+  const base = Number(price) || 0;
+  const pricedVariants = perVariant
+    ? variants
+    : variants.map((group) => ({
+        ...group,
+        options: group.options.map((option) => ({ ...option, price: base })),
+      }));
+
+  /** What is wrong on one step, or null. */
+  const problemOn = (at: number): string | null => {
+    if (at === 0) {
+      if (!name.trim()) return "Give the item a name.";
+      if (!category.trim()) return "Enter a category, such as Biryani or Desserts.";
+    }
+    if (at === 1) {
+      const options = variants.flatMap((group) => group.options);
+      if (options.some((option) => !option.name.trim()))
+        return "Give every variant a name, or remove the empty one.";
+      if (variants.some((group) => !group.name.trim()))
+        return "Give the variant group a name, such as Size.";
+      if (addons.some((addon) => !addon.name.trim()))
+        return "Give every add-on a name, or remove the empty one.";
+    }
+    if (at === 2) {
+      if (!Number.isFinite(Number(price)) || Number(price) <= 0)
+        return "Enter a price greater than zero.";
+      const options = pricedVariants.flatMap((group) => group.options);
+      const nameless = options.some((option) => !option.name.trim());
+      if (nameless) return "Give every variant a name, or remove the empty one.";
+      const free = options.find((option) => !(option.price > 0));
+      if (free) return `Enter a price for ${free.name}.`;
+    }
+    if (at === 3) {
+      const minutes = Number(prepMinutes);
+      if (!(minutes >= 1 && minutes <= 180))
+        return "Enter a preparation time between 1 and 180 minutes.";
+      if (mode === "days" && days.length === 0) return "Choose at least one day.";
+      if (mode === "hours" && !(availableFrom && availableTo))
+        return "Choose both a start and an end time.";
+      if (mode === "days" && Boolean(availableFrom) !== Boolean(availableTo))
+        return "Choose both a start and an end time, or neither.";
+      if (mode !== "always" && availableFrom && availableFrom === availableTo)
+        return "The start and end time cannot be the same.";
+    }
+    return null;
+  };
+
+  /** Moves to a step, shown from its top. */
+  const goto = (next: number) => {
+    setSaveError(null);
+    setStep(next);
+    scroller.current?.scrollTo({ y: 0, animated: false });
+  };
+
+  /** Forward only past steps that are finished; back to any. */
+  const moveTo = (next: number) => {
+    for (let at = step; at < next; at += 1) {
+      const problem = problemOn(at);
+      if (problem) {
+        goto(at);
+        setSaveError(problem);
+        return;
+      }
+    }
+    goto(next);
+  };
 
   const save = async () => {
-    if (problem) {
-      setSaveError(problem);
-      setStep(0);
-      return;
+    if (saving) return;
+    for (let at = 0; at < STEPS.length; at += 1) {
+      const problem = problemOn(at);
+      if (problem) {
+        goto(at);
+        setSaveError(problem);
+        return;
+      }
     }
     setSaving(true);
     setSaveError(null);
@@ -1393,20 +1430,22 @@ function ItemForm({ existing }: { existing?: MenuItem }) {
           foodType: TYPE_TO_FOOD[type] ?? "veg",
           prepMinutes: Number(prepMinutes) || 0,
           available: visible,
-          // "Always Available" clears the window rather than leaving the last
-          // typed times behind to take effect silently.
           // "Always Available" clears the window and the days rather than
           // leaving the last choice behind to take effect silently.
           availableFrom: mode === "always" ? "" : availableFrom,
           availableTo: mode === "always" ? "" : availableTo,
           availableDays: mode === "days" ? days : [],
-          image: imageUri && imageUri !== existing?.image ? imageUri : undefined,
+          // Left out when unchanged; empty when the photo was taken off.
+          image: imageUri === savedPhoto ? undefined : (imageUri ?? ""),
+          tags,
+          spiceLevel,
           addons,
-          variants,
+          variants: pricedVariants,
         },
         existing?.id
       );
-      router.replace(`/item/${savedId}`);
+      // Back to the item when it was open underneath, not a second copy of it.
+      router.dismissTo(`/item/${savedId}`);
     } catch (reason: any) {
       setSaveError(reason?.message ?? "Couldn't save this item.");
     } finally {
@@ -1424,7 +1463,7 @@ function ItemForm({ existing }: { existing?: MenuItem }) {
           /* A "Preview" button stood here with no handler; nothing in this
              app shows an item the way a customer would see it. */
         />
-        <WizardSteps steps={STEPS} current={step} onStep={setStep} />
+        <WizardSteps steps={STEPS} current={step} onStep={moveTo} />
       </View>
 
       {saveError && (
@@ -1436,7 +1475,7 @@ function ItemForm({ existing }: { existing?: MenuItem }) {
         </View>
       )}
 
-      <KeyboardScroll showsVerticalScrollIndicator={false} contentContainerClassName="px-4 pb-6 pt-3">
+      <KeyboardScroll ref={scroller} showsVerticalScrollIndicator={false} contentContainerClassName="px-4 pb-6 pt-3">
         {step === 0 && (
           <ItemDetailsStep
             name={name}
@@ -1447,6 +1486,8 @@ function ItemForm({ existing }: { existing?: MenuItem }) {
             setType={setType}
             tags={tags}
             toggleTag={toggleTag}
+            spiceLevel={spiceLevel}
+            setSpiceLevel={setSpiceLevel}
             visible={visible}
             setVisible={setVisible}
             category={category}
@@ -1470,7 +1511,7 @@ function ItemForm({ existing }: { existing?: MenuItem }) {
             setPerVariant={setPerVariant}
             price={price}
             setPrice={setPrice}
-            variants={variants}
+            variants={pricedVariants}
             setVariants={setVariants}
           />
         )}
@@ -1490,6 +1531,7 @@ function ItemForm({ existing }: { existing?: MenuItem }) {
         )}
         {step === 4 && (
           <ReviewStep
+            spiceLevel={spiceLevel}
             name={name}
             description={description}
             type={type}
@@ -1498,8 +1540,9 @@ function ItemForm({ existing }: { existing?: MenuItem }) {
             price={Number(price) || 0}
             prepMinutes={Number(prepMinutes) || 0}
             addons={addons}
-            variants={variants}
-            image={existing?.image}
+            variants={pricedVariants}
+            image={imageUri ?? undefined}
+            onEdit={goto}
             mode={mode}
             days={days}
             availableFrom={availableFrom}
@@ -1520,7 +1563,7 @@ function ItemForm({ existing }: { existing?: MenuItem }) {
             icon="close"
             variant="outline"
             className="flex-1"
-            onPress={() => router.back()}
+            onPress={back}
           />
         ) : (
           <Button
@@ -1528,7 +1571,8 @@ function ItemForm({ existing }: { existing?: MenuItem }) {
             icon="chevron-back"
             variant="plain"
             className="flex-1"
-            onPress={() => setStep((current) => current - 1)}
+            disabled={saving}
+            onPress={() => goto(step - 1)}
           />
         )}
         <Button
@@ -1539,13 +1583,14 @@ function ItemForm({ existing }: { existing?: MenuItem }) {
                 ? existing
                   ? "Save Changes"
                   : "Add Item to Menu"
-                : "Save & Continue"
+                : "Continue"
           }
           iconRight={last ? undefined : "chevron-forward"}
           icon={last && !existing ? "add" : undefined}
           loading={saving}
           className="flex-[1.4]"
-          onPress={() => (last ? save() : setStep((current) => current + 1))}
+          disabled={saving}
+          onPress={() => (last ? void save() : moveTo(step + 1))}
         />
       </View>
     </SafeAreaView>

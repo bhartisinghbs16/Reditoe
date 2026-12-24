@@ -203,9 +203,10 @@ export default function RiderRegister() {
    * Proof from the server that the email address was confirmed. Registration
    * will not accept it without one, so a tick drawn in the app on its own gets
    * nowhere. The mobile number's proof is already in the draft: it was issued
-   * when the code that brought the rider here came back.
+   * when the code that brought the rider here came back. This one is kept
+   * beside it, so reopening the form does not lose it.
    */
-  const [emailProof, setEmailProof] = React.useState<string | null>(null);
+  const emailProof = draft?.emailProof || null;
   const [step, setStep] = React.useState(0);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -252,8 +253,11 @@ export default function RiderRegister() {
         router.replace("/(auth)/signup");
         return;
       }
-      setDraft(saved);
-      setStep(Math.min(saved.step, STEPS.length - 1));
+      // The files themselves are not kept, so their names must not be either:
+      // the application went in without them while the form showed them chosen.
+      setDraft({ ...saved, documents: {} });
+      const documentsStep = STEPS.indexOf("Documents");
+      setStep(saved.emailProof ? Math.min(saved.step, documentsStep) : 0);
     })();
   }, [router]);
 
@@ -488,7 +492,7 @@ export default function RiderRegister() {
     return (
       <SafeAreaView edges={["top"]} className="flex-1 bg-surface-sunken">
         <ScrollView contentContainerClassName="p-4">
-          <Panel title="Application submitted">
+          <Panel title="Application submitted" bodyClassName="px-4 pb-4">
             <View className="items-center py-3">
               <IconPlate icon="checkmark-circle" tint="green" size={56} />
               <Txt size="xl" weight="bold" className="mt-3 text-center">
@@ -621,7 +625,7 @@ export default function RiderRegister() {
         )}
 
         {step === 0 && (
-          <Panel title="Personal details">
+          <Panel title="Personal details" bodyClassName="px-4 pb-4">
             <Field
               label="Full name"
               value={draft.name}
@@ -660,7 +664,7 @@ export default function RiderRegister() {
               role="rider"
               counterpart={draft.phone}
               proof={emailProof}
-              onVerified={setEmailProof}
+              onVerified={(proof) => set("emailProof", proof ?? "")}
             />
             {/*
               Written the way it is read in India. The field asked for
@@ -724,7 +728,7 @@ export default function RiderRegister() {
 
         {step === 1 && (
           <>
-            <Panel title="Where you live">
+            <Panel title="Where you live" bodyClassName="px-4 pb-4">
               {/*
                 Typed out in parts rather than captured from GPS.
                 
@@ -779,7 +783,7 @@ export default function RiderRegister() {
               />
             </Panel>
 
-            <Panel title="Communication address" className="mt-4">
+            <Panel title="Communication address" className="mt-4" bodyClassName="px-4 pb-4">
               <Pressable
                 onPress={() =>
                   set("communicationSameAsAddress", !draft.communicationSameAsAddress)
@@ -858,7 +862,7 @@ export default function RiderRegister() {
 
         {step === 2 && (
           <>
-            <Panel title="Your vehicle">
+            <Panel title="Your vehicle" bodyClassName="px-4 pb-4">
               <Txt size="tiny" tone="muted">
                 Type
               </Txt>
@@ -901,7 +905,7 @@ export default function RiderRegister() {
             </Panel>
 
             <View className="mt-3">
-              <Panel title="Documents">
+              <Panel title="Documents" bodyClassName="px-4 pb-4">
                 {DOCUMENTS.map((doc) => {
                   const uploaded = draft.documents[doc.type];
                   return (
@@ -956,7 +960,7 @@ export default function RiderRegister() {
         )}
 
         {step === 3 && (
-          <Panel title="Where we pay you">
+          <Panel title="Where we pay you" bodyClassName="px-4 pb-4">
             <Field
               label="Account holder name"
               value={draft.accountHolderName}
@@ -1013,7 +1017,7 @@ export default function RiderRegister() {
               detail="Check your details, then send the application for review."
             />
             <View className="mt-3">
-              <Panel title="Review">
+              <Panel title="Review" bodyClassName="px-4 pb-4">
                 {[
                   ["Name", draft.name],
                   ["Mobile", draft.phone],
@@ -1021,12 +1025,11 @@ export default function RiderRegister() {
                   ["Date of birth", draft.dateOfBirth],
                   ["Emergency contact", `${draft.emergencyContactName} · ${draft.emergencyContactPhone}`],
                   ["Address", `${draft.address}, ${draft.city}`],
-                  ["Location", draft.latitude ? "Captured" : "Not captured"],
                   [
                     "Vehicle",
                     `${draft.vehicleBrand} ${draft.vehicleModel} · ${formatVehicleNumber(draft.vehicleNumber)}`,
                   ],
-                  ["Documents", `${Object.keys(draft.documents).length} uploaded`],
+                  ["Documents", `${Object.keys(draft.documents).length} chosen`],
                   ["Bank", `${draft.bankName} · ${draft.accountNumber.slice(-4).padStart(8, "•")}`],
                 ].map(([label, value]) => (
                   <View key={label} className="flex-row justify-between border-b border-line py-2.5 last:border-0">

@@ -1,3 +1,4 @@
+import { Platform } from "react-native";
 import * as Notifications from "expo-notifications";
 
 /**
@@ -105,8 +106,9 @@ export async function announceNewOrders(
           sound: "default",
           data: { orderId: order.id },
         },
-        // Immediately.
-        trigger: null,
+        // Immediately, and on the loud channel: with no channel named Android
+        // files it under its default one, which does not interrupt.
+        trigger: Platform.OS === "android" ? { channelId: "orders" } : null,
       });
     } catch {
       // A refused notification is not a reason to drop the order.

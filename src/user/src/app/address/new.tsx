@@ -1,12 +1,13 @@
 import React from "react";
-import { ActivityIndicator, Alert, Pressable, ScrollView, TextInput, View } from "react-native";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { ActivityIndicator, Pressable, ScrollView, TextInput, View } from "react-native";
+import { useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import * as Location from "expo-location";
 import { LocationOff, locate, type Fix } from "@/lib/locate";
 import { Card, Txt, colors } from "@/components/ui";
-import { ScreenHeader } from "@/components/screen-header";
+import { ScreenHeader, useGoBack } from "@/components/screen-header";
+import { Alert } from "@/lib/alert";
 import { PinPicker, canPickOnMap } from "@/components/pin-picker";
 import { api } from "@/lib/api";
 import { useStore } from "@/lib/store";
@@ -78,7 +79,7 @@ export default function NewAddressScreen() {
    */
   const { id } = useLocalSearchParams<{ id?: string }>();
   const editingId = typeof id === "string" && id ? id : null;
-  const router = useRouter();
+  const goBack = useGoBack();
   const { reloadAuthedData, savedAddresses, here } = useStore();
   const editing = savedAddresses.find((entry) => entry.id === editingId);
 
@@ -88,11 +89,14 @@ export default function NewAddressScreen() {
   const [state, setState] = React.useState("");
   const [zip, setZip] = React.useState("");
 
-  /* Filled from the address being corrected, once it has loaded. */
+  /* Filled from the address being corrected, once it has loaded - and only
+     once, or a refresh in the background undoes what has been typed. */
+  const loaded = React.useRef(false);
   React.useEffect(() => {
-    if (!editingId) return;
+    if (!editingId || loaded.current) return;
     const existing = savedAddresses.find((entry) => entry.id === editingId);
     if (!existing) return;
+    loaded.current = true;
     setLabel(
       (LABELS as readonly string[]).includes(existing.label)
         ? (existing.label as (typeof LABELS)[number])
@@ -281,7 +285,7 @@ export default function NewAddressScreen() {
       // The list on the previous screen is loaded with the rest of the
       // signed-in data, so it has to be told this happened.
       await reloadAuthedData();
-      router.back();
+      goBack();
     } catch (error) {
       Alert.alert(
         "Could not save the address",

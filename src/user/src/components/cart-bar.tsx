@@ -86,7 +86,7 @@ function FixedCartBar({ bottom }: { bottom: number }) {
           <Txt weight="bold">{currency(totals.itemTotal - totals.discount)}</Txt>
 
           <Pressable
-            onPress={() => router.push("/cart")}
+            onPress={() => router.push("/checkout")}
             className="h-12 flex-row items-center gap-2 rounded-tile bg-leaf-700 px-4 active:opacity-90"
           >
             <Txt weight="bold" tone="white">

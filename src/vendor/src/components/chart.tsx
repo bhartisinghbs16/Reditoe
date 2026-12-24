@@ -27,7 +27,7 @@ function defaultTick(value: number) {
   if (value === 0) return "0";
   if (value < 1000) return String(Math.round(value));
   const thousands = value / 1000;
-  return Number.isInteger(thousands) ? `${thousands}K` : `${thousands.toFixed(1)}K`;
+  return Number.isInteger(thousands) ? `${thousands}K` : `${Number(thousands.toFixed(2))}K`;
 }
 
 function niceCeiling(value: number) {
@@ -75,7 +75,7 @@ export function AreaChart({
     );
   }
 
-  const max = niceCeiling(Math.max(...data.map((d) => d.value), 1));
+  const max = niceCeiling(Math.max(...data.map((d) => d.value), 4));
   const gutter = 34;
   const plotW = Math.max(0, width - gutter);
   const step = data.length > 1 ? plotW / (data.length - 1) : 0;

@@ -1,6 +1,8 @@
 import React from "react";
-import { ActivityIndicator, Alert, Pressable, ScrollView, View } from "react-native";
-import { useRouter } from "expo-router";
+import { ActivityIndicator, Pressable, ScrollView, View } from "react-native";
+import { Alert } from "@/lib/alert";
+import { useSafeBack } from "@/lib/navigation";
+import { WhenLoaded } from "@/components/sync";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Button, Card, Txt, colors } from "@/components/ui";
@@ -27,8 +29,21 @@ import { requestLocationWithDisclosure } from "@/lib/location-permission";
 const CHOICES = [3, 5, 8, 10, 15, 20];
 
 export default function DeliveryAreaScreen() {
-  const router = useRouter();
+  return (
+    <SafeAreaView edges={["top"]} className="flex-1 bg-surface-sunken">
+      <ScreenHeader title="Delivery Area" />
+      <WhenLoaded>{() => <AreaForm />}</WhenLoaded>
+    </SafeAreaView>
+  );
+}
+
+function AreaForm() {
+  const back = useSafeBack("/more");
   const { vendor, refresh } = useStore();
+  // A distance Reditoe set that is not one of the usual ones is shown as well.
+  const choices = [...new Set([...CHOICES, ...(vendor.deliveryRadiusKm ? [vendor.deliveryRadiusKm] : [])])].sort(
+    (a, b) => a - b
+  );
 
   const [radius, setRadius] = React.useState<number | null>(vendor.deliveryRadiusKm ?? null);
   const [point, setPoint] = React.useState<{ latitude: number; longitude: number } | null>(
@@ -100,7 +115,7 @@ export default function DeliveryAreaScreen() {
         "Delivery area saved",
         `Customers within ${radius} km of your restaurant can now order from you.`
       );
-      router.back();
+      back();
     } catch (reason: any) {
       Alert.alert("Could not save", reason?.message ?? "Please try again.");
     } finally {
@@ -109,9 +124,7 @@ export default function DeliveryAreaScreen() {
   };
 
   return (
-    <SafeAreaView edges={["top"]} className="flex-1 bg-surface-sunken">
-      <ScreenHeader title="Delivery Area" />
-
+    <View className="flex-1">
       <ScrollView showsVerticalScrollIndicator={false} contentContainerClassName="pb-32">
         {/* Where the circle is centred */}
         <View className="px-4 pt-3">
@@ -171,7 +184,7 @@ export default function DeliveryAreaScreen() {
             </Txt>
 
             <View className="mt-3 flex-row flex-wrap gap-2">
-              {CHOICES.map((km) => (
+              {choices.map((km) => (
                 <Pressable
                   key={km}
                   onPress={() => setRadius(km)}
@@ -206,6 +219,6 @@ export default function DeliveryAreaScreen() {
           disabled={!radius || !changed || saving}
         />
       </View>
-    </SafeAreaView>
+    </View>
   );
 }

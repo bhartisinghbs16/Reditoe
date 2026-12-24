@@ -1,5 +1,6 @@
 import React from "react";
-import { Alert, Pressable, ScrollView, Share, View } from "react-native";
+import { Pressable, ScrollView, View } from "react-native";
+import { Alert } from "@/lib/alert";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -34,7 +35,7 @@ import { api } from "@/lib/api";
 
 export default function AccountScreen() {
   const router = useRouter();
-  const { customer, addresses, favourites, signedIn, authUser, signOut } =
+  const { customer, addresses, favourites, myCoupons, signedIn, authUser, signOut } =
     useStore();
 
   const defaultAddress = addresses.find((a) => a.isDefault) ?? addresses[0];
@@ -61,7 +62,6 @@ export default function AccountScreen() {
     { icon: "receipt-outline" as const, accent: "blue" as const, label: "Payments & Refunds", href: "/payments" },
     { icon: "swap-horizontal-outline" as const, accent: "orange" as const, label: "Returns & Refunds", href: "/refunds" },
     { icon: "pricetags-outline" as const, accent: "green" as const, label: "Offers & Coupons", href: "/offers" },
-    { icon: "log-in-outline" as const, accent: "teal" as const, label: signedIn ? "Switch account" : "Sign in / Create account", href: "/signin" },
     { icon: "information-circle-outline" as const, accent: "purple" as const, label: "About Reditoe", href: "/about" },
   ];
 
@@ -76,15 +76,11 @@ export default function AccountScreen() {
             Manage your profile and preferences
           </Txt>
         </View>
-        <View>
-          <HeaderIcon icon="notifications-outline" label="Notifications" />
-          <View className="absolute -right-2 -top-1.5 h-4 min-w-4 items-center justify-center rounded-full bg-brand-600 px-1">
-            <Txt size="micro" weight="bold" tone="white">
-              3
-            </Txt>
-          </View>
-        </View>
-        <HeaderIcon icon="settings-outline" label="Settings" />
+        <HeaderIcon
+          icon="notifications-outline"
+          label="Notifications"
+          onPress={() => router.push("/notifications")}
+        />
       </View>
 
       <ScrollView showsVerticalScrollIndicator={false} contentContainerClassName="pb-28">
@@ -114,12 +110,7 @@ export default function AccountScreen() {
         {/* Profile */}
         <Card className={`mx-4 p-4 ${signedIn ? "" : "mt-4"}`}>
           <View className="flex-row items-start gap-3">
-            <View>
-              <Thumb label={customer.name} tint={accents.red} size={56} radius={28} />
-              <View className="absolute -bottom-0.5 -right-0.5 h-6 w-6 items-center justify-center rounded-full border-2 border-white bg-ink">
-                <Ionicons name="camera" size={11} color="#ffffff" />
-              </View>
-            </View>
+            <Thumb label={customer.name} tint={accents.red} size={56} radius={28} />
 
             <View className="min-w-0 flex-1">
               <View className="flex-row items-center gap-2">
@@ -164,12 +155,17 @@ export default function AccountScreen() {
               label, so the tile sits above it rather than ellipsising both. */}
           <StatStrip>
             {[
-              { icon: "bag-handle" as const, accent: "red" as const, value: number(customer.orderCount), label: "Orders" },
-              { icon: "heart" as const, accent: "amber" as const, value: String(favourites.length || customer.favouriteCount), label: "Favourites" },
-              { icon: "ticket" as const, accent: "purple" as const, value: String(customer.couponCount), label: "Coupons" },
-              { icon: "wallet" as const, accent: "green" as const, value: currency(customer.walletBalance), label: "Wallet" },
+              { icon: "bag-handle" as const, accent: "red" as const, value: number(customer.orderCount), label: "Orders", href: "/orders" },
+              { icon: "heart" as const, accent: "amber" as const, value: String(favourites.length), label: "Favourites", href: "/search?show=favourites" },
+              { icon: "ticket" as const, accent: "purple" as const, value: String(myCoupons.length), label: "My Coupons", href: "/offers?show=mine" },
+              { icon: "wallet" as const, accent: "green" as const, value: currency(customer.walletBalance), label: "Wallet", href: "/wallet" },
             ].map((stat) => (
-              <View key={stat.label} className="items-center gap-1">
+              <Pressable
+                key={stat.label}
+                onPress={() => router.push(stat.href as never)}
+                accessibilityLabel={`${stat.label}: ${stat.value}`}
+                className="items-center gap-1 active:opacity-70"
+              >
                 <IconTile icon={stat.icon} tint={accents[stat.accent]} size={30} square />
                 <Txt size="sm" weight="bold" numberOfLines={1}>
                   {stat.value}
@@ -177,7 +173,7 @@ export default function AccountScreen() {
                 <Txt size="micro" tone="muted" numberOfLines={1}>
                   {stat.label}
                 </Txt>
-              </View>
+              </Pressable>
             ))}
           </StatStrip>
         </Card>
@@ -215,14 +211,14 @@ export default function AccountScreen() {
           <SectionHead
             title="My Orders"
             action="View All Orders"
-            onAction={() => router.push("/orders")}
+            onAction={() => router.push("/orders?tab=All")}
           />
           <Divider className="my-3" />
           <View className="flex-row">
             {orderShortcuts.map((shortcut) => (
               <Pressable
                 key={shortcut.label}
-                onPress={() => router.push("/orders")}
+                onPress={() => router.push(`/orders?tab=${shortcut.filter}`)}
                 className="flex-1 items-center gap-1.5 active:opacity-70"
               >
                 <IconTile icon={shortcut.icon} tint={accents[shortcut.accent]} size={38} />
@@ -268,7 +264,7 @@ export default function AccountScreen() {
           )}
 
           <Pressable
-            onPress={() => router.push("/addresses")}
+            onPress={() => router.push("/address/new")}
             className="mt-3 flex-row items-center justify-center gap-2 rounded-tile border border-dashed border-brand-300 py-3 active:opacity-70"
           >
             <Ionicons name="add-circle-outline" size={18} color={colors.brand[600]} />

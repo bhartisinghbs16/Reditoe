@@ -101,7 +101,7 @@ function TrackOrder({ order }: { order: PlacedOrder }) {
   }>({ route: [] });
   const [trackLoading, setTrackLoading] = React.useState(true);
 
-  const finished = order.status === "Delivered" || order.status === "Cancelled";
+  const finished = ["Delivered", "Cancelled", "Refunded"].includes(order.status);
 
   React.useEffect(() => {
     let stopped = false;
@@ -184,7 +184,7 @@ function TrackOrder({ order }: { order: PlacedOrder }) {
   const stageLabel = cancelled ? "Cancelled" : (currentStage?.label ?? "");
 
   /** The line under the tracker: what is happening, and what comes next. */
-  const kitchenName = restaurant?.name ?? "The restaurant";
+  const kitchenName = restaurant?.name || order.restaurantInfo?.name || "The restaurant";
   const note = ((): { icon: keyof typeof Ionicons.glyphMap; title: string; detail: string } => {
     switch (stage) {
       case "picked_up":
@@ -263,7 +263,6 @@ function TrackOrder({ order }: { order: PlacedOrder }) {
       <ScreenHeader
         title="Live Order Tracking"
         subtitle={`Order ID: ${order.code}`}
-        subtitleIcon="copy-outline"
         right={<HeaderAction icon="headset-outline" label="Help" onPress={() => router.push("/support")} />}
       />
 
@@ -301,14 +300,15 @@ function TrackOrder({ order }: { order: PlacedOrder }) {
                 {currentStage.time}
               </Txt>
             )}
-            <Ionicons name="chevron-down" size={12} color={colors.leaf[600]} />
           </View>
         </Card>
 
         {/* Tracker */}
-        <View className="mx-4 mt-5">
-          <StageTrack stages={stages} currentIndex={stageIndex} />
-        </View>
+        {!cancelled && (
+          <View className="mx-4 mt-5">
+            <StageTrack stages={stages} currentIndex={stageIndex} />
+          </View>
+        )}
 
         {/* What is happening, and what comes next */}
         <Card className="mx-4 mt-5 flex-row items-center gap-3 p-3">
@@ -385,7 +385,7 @@ function TrackOrder({ order }: { order: PlacedOrder }) {
             restaurant={track.restaurant}
             destination={track.destination}
             route={track.route}
-            restaurantLabel={restaurant?.name ?? "Restaurant"}
+            restaurantLabel={restaurant?.name || order.restaurantInfo?.name || "Restaurant"}
             destinationLabel="Your Location"
             etaLabel={delivered ? undefined : etaText}
             loading={trackLoading}
@@ -406,7 +406,7 @@ function TrackOrder({ order }: { order: PlacedOrder }) {
               icon: "git-commit-outline" as const,
               value: track.batch
                 ? `${track.batch.yourStop} of ${track.batch.totalStops}`
-                : track.rider
+                : track.rider && !delivered && !cancelled
                   ? "You are next"
                   : "—",
               label: "Stops",
@@ -463,16 +463,18 @@ function TrackOrder({ order }: { order: PlacedOrder }) {
                 {partner.plate}
               </Txt>
             )}
-            <View className="flex-row items-center gap-1.5">
-              <Pressable
-                onPress={() => partner.phone && Linking.openURL(`tel:${partner.phone}`)}
-                className="flex-row items-center gap-1.5 rounded-tile border border-line px-2.5 py-2 active:opacity-70"
-              >
-                <Ionicons name="call" size={13} color={colors.ink.default} />
-                <Txt size="micro" weight="bold">
-                  Call
-                </Txt>
-              </Pressable>
+            {!delivered && !cancelled && <View className="flex-row items-center gap-1.5">
+              {partner.phone && (
+                <Pressable
+                  onPress={() => void Linking.openURL(`tel:${partner.phone}`)}
+                  className="flex-row items-center gap-1.5 rounded-tile border border-line px-2.5 py-2 active:opacity-70"
+                >
+                  <Ionicons name="call" size={13} color={colors.ink.default} />
+                  <Txt size="micro" weight="bold">
+                    Call
+                  </Txt>
+                </Pressable>
+              )}
               <Pressable
                 // In-app now. This used to open the phone's SMS app, which
                 // handed the rider's number to a private thread nobody could
@@ -485,7 +487,7 @@ function TrackOrder({ order }: { order: PlacedOrder }) {
                   Chat
                 </Txt>
               </Pressable>
-            </View>
+            </View>}
           </View>
         </Card>
         )}
@@ -495,9 +497,11 @@ function TrackOrder({ order }: { order: PlacedOrder }) {
           <View className="mx-4 mt-4 flex-row items-center gap-3 rounded-card bg-leaf-50 px-3 py-3">
             <IconTile icon="pricetag" tint={{ bg: colors.leaf[600], fg: "#ffffff" }} size={40} />
             <View className="min-w-0 flex-1">
-              <Txt weight="bold">Enjoying your order?</Txt>
+              {/* It promised "up to ₹100 OFF" for adding to an order that
+                  cannot be added to: anything more is an order of its own. */}
+              <Txt weight="bold">Want something else?</Txt>
               <Txt size="tiny" tone="muted" numberOfLines={2}>
-                Add more items and get up to ₹100 OFF
+                Place another order from {kitchenName}
               </Txt>
             </View>
             <Pressable
@@ -505,7 +509,7 @@ function TrackOrder({ order }: { order: PlacedOrder }) {
               className="rounded-tile bg-leaf-700 px-4 py-3 active:opacity-90"
             >
               <Txt size="tiny" weight="bold" tone="white">
-                Add More Items
+                View Menu
               </Txt>
             </Pressable>
           </View>
@@ -607,7 +611,14 @@ function TrackOrder({ order }: { order: PlacedOrder }) {
             </Txt>
           </View>
           <Pressable
-            onPress={() => router.push("/refunds")}
+            onPress={() =>
+              order.canRequestRefund
+                ? router.push({ pathname: "/refunds", params: { orderId: order.id } })
+                : router.push({
+                    pathname: "/support",
+                    params: { subject: `Issue - order ${order.code}` },
+                  })
+            }
             className="flex-row items-center gap-1.5 rounded-tile border border-brand-500 px-3 py-2.5 active:opacity-70"
           >
             <Ionicons name="warning-outline" size={15} color={colors.brand[600]} />

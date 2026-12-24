@@ -1,5 +1,6 @@
 import React from "react";
-import { Alert, ScrollView, View } from "react-native";
+import { ScrollView, View } from "react-native";
+import { Alert } from "@/lib/alert";
 import { useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Button, Card, Divider, Txt } from "@/components/ui";
@@ -93,7 +94,7 @@ export default function AccountSettings() {
           <Button label="Sign out" variant="plain" onPress={confirmSignOut} />
         </View>
         <View className="mx-4 mt-2">
-          <Button label="Delete account" variant="plain" onPress={confirmDelete} />
+          <Button label="Delete account" variant="outline" accent="brand" onPress={confirmDelete} />
         </View>
       </ScrollView>
     </SafeAreaView>

@@ -13,38 +13,82 @@ import { colors, type TintName } from "@/lib/theme";
 
 export interface EarningsTotals {
   total: number;
+  /** From deliveries, after commission and any penalty. */
   orders: number;
   incentives: number;
-  other: number;
-  lastMonth: number;
+  penalties: number;
 }
 
 export function toEarningsTotals(summary: any): EarningsTotals {
-  const fees = Number(summary?.totalDeliveryFees) || 0;
   const incentives = Number(summary?.totalIncentives) || 0;
   const total = Number(summary?.totalEarnings) || 0;
   return {
     total,
-    orders: fees,
+    // Not the delivery fees: those are before commission, so the parts came
+    // to more than the total printed above them.
+    orders: Math.max(0, total - incentives),
     incentives,
-    // Whatever the total holds beyond fees and incentives, less any penalty.
-    other: Math.max(0, total - fees - incentives),
-    lastMonth: 0,
+    penalties: Number(summary?.totalPenalties) || 0,
   };
 }
 
-export function toEarningsBreakup(summary: any) {
-  const fees = Number(summary?.totalDeliveryFees) || 0;
-  const incentives = Number(summary?.totalIncentives) || 0;
-  const total = Number(summary?.totalEarnings) || 0;
-  const other = Math.max(0, total - fees - incentives);
-  const penalties = Number(summary?.totalPenalties) || 0;
+export type PeriodName = "month" | "lastMonth" | "week" | "today";
 
+export interface PeriodFigures {
+  total: number;
+  incentives: number;
+  orders: number;
+}
+
+/** When each period starts and ends, on the phone's clock. Weeks begin on Monday. */
+function periodRange(name: PeriodName, now = new Date()): [Date, Date | null] {
+  const [y, m, d] = [now.getFullYear(), now.getMonth(), now.getDate()];
+  if (name === "today") return [new Date(y, m, d), null];
+  if (name === "week") return [new Date(y, m, d - ((now.getDay() + 6) % 7)), null];
+  if (name === "month") return [new Date(y, m, 1), null];
+  return [new Date(y, m - 1, 1), new Date(y, m, 1)];
+}
+
+/**
+ * Earnings for each period. A server that does not send them yet leaves the
+ * delivered orders on the phone to count from.
+ */
+export function toPeriods(
+  periods: any,
+  history: { payout: number; placedAt: string; deliveredAt?: string }[]
+): Record<PeriodName, PeriodFigures> {
+  const figures = (name: PeriodName): PeriodFigures => {
+    const sent = periods?.[name];
+    if (sent) {
+      return {
+        total: Number(sent.total) || 0,
+        incentives: Number(sent.incentives) || 0,
+        orders: Number(sent.orders) || 0,
+      };
+    }
+    const [from, to] = periodRange(name);
+    const rows = history.filter((order) => {
+      const at = new Date(order.deliveredAt ?? order.placedAt);
+      return at >= from && (!to || at < to);
+    });
+    return {
+      total: rows.reduce((sum, order) => sum + order.payout, 0),
+      incentives: 0,
+      orders: rows.length,
+    };
+  };
+  return {
+    month: figures("month"),
+    lastMonth: figures("lastMonth"),
+    week: figures("week"),
+    today: figures("today"),
+  };
+}
+
+export function toEarningsBreakup({ total, incentives }: PeriodFigures) {
   const slices = [
-    { label: "Order Earnings", amount: fees, color: colors.green[600] },
+    { label: "Order Earnings", amount: Math.max(0, total - incentives), color: colors.green[600] },
     { label: "Incentives", amount: incentives, color: colors.info.default },
-    { label: "Other Earnings", amount: other, color: colors.violet.default },
-    { label: "Penalties", amount: penalties, color: colors.warn.default },
   ].filter((slice) => slice.amount > 0);
 
   const sum = slices.reduce((n, s) => n + s.amount, 0) || 1;
@@ -72,12 +116,19 @@ const dateTime = (iso: string | null | undefined) => {
 
 export const formatDateTime = dateTime;
 
+/** "24 Dec 2026", or a dash. */
+const dateOnly = (iso: string | null | undefined) => {
+  const d = iso ? new Date(iso) : null;
+  if (!d || Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+};
+
 /** Earnings rows and payouts share the statement list on the Earnings screen. */
 export function toTransactions(earnings: any[], withdrawals: any[]) {
   const credits = (earnings ?? []).map((row) => ({
     id: String(row?.id ?? row?.orderId ?? ""),
-    title: `Order #${row?.orderNumber ?? "—"}`,
-    kind: "Order Earnings",
+    title: row?.orderNumber ? `Order #${row.orderNumber}` : "Incentive",
+    kind: row?.orderNumber ? "Order Earnings" : "Incentive",
     at: dateTime(row?.orderDate),
     amount: Number(row?.totalEarning) || 0,
     status: "Credited",
@@ -92,7 +143,7 @@ export function toTransactions(earnings: any[], withdrawals: any[]) {
     kind: "Payout",
     at: dateTime(row?.createdAt),
     amount: -(Number(row?.amount) || 0),
-    status: row?.status === "processed" ? "Debited" : "Processing",
+    status: PAYOUT_STATUS[String(row?.status)] === "Success" ? "Debited" : (PAYOUT_STATUS[String(row?.status)] ?? "Processing"),
     icon: "card" as const,
     tint: "blue" as TintName,
     sortAt: new Date(row?.createdAt ?? 0).getTime(),
@@ -116,48 +167,42 @@ const PAYOUT_STATUS: Record<string, "Processing" | "Success" | "Failed"> = {
 export interface Payout {
   id: string;
   amount: number;
+  /** When it was asked for. */
   at: string;
+  day: string;
   status: "Processing" | "Success" | "Failed";
+  /** How far along the tracker it is: requested, processing, paid. */
+  step: 0 | 1 | 2;
+  /** The bank's reference, once there is one. */
   reference: string;
-  method: string;
-  batch: string;
-  remarks: string;
-  expected: string;
-  expectedDay: string;
-  initiatedAt: string;
-  processingAt: string;
-  breakdown: { label: string; amount: number; icon: string; tint: string }[];
-  charges: number;
+  /** When it was paid or turned down. */
+  processedAt: string;
+  /** Why it did not go through. */
+  reason: string;
+  /** The account it went to, which may not be the one on file now. */
+  bank: { name: string; accountMasked: string; ifsc: string; holder: string };
 }
 
 export function toPayouts(withdrawals: any[]): Payout[] {
   return (withdrawals ?? []).map((row) => {
-    const amount = Number(row?.amount) || 0;
-    const charges = 100;
-    const gross = amount + charges;
-    const created = row?.createdAt ? new Date(row.createdAt) : null;
-
+    const status = PAYOUT_STATUS[String(row?.status)] ?? "Processing";
+    const last4 = String(row?.bankDetails?.accountNumber ?? "").slice(-4);
     return {
       id: String(row?.withdrawalId ?? row?.id ?? "—"),
-      amount,
+      amount: Number(row?.amount) || 0,
       at: dateTime(row?.createdAt),
-      status: PAYOUT_STATUS[String(row?.status)] ?? "Processing",
-      reference: String(row?.transactionReference ?? "—"),
-      method: "NEFT",
-      batch: created
-        ? `BATCH${String(created.getDate()).padStart(2, "0")}${String(created.getMonth() + 1).padStart(2, "0")}${created.getFullYear()}`
-        : "—",
-      remarks: "Weekly Payout",
-      expected: created
-        ? created.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })
-        : "—",
-      expectedDay: created ? created.toLocaleDateString("en-IN", { weekday: "long" }) : "",
-      initiatedAt: dateTime(row?.createdAt),
-      processingAt: dateTime(row?.processedAt ?? row?.createdAt),
-      // The API sends a single figure, so the breakdown is stated as the one
-      // line it can support rather than invented across categories.
-      breakdown: [{ label: "Order Earnings", amount: gross, icon: "bag-handle", tint: "green" }],
-      charges,
+      day: dateOnly(row?.createdAt),
+      status,
+      step: status === "Success" ? 2 : row?.status === "pending" ? 0 : 1,
+      reference: String(row?.transactionReference || "—"),
+      processedAt: dateTime(row?.processedAt),
+      reason: String(row?.rejectionReason ?? ""),
+      bank: {
+        name: row?.bankDetails?.bankName ?? "",
+        accountMasked: last4 ? `••••• ${last4}` : "",
+        ifsc: row?.bankDetails?.ifsc ?? row?.bankDetails?.ifscCode ?? "",
+        holder: row?.bankDetails?.accountHolderName ?? "",
+      },
     };
   });
 }
@@ -180,10 +225,16 @@ export interface RiderDocument {
   id: string;
   title: string;
   purpose: string;
-  status: "Verified" | "Pending" | "Expired";
+  status: "Verified" | "Pending" | "Rejected" | "Expired";
   expiry: string;
   number: string;
+  uploadedOn: string;
+  /** A dash until it has been verified. */
   verifiedOn: string;
+  /** What was wrong with it, when it was turned down. */
+  note: string;
+  /** Where the file is; empty when the app cannot open it. */
+  url: string;
   icon: string;
   tint: string;
 }
@@ -196,9 +247,20 @@ const DOCUMENT_META: Record<string, { title: string; purpose: string; icon: stri
   pan: { title: "PAN Card", purpose: "Permanent Account Number", icon: "person", tint: "blue" },
   drivingLicense: { title: "Driving License", purpose: "Driving License (Two Wheeler)", icon: "car-sport", tint: "amber" },
   vehicleRC: { title: "Vehicle Registration (RC)", purpose: "Registration Certificate", icon: "bicycle", tint: "red" },
-  insurance: { title: "Vehicle Insurance", purpose: "Insurance Certificate", icon: "shield-checkmark", tint: "orange" },
+  vehicleInsurance: { title: "Vehicle Insurance", purpose: "Insurance Certificate", icon: "shield-checkmark", tint: "orange" },
+  vehiclePhoto: { title: "Vehicle Photo", purpose: "The vehicle you ride", icon: "camera", tint: "red" },
+  pucCertificate: { title: "Pollution Certificate (PUC)", purpose: "PUC Certificate", icon: "leaf", tint: "teal" },
+  passbookCancelledCheque: { title: "Passbook / Cancelled Cheque", purpose: "Bank Account Proof", icon: "business", tint: "slate" },
+  photo: { title: "Your Photo", purpose: "Profile Photo", icon: "person-circle", tint: "violet" },
+  selfie: { title: "Your Photo", purpose: "Profile Photo", icon: "person-circle", tint: "violet" },
   gst: { title: "GST Certificate", purpose: "Tax Registration", icon: "document-text", tint: "teal" },
   fssaiLicense: { title: "FSSAI Licence", purpose: "Food Safety Licence", icon: "document-text", tint: "teal" },
+};
+
+const DOCUMENT_STATUS: Record<string, RiderDocument["status"]> = {
+  verified: "Verified",
+  pending: "Pending",
+  rejected: "Rejected",
 };
 
 export function toDocuments(documents: any, kycStatus: string): RiderDocument[] {
@@ -213,18 +275,24 @@ export function toDocuments(documents: any, kycStatus: string): RiderDocument[] 
         icon: "document-text",
         tint: "slate" as TintName,
       };
-      const uploaded = Boolean(value?.url);
+      const url = typeof value?.url === "string" ? value.url : "";
+      const expired = value?.expiryDate && new Date(value.expiryDate).getTime() < Date.now();
+      // A server without per-document answers says only "uploaded".
+      const status =
+        DOCUMENT_STATUS[String(value?.status)] ??
+        (kycStatus === "approved" && url ? "Verified" : "Pending");
 
       return {
         id: key,
         title: meta.title,
         purpose: meta.purpose,
-        status: kycStatus === "approved" && uploaded ? "Verified" : "Pending",
-        expiry: "–",
-        // The seeded records carry the number in `url`; a real upload puts a
-        // file path there, which is not something to print as an id.
-        number: typeof value?.url === "string" && value.url.length < 40 ? value.url : "Uploaded",
-        verifiedOn: dateTime(value?.uploadedAt),
+        status: expired && status === "Verified" ? "Expired" : status,
+        expiry: dateOnly(value?.expiryDate),
+        number: value?.number ? String(value.number) : "Not recorded",
+        uploadedOn: dateOnly(value?.uploadedAt),
+        verifiedOn: status === "Verified" ? dateOnly(value?.verifiedAt) : "—",
+        note: String(value?.note ?? ""),
+        url: /^https?:/.test(url) ? url : "",
         icon: meta.icon,
         tint: meta.tint,
       } as RiderDocument;

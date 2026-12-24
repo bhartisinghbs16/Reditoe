@@ -18,6 +18,7 @@ import {
 import { ScreenHeader } from "@/components/screen-header";
 import { PartnerCard } from "@/components/partner-card";
 import { useStore } from "@/lib/store";
+import { useSession } from "@/lib/session";
 
 /**
  * The numbers the client gave for the business. They were 18001234567 and
@@ -42,15 +43,15 @@ const FAQS = [
   },
   {
     q: "Why was an order taken away from me?",
-    a: "An offer expires after 20 seconds. If it is not accepted in time it goes to the next partner nearby.",
+    a: "An offer stays open for one minute. If you do not accept it in time, or another partner accepts it first, it leaves your screen.",
   },
   {
     q: "How is my acceptance rate calculated?",
-    a: "It is the share of offers you accepted over the last 100 offers sent to you while online.",
+    a: "It is the share of orders you accepted out of all the orders you accepted or rejected.",
   },
   {
     q: "A document of mine is expiring. What happens?",
-    a: "You are warned a month ahead. If it lapses, new offers pause until the replacement is verified.",
+    a: "Upload the new one from Profile, Documents before the old one runs out. Our team checks it and marks it verified.",
   },
 ];
 
@@ -79,11 +80,12 @@ function Faq({ item, open, onToggle }: { item: (typeof FAQS)[number]; open: bool
 export default function Support() {
   const router = useRouter();
   const { rider } = useStore();
+  const { user } = useSession();
   const [openFaq, setOpenFaq] = React.useState<number | null>(0);
   const [query, setQuery] = React.useState("");
 
   const list = FAQS.filter((f) =>
-    query.trim() ? f.q.toLowerCase().includes(query.trim().toLowerCase()) : true
+    query.trim() ? `${f.q} ${f.a}`.toLowerCase().includes(query.trim().toLowerCase()) : true
   );
 
   return (
@@ -91,7 +93,7 @@ export default function Support() {
       <ScreenHeader title="Help & Support" trailing="none" />
 
       <View className="gap-3.5 px-4 pt-3.5">
-        <PartnerCard />
+        {user && <PartnerCard />}
 
         <Card className="flex-row items-center gap-3 p-4">
           <IconPlate icon="headset" tint="red" size={44} shape="circle" />
@@ -118,6 +120,11 @@ export default function Support() {
               onChangeText={setQuery}
             />
           </View>
+          {list.length === 0 && (
+            <Txt size="sm" tone="muted" className="px-4 py-3">
+              No help topic matches that. Message or call us below.
+            </Txt>
+          )}
           {list.map((item, index) => (
             <View key={item.q}>
               {index > 0 && <Divider />}
@@ -133,14 +140,18 @@ export default function Support() {
         </Panel>
 
         <Panel title="Contact Us" bodyClassName="pb-2">
-          <LinkRow
-            icon="chatbubbles-outline"
-            tint="green"
-            title="Message Support"
-            detail="Send a message and track the reply here"
-            onPress={() => router.push("/support/inbox" as never)}
-          />
-          <Divider className="ml-16" />
+          {user && (
+            <>
+              <LinkRow
+                icon="chatbubbles-outline"
+                tint="green"
+                title="Message Support"
+                detail="Send a message and track the reply here"
+                onPress={() => router.push("/support/inbox" as never)}
+              />
+              <Divider className="ml-16" />
+            </>
+          )}
           <LinkRow
             icon="mail-outline"
             tint="blue"
@@ -167,12 +178,14 @@ export default function Support() {
           />
         </Panel>
 
-        <NoteBar
-          tone="blue"
-          icon="information-circle"
-          title="Have your Partner ID ready"
-          detail={`Quoting ${rider.id} lets the team pull up your account without asking for anything else.`}
-        />
+        {user && (
+          <NoteBar
+            tone="blue"
+            icon="information-circle"
+            title="Have your Partner ID ready"
+            detail={`Quoting ${rider.id} lets the team pull up your account without asking for anything else.`}
+          />
+        )}
       </View>
     </Screen>
   );

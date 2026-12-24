@@ -1,10 +1,11 @@
 import React from "react";
-import { ActivityIndicator, Alert, AppState, Linking, Pressable, View } from "react-native";
+import { ActivityIndicator, AppState, Linking, Pressable, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { Panel, Txt, colors } from "@/components/ui";
 import { money } from "@/lib/format";
 import { api } from "@/lib/api";
+import { Alert } from "@/lib/alert";
 
 interface Statement {
   id: string;

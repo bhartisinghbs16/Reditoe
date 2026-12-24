@@ -1,6 +1,7 @@
 import React from "react";
-import { ActivityIndicator, Alert, Pressable, ScrollView, View } from "react-native";
-import { useRouter } from "expo-router";
+import { ActivityIndicator, Pressable, View } from "react-native";
+import { Alert } from "@/lib/alert";
+import { useSafeBack } from "@/lib/navigation";
 import { Ionicons } from "@expo/vector-icons";
 import * as DocumentPicker from "expo-document-picker";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -23,11 +24,11 @@ import { shrinkImage } from "@/lib/shrink-image";
  * store is re-read so More, the dashboard and the customer app agree.
  */
 export default function EditProfile() {
-  const router = useRouter();
+  const back = useSafeBack("/more");
   const { vendor, refresh } = useStore();
 
   const [name, setName] = React.useState(vendor.name === "—" ? "" : vendor.name);
-  const [phone, setPhone] = React.useState(vendor.phone);
+  const [phone, setPhone] = React.useState(cleanPhone(vendor.phone));
   const [description, setDescription] = React.useState(vendor.description);
   const [saving, setSaving] = React.useState(false);
   const [uploading, setUploading] = React.useState(false);
@@ -39,12 +40,12 @@ export default function EditProfile() {
     if (seeded.current || vendor.name === "—") return;
     seeded.current = true;
     setName(vendor.name);
-    setPhone(vendor.phone);
+    setPhone(cleanPhone(vendor.phone));
     setDescription(vendor.description);
   }, [vendor.name, vendor.phone, vendor.description]);
 
   const problem =
-    titleError(name, "restaurant name") ?? (phone.trim() ? phoneError(cleanPhone(phone)) : null);
+    titleError(name, "restaurant name") ?? phoneError(cleanPhone(phone), "contact number");
 
   const changePhoto = async () => {
     if (uploading) return;
@@ -94,7 +95,7 @@ export default function EditProfile() {
       });
       await refresh();
       Alert.alert("Saved", "Your profile has been updated.", [
-        { text: "OK", onPress: () => router.back() },
+        { text: "OK", onPress: back },
       ]);
     } catch (reason: any) {
       setError(reason?.message ?? "Couldn't save your profile.");
@@ -123,9 +124,11 @@ export default function EditProfile() {
               )}
             </View>
           </Pressable>
-          <Txt size="tiny" tone="muted" className="mt-2">
-            Tap to change photo
-          </Txt>
+          <Pressable onPress={changePhoto} hitSlop={8} className="mt-2 active:opacity-60">
+            <Txt size="tiny" tone="muted">
+              Tap to change photo
+            </Txt>
+          </Pressable>
         </View>
 
         <TextField
@@ -140,6 +143,7 @@ export default function EditProfile() {
         />
         <TextField
           label="Contact number"
+          required
           placeholder="9876543210"
           icon="call-outline"
           value={phone}
@@ -164,8 +168,8 @@ export default function EditProfile() {
           </Txt>
         )}
         <Txt size="tiny" tone="muted" className="mt-3">
-          Address, hours and delivery area are changed under Restaurant Information, Working Hours
-          and Delivery Area.
+          Hours and location are changed under Working Hours and Delivery Area. To change the
+          address, contact Reditoe support.
         </Txt>
       </KeyboardScroll>
 

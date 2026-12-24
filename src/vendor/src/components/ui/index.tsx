@@ -771,6 +771,8 @@ export function Toggle({
       trackColor={{ false: colors.line.strong, true: colors.ok.default }}
       thumbColor="#ffffff"
       ios_backgroundColor={colors.line.strong}
+      // The browser's own prop: without it the web copy draws a teal knob.
+      {...({ activeThumbColor: "#ffffff" } as object)}
     />
   );
 }

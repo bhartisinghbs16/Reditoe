@@ -12,11 +12,8 @@ import React, {
 } from "react";
 import {
   addresses as seedAddresses,
-  combos as seedCombos,
   customer as seedCustomer,
-  dishes as seedDishes,
   offers,
-  restaurants as seedRestaurants,
   type Combo,
   type Dish,
   type Offer,
@@ -25,15 +22,18 @@ import {
 // Pricing and order seeding run outside render, so they read the module
 // catalogue directly; the reactive copy above is what the screens draw from.
 import {
+  dishById as lookupDish,
   restaurantById as lookupRestaurant,
   setCatalogue,
   type CatalogueSource,
 } from "@/lib/catalogue";
 import type { ApiOrder, DeliveryAddress, RefundRequest } from "@/lib/api";
 import { useHere, type Here } from "@/lib/here";
-import { registerForPush, unregisterForPush } from "@/lib/push";
+import { pushSwitchedOn, registerForPush, unregisterForPush } from "@/lib/push";
+import { resendReceipt } from "@/lib/pending-payment";
 import {
   type ProfilePhoto,
+  ApiError,
   api,
   getAuthToken,
   hydrateAuthToken,
@@ -80,6 +80,20 @@ export interface CartLine {
   extras: { id: string; name: string; price: number; groupId?: string }[];
   unitPrice: number;
   quantity: number;
+  /**
+   * On a past order: everything that was chosen with the dish, as the order
+   * recorded it. Ordering it again looks these up on today's menu.
+   */
+  choices?: { id?: string; name: string }[];
+}
+
+/** What came of putting a past order back in the cart. */
+export interface ReorderResult {
+  added: number;
+  /** Dishes that are no longer on the menu. */
+  missing: string[];
+  /** Why nothing could be added, when nothing was. */
+  problem?: string;
 }
 
 export interface PlacedOrder {
@@ -266,6 +280,8 @@ interface StoreValue {
    * not exist on the server, so a customer who typed one was refused.
    */
   publicOffers: Offer[];
+  /** Coupons issued to this customer, usable on the present cart or not. */
+  myCoupons: Offer[];
 
   /* Auth. Everything below the catalogue and coupons needs a signed-in user. */
   signedIn: boolean;
@@ -396,6 +412,10 @@ interface StoreValue {
   billStatus: "idle" | "pending" | "ready" | "failed";
   /** Asks the server to price the basket again. */
   refreshBill: () => void;
+  /** Puts a past order's dishes back in the cart, choices and all. */
+  reorder: (order: PlacedOrder) => ReorderResult;
+  /** Reads the customer's orders again, including any placed elsewhere. */
+  refreshOrders: () => Promise<void>;
 
   addresses: typeof seedAddresses;
   selectedAddressId: string;
@@ -411,8 +431,11 @@ interface StoreValue {
    * rather than a saved address the customer picked.
    */
   usingHere: boolean;
-  /** Go back to the detected position after picking an address. */
-  useHereAsAddress: () => void;
+  /**
+   * Go back to the detected position after picking an address, asking for
+   * permission if it has not been given. False when it could not be found.
+   */
+  useHereAsAddress: () => Promise<boolean>;
   /**
    * What to call the destination, wherever it is shown.
    *
@@ -435,6 +458,8 @@ interface StoreValue {
    * `orders.length === 0`, which is also true while the history is loading.
    */
   isFirstTimeCustomer: boolean;
+  /** Whether the order list has been read; an empty one means nothing before that. */
+  ordersLoaded: boolean;
   /**
    * `deferCommit` places the order on the server but leaves the basket alone
    * and keeps the order off this list. Online payments use it: until the money
@@ -545,6 +570,31 @@ function restaurantInfoFrom(raw: ApiOrder): PlacedOrder["restaurantInfo"] {
   return { name: r.name ?? "", address, phone: r.phone ?? "" };
 }
 
+/** When each status was first reached. */
+function stagesReached(raw: ApiOrder): Record<string, string> {
+  const reached: Record<string, string> = {};
+  for (const entry of raw.timeline ?? []) {
+    if (entry.status && entry.timestamp && !reached[entry.status]) {
+      reached[entry.status] = entry.timestamp;
+    }
+  }
+  return reached;
+}
+
+/** What a line costs on today's menu, or null when the dish is not on it. */
+function currentPrice(line: CartLine, dish: Dish | undefined): number | null {
+  if (!dish) return null;
+  const portion = line.portion
+    ? dish.portions?.find((p) => p.id === line.portion?.optionId)
+    : dish.portions?.find((p) => p.name === line.portionName);
+  const base = portion?.price ?? dish.price;
+  const extras = line.extras.reduce(
+    (sum, extra) => sum + (dish.extras?.find((e) => e.id === extra.id)?.price ?? extra.price),
+    0
+  );
+  return round2(base + extras);
+}
+
 function toPlacedOrder(raw: ApiOrder): PlacedOrder {
   const restaurantId =
     typeof raw.restaurantId === "string"
@@ -554,12 +604,21 @@ function toPlacedOrder(raw: ApiOrder): PlacedOrder {
   const lines: CartLine[] = (raw.items ?? []).map((item, index) => {
     const food = typeof item.foodItemId === "string" ? null : item.foodItemId;
     const dishId = (typeof item.foodItemId === "string" ? item.foodItemId : food?._id) ?? "";
+    const choices = [
+      ...(item.selectedModifiers ?? []).flatMap((group) => group.options ?? []),
+      ...(item.selectedAddons ?? []),
+    ].flatMap((choice) =>
+      choice.name ? [{ id: choice.id, name: choice.name }] : []
+    );
     return {
       key: `${dishId || "item"}-${index}`,
       dishId,
       restaurantId,
       name: item.name ?? food?.name ?? "Item",
-      veg: false,
+      veg: lookupDish(dishId)?.veg ?? false,
+      // The size and extras chosen, under the dish's name on the order.
+      portionName: choices.map((choice) => choice.name).join(", ") || undefined,
+      choices,
       unitPrice: Number(item.price ?? food?.price ?? 0),
       quantity: Number(item.quantity ?? 1),
       extras: [],
@@ -571,12 +630,7 @@ function toPlacedOrder(raw: ApiOrder): PlacedOrder {
   );
   const placedAt = raw.createdAt ?? new Date().toISOString();
   const etaMinutes = Number(raw.estimatedDeliveryMinutes ?? 30);
-  const reachedAt: Record<string, string> = {};
-  for (const entry of raw.timeline ?? []) {
-    if (entry.status && entry.timestamp && !reachedAt[entry.status]) {
-      reachedAt[entry.status] = entry.timestamp;
-    }
-  }
+  const reachedAt = stagesReached(raw);
 
   return {
     id: String(raw.id),
@@ -609,9 +663,14 @@ function toPlacedOrder(raw: ApiOrder): PlacedOrder {
 
 
 const CART_KEY = "reditoe.cart";
+/** Followed by the customer's number: favourites are theirs, not the phone's. */
+const FAVOURITES_KEY = "reditoe.favourites.";
 
 export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [lines, setLines] = useState<CartLine[]>([]);
+  /** The basket as of now, for deciding what adding to it would do. */
+  const linesNow = React.useRef<CartLine[]>([]);
+  linesNow.current = lines;
   /**
    * The food categories on sale, and which one the customer is filtering by.
    *
@@ -638,7 +697,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [appliedOffer, setAppliedOffer] = useState<Offer | null>(null);
   /** Whether Reditoe Money is to be put towards the order. See StoreValue. */
   const [useWallet, setUseWallet] = useState(false);
-  const [selectedAddressId, setSelectedAddressId] = useState(seedAddresses[0].id);
+  const [selectedAddressId, setSelectedAddressId] = useState("");
 
   /**
    * The detected position, and whether it is what we are delivering to.
@@ -648,14 +707,18 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
    * rest of the session — a deliberate choice outranks a guess — and the
    * next launch starts on the detected position again.
    */
-  const here = useHere();
+  const { here, locateNow } = useHere();
   const [pickedAddress, setPickedAddress] = useState(false);
   const selectAddress = useCallback((id: string) => {
     setSelectedAddressId(id);
     setPickedAddress(true);
   }, []);
   // Otherwise picking an address once would hold until the app was restarted.
-  const useHereAsAddress = useCallback(() => setPickedAddress(false), []);
+  const useHereAsAddress = useCallback(async () => {
+    const found = Boolean(here) || (await locateNow());
+    if (found) setPickedAddress(false);
+    return found;
+  }, [here, locateNow]);
   // Empty to begin with: the two sample ids it started with showed every new
   // account "2 favourites" it had never picked.
   const [favourites, setFavourites] = useState<string[]>([]);
@@ -726,7 +789,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     restaurants: Restaurant[];
     dishes: Dish[];
     combos: Combo[];
-  }>({ restaurants: seedRestaurants, dishes: seedDishes, combos: seedCombos });
+    // Empty, not the bundled samples: every launch showed made-up restaurants
+    // for the moment before the real ones arrived.
+  }>({ restaurants: [], dishes: [], combos: [] });
 
   /**
    * Turn a stored token back into a session.
@@ -779,8 +844,19 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           // app often showed "No address yet" and lost issued coupons.
           void loadAuthedData();
         })
-        .catch(async () => {
+        .catch(async (error: unknown) => {
           if (cancelled) return;
+          /*
+           * Only the server saying "no" ends a session. Opening the app with
+           * no signal used to count as one, and signed the customer out.
+           */
+          const refused =
+            error instanceof ApiError && [401, 403, 404].includes(error.status) && !error.transient;
+          if (!refused) {
+            setToken(stored);
+            void loadAuthedData();
+            return;
+          }
           setAuthToken(null);
           // The session token lasts a week; a remembered phone outlasts it.
           const back = await viaRememberedDevice();
@@ -914,7 +990,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     let cancelled = false;
 
     loadCatalogue(catalogueCoordinates, dishesOnScreen.current)
-      .then(({ restaurants, dishes }) => {
+      .then(({ restaurants, dishes, unread }) => {
         if (cancelled) return;
         hasLiveCatalogue.current = true;
         if (restaurants.length === 0) {
@@ -960,7 +1036,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
            * shown to someone whose only mistake was leaving the app open.
            */
           const usable = current.filter(
-            (line) => liveRestaurants.has(line.restaurantId) && liveDishes.has(line.dishId)
+            (line) =>
+              liveRestaurants.has(line.restaurantId) &&
+              // A menu that failed to load says nothing about what is on it.
+              (liveDishes.has(line.dishId) || unread.has(line.restaurantId))
           );
           return usable.length === current.length ? current : usable;
         });
@@ -980,12 +1059,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         setDataSource("api");
       });
 
-    // A stored token means the customer was already signed in before this load.
-    const restored = getAuthToken();
-    if (restored && !token) {
-      setToken(restored);
-      loadAuthedData();
-    }
+    // Opened with no signal: the account is read once there is one again.
+    if (token && !authUser) void loadAuthedData();
 
     // Asked before the stored session is read back, this gets only the public
     // coupons; arriving after it, it would wipe the ones issued to this
@@ -1085,24 +1160,34 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
    * customer quoted one figure and billed another. The line follows the menu.
    *
    * Only the price moves. Quantity, portion and extras are the customer's
-   * choices and are left alone, and a dish that has left the menu keeps its
-   * last known price rather than dropping to zero.
+   * choices and are left alone - and counted: this used to set every line to
+   * the dish's plain price, so a Family Pack with extra cheese showed the cost
+   * of a Regular. A dish that has left the menu keeps its last known price
+   * rather than dropping to zero.
    */
   useEffect(() => {
     if (!cartReady || lines.length === 0) return;
     setLines((current) => {
       let changed = false;
       const next = current.map((line) => {
-        const dish = catalogue.dishes.find((d) => d.id === line.dishId);
-        if (!dish || dish.price === line.unitPrice) return line;
+        const price = currentPrice(line, catalogue.dishes.find((d) => d.id === line.dishId));
+        if (price === null || price === line.unitPrice) return line;
         changed = true;
-        return { ...line, unitPrice: dish.price };
+        return { ...line, unitPrice: price };
       });
       return changed ? next : current;
     });
   }, [catalogue.dishes, cartReady, lines.length]);
 
   const cartRestaurantId = lines[0]?.restaurantId ?? null;
+
+  // A coupon and the wallet switch belong to a basket. Emptied one item at a
+  // time, it left both behind for whatever was ordered next.
+  useEffect(() => {
+    if (!cartReady || cartRestaurantId) return;
+    setAppliedOffer(null);
+    setUseWallet(false);
+  }, [cartReady, cartRestaurantId]);
 
   /*
    * The coupons this cart can use: ones for every restaurant, plus ones made
@@ -1150,6 +1235,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     [couponList]
   );
 
+  const myCoupons = useMemo(() => couponList.filter((offer) => offer.issuedToYou), [couponList]);
+
   const addLine = useCallback<StoreValue["addLine"]>((dish, options) => {
     const extras = options?.extras ?? [];
     const unitPrice =
@@ -1157,14 +1244,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       extras.reduce((sum, extra) => sum + extra.price, 0);
     const key = lineKey(dish.id, options?.portionName, extras);
 
-    let replacedCart = false;
+    // Read from the basket itself. It used to be set inside the update below,
+    // which React may run after this function has already answered "false".
+    const before = linesNow.current;
+    const replacedCart = before.length > 0 && before[0].restaurantId !== dish.restaurantId;
     setLines((current) => {
       // A cart holds one restaurant at a time — mixing them can't be delivered
       // as a single order, so adding from another kitchen starts fresh.
       const differentRestaurant =
         current.length > 0 && current[0].restaurantId !== dish.restaurantId;
       if (differentRestaurant) {
-        replacedCart = true;
         return [
           {
             key,
@@ -1216,6 +1305,54 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     );
   }, []);
 
+  const reorder = useCallback<StoreValue["reorder"]>(
+    (order) => {
+      const restaurant = catalogue.restaurants.find((r) => r.id === order.restaurantId);
+      const name = restaurant?.name ?? order.restaurantInfo?.name ?? "This restaurant";
+      if (!restaurant) {
+        return { added: 0, missing: [], problem: `${name} does not deliver to your address right now.` };
+      }
+      if (restaurant.isOpen === false) {
+        return { added: 0, missing: [], problem: `${name} is closed right now. Please try again later.` };
+      }
+
+      const missing: string[] = [];
+      let added = 0;
+      for (const line of order.lines) {
+        const dish = catalogue.dishes.find((d) => d.id === line.dishId);
+        if (!dish) {
+          missing.push(line.name);
+          continue;
+        }
+        const chosen = line.choices ?? [
+          ...(line.portion ? [{ id: line.portion.optionId, name: line.portionName ?? "" }] : []),
+          ...line.extras,
+        ];
+        const wasChosen = (option: { id: string; name: string }) =>
+          chosen.some((c) => c.id === option.id || c.name === option.name);
+        const portion =
+          dish.portions?.find(wasChosen) ??
+          dish.portions?.find((p) => p.isDefault) ??
+          dish.portions?.[0];
+        for (let i = 0; i < line.quantity; i += 1) {
+          addLine(dish, {
+            portionName: portion?.name,
+            portion: portion?.groupId
+              ? { groupId: portion.groupId, optionId: portion.id }
+              : undefined,
+            unitPrice: portion?.price,
+            extras: (dish.extras ?? []).filter(wasChosen),
+          });
+        }
+        added += line.quantity;
+      }
+      return added > 0
+        ? { added, missing }
+        : { added, missing, problem: `These dishes are no longer on ${name}'s menu.` };
+    },
+    [catalogue, addLine]
+  );
+
   const clearCart = useCallback(() => {
     setLines([]);
     setAppliedOffer(null);
@@ -1223,20 +1360,78 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setUseWallet(false);
   }, []);
 
-  const toggleFavourite = useCallback((restaurantId: string) => {
-    setFavourites((current) =>
-      current.includes(restaurantId)
-        ? current.filter((id) => id !== restaurantId)
-        : [...current, restaurantId]
+  /** Whose favourites these are; null while nobody is known to be signed in. */
+  const favouritesKey = token && authUser?.phone ? FAVOURITES_KEY + authUser.phone : null;
+
+  // Kept on the phone. They lived in memory only, so every heart was empty
+  // again the next time the app was opened.
+  useEffect(() => {
+    if (!favouritesKey) return;
+    let cancelled = false;
+    AsyncStorage.getItem(favouritesKey)
+      .then((raw) => {
+        const saved: unknown = raw ? JSON.parse(raw) : [];
+        if (!cancelled && Array.isArray(saved)) setFavourites(saved.map(String));
+      })
+      .catch(() => {
+        /* unreadable: start with none */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [favouritesKey]);
+
+  const toggleFavourite = useCallback(
+    (restaurantId: string) => {
+      const next = favourites.includes(restaurantId)
+        ? favourites.filter((id) => id !== restaurantId)
+        : [...favourites, restaurantId];
+      setFavourites(next);
+      if (favouritesKey) {
+        AsyncStorage.setItem(favouritesKey, JSON.stringify(next)).catch(() => {});
+      }
+    },
+    [favourites, favouritesKey]
+  );
+
+
+  const showWallet = useCallback((res: Awaited<ReturnType<typeof api.wallet>>) => {
+    setWallet({
+      balance: res.data.wallet.balance,
+      minTransfer: res.data.wallet.minTransfer,
+      heldAmount: res.data.wallet.heldAmount ?? 0,
+      spendable: res.data.wallet.spendable ?? res.data.wallet.balance,
+      userBalance: res.data.wallet.userBalance ?? res.data.wallet.balance,
+      adminBalance: res.data.wallet.adminBalance ?? 0,
+      adminCredits: res.data.wallet.adminCredits ?? [],
+    });
+    setWalletTransactions(
+      res.data.transactions.map((txn) => ({
+        id: txn.id,
+        title: txn.title,
+        amount: txn.amount,
+        at: txn.at,
+      }))
     );
   }, []);
 
+  /** After an order takes money from the wallet, or a cancelled one returns it. */
+  const refreshWallet = useCallback(() => {
+    void api.wallet().then(showWallet).catch(() => {});
+  }, [showWallet]);
 
   /** Pulls everything that only exists for a signed-in customer. */
   const loadAuthedData = useCallback(async () => {
+    // Whoever this is for. An answer that lands after they have signed out
+    // must not put their orders on the next person's screen.
+    const askedWith = getAuthToken();
+    // A payment whose confirmation never got through; the orders read below
+    // then include the one it paid for.
+    await resendReceipt();
     const settle = async <T,>(work: Promise<T>, onOk: (value: T) => void) => {
       try {
-        onOk(await work);
+        const value = await work;
+        if (getAuthToken() === askedWith) onOk(value);
       } catch {
         // One failing section must not blank the others.
       }
@@ -1245,29 +1440,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     await Promise.all([
       // The name and contact details, so an edit on the profile screen - or
       // one made by support - shows up without signing out and back in.
-      settle(api.me(), (user) => setAuthUser(toAuthUser(user))),
+      settle(api.me(), (user) => {
+        setAuthUser(toAuthUser(user));
+        // Cash can be switched on for an account while its app is open.
+        setCodEnabled(user?.codEnabled === true);
+      }),
       // Again with the session, so coupons issued to this customer are listed.
       settle(api.coupons(), setCouponList),
-      settle(api.wallet(), (res) => {
-        setWallet({
-          balance: res.data.wallet.balance,
-          minTransfer: res.data.wallet.minTransfer,
-          heldAmount: res.data.wallet.heldAmount ?? 0,
-          spendable:
-            res.data.wallet.spendable ?? res.data.wallet.balance,
-          userBalance: res.data.wallet.userBalance ?? res.data.wallet.balance,
-          adminBalance: res.data.wallet.adminBalance ?? 0,
-          adminCredits: res.data.wallet.adminCredits ?? [],
-        });
-        setWalletTransactions(
-          res.data.transactions.map((txn) => ({
-            id: txn.id,
-            title: txn.title,
-            amount: txn.amount,
-            at: txn.at,
-          }))
-        );
-      }),
+      settle(api.wallet(), showWallet),
       settle(api.membership(), (res) => setMembershipInfo(res.data.membership)),
       settle(api.addresses(), setSavedAddresses),
       settle(api.myRefunds(), (res) => {
@@ -1281,7 +1461,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         setOrdersLoaded(true);
       }),
     ]);
-  }, []);
+  }, [showWallet]);
 
   const afterAuth = useCallback(
     async (result: { token: string; data: { user: unknown } }) => {
@@ -1424,7 +1604,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     // Coupons issued to the last customer are theirs, not this phone's.
     setCouponList((list) => list.filter((offer) => !offer.issuedToYou));
     setSavedAddresses([]);
+    setPickedAddress(false);
     setRefundSummary(null);
+    // The last customer's history, refunds and hearts stayed on screen for
+    // whoever signed in next, until the server's answer replaced them.
+    setRefundRequests([]);
+    setOrders([]);
+    setOrdersLoaded(false);
+    setFavourites([]);
+    setOrderNotes("");
+    setUseWallet(false);
     /*
      * The basket goes too. It is kept on the device, so leaving it behind
      * would hand the next person to sign in on this phone the last one's
@@ -1608,6 +1797,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           }
         : {
             ...seedCustomer,
+            name: FALLBACK_NAME,
+            email: "",
+            phone: "",
+            verified: false,
             // Signed out there is nothing to count, so nothing is claimed.
             walletBalance: 0,
             reditoeMoney: 0,
@@ -1704,6 +1897,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         setLines([]);
         setAppliedOffer(null);
         setOrderNotes("");
+        setUseWallet(false);
       }
       return order;
     },
@@ -1738,7 +1932,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     // Signed in: the customer's own book, even when it is empty. Falling back
     // to the samples here showed strangers' addresses, and deleting one sent
     // an id the server has never seen ("Address not found").
-    if (!token) return seedAddresses;
+    // Nobody's address, rather than the sample one every launch began with.
+    if (!token) return [];
     return savedAddresses.map((a) => {
       const type =
         a.label === "Office" || a.label === "Work"
@@ -1782,7 +1977,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
    */
   useEffect(() => {
     if (!token) return;
-    void registerForPush();
+    // Unless the customer switched them off on this phone.
+    void pushSwitchedOn().then((on) => {
+      if (on) void registerForPush();
+    });
   }, [token]);
 
   const destination = useMemo(() => {
@@ -1796,14 +1994,18 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       };
     }
     const entry = addressBook.find((a) => a.id === selectedAddressId) ?? addressBook[0];
+    // Still being read: "No address yet" would be a guess.
+    if (!entry && !ordersLoaded) {
+      return { label: "your address", line: "", city: "", latitude: undefined, longitude: undefined };
+    }
     return {
       label: entry?.label ?? "No address yet",
-      line: entry?.line ?? "Tap Change to add where to deliver",
+      line: entry?.line ?? "Add where you want your food delivered",
       city: entry?.city ?? "",
       latitude: entry?.latitude,
       longitude: entry?.longitude,
     };
-  }, [usingHere, here, addressBook, selectedAddressId]);
+  }, [usingHere, here, addressBook, selectedAddressId, ordersLoaded]);
 
   const requestRefund = useCallback<StoreValue["requestRefund"]>(async (input) => {
     try {
@@ -1866,20 +2068,21 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     (o) => o.status !== "Delivered" && o.status !== "Cancelled" && o.status !== "Refunded"
   );
 
-  useEffect(() => {
-    if (token === null || !hasLiveOrder) return;
-    let cancelled = false;
-    const POLL_MS = 10 * 1000;
-
-    const pull = () => {
+  const refreshOrders = useCallback(async () => {
       const askedAt = Date.now();
-      api
+      const askedWith = getAuthToken();
+      if (!askedWith) return;
+      await api
         .myOrders()
         .then((rows) => {
-          if (cancelled) return;
+          if (getAuthToken() !== askedWith) return;
+          setOrdersLoaded(true);
           const fresh = new Map(rows.map((row) => [String(row.id), row]));
           setOrders((current) => {
-            let changed = false;
+            // Orders placed from another phone, or on the web.
+            const known = new Set(current.map((o) => o.id));
+            const added = rows.filter((row) => !known.has(String(row.id))).map(toPlacedOrder);
+            let changed = added.length > 0;
             const next = current.map((o) => {
               const row = fresh.get(o.id);
               if (!row?.status) return o;
@@ -1887,7 +2090,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
               // answer was asked about; taking it would wind the status back.
               if ((statusSyncedAt.current.get(o.id) ?? 0) > askedAt) return o;
               const info = o.restaurantInfo?.name ? o.restaurantInfo : restaurantInfoFrom(row);
+              const reachedAt = stagesReached(row);
               if (
+                Object.keys(reachedAt).length === Object.keys(o.reachedAt ?? {}).length &&
                 row.status === o.status &&
                 row.canCancel === o.canCancel &&
                 row.canRequestRefund === o.canRequestRefund &&
@@ -1902,29 +2107,37 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
                 canCancel: row.canCancel,
                 canRequestRefund: row.canRequestRefund,
                 restaurantInfo: info,
+                reachedAt,
+                deliveredAt: reachedAt.Delivered,
               };
             });
-            return changed ? next : current;
+            if (!changed) return current;
+            return added.length === 0
+              ? next
+              : [...added, ...next].sort((a, b) => b.placedAt.localeCompare(a.placedAt));
           });
         })
         .catch(() => {
           /* keep what is showing; the next poll is soon */
         });
-    };
+  }, []);
+
+  useEffect(() => {
+    if (token === null || !hasLiveOrder) return;
+    const POLL_MS = 10 * 1000;
 
     const subscription = AppState.addEventListener("change", (next) => {
-      if (next === "active") pull();
+      if (next === "active") void refreshOrders();
     });
     const timer = setInterval(() => {
-      if (AppState.currentState === "active") pull();
+      if (AppState.currentState === "active") void refreshOrders();
     }, POLL_MS);
 
     return () => {
-      cancelled = true;
       subscription.remove();
       clearInterval(timer);
     };
-  }, [token, hasLiveOrder]);
+  }, [token, hasLiveOrder, refreshOrders]);
 
   const cancelOrder = useCallback<StoreValue["cancelOrder"]>(async (orderId, reason) => {
     await api.cancelOrder(orderId, reason);
@@ -1933,22 +2146,43 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setOrders((current) =>
       current.map((o) =>
         o.id === orderId
-          ? { ...o, status: "Cancelled", canCancel: false, canRequestRefund: undefined }
+          ? {
+              ...o,
+              status: "Cancelled",
+              canCancel: false,
+              canRequestRefund: undefined,
+              reachedAt: { ...o.reachedAt, Cancelled: new Date().toISOString() },
+            }
           : o
       )
     );
-  }, []);
+    // Reditoe Money it used is already back, and a paid order raised a refund.
+    refreshWallet();
+    void api
+      .myRefunds()
+      .then((res) => {
+        setRefundSummary(res.summary);
+        setRefundRequests(res.refunds);
+      })
+      .catch(() => {});
+  }, [refreshWallet]);
 
   /** Accept a deferred order once its payment has gone through. */
-  const commitPlacedOrder = useCallback<StoreValue["commitPlacedOrder"]>((order) => {
+  const commitPlacedOrder = useCallback<StoreValue["commitPlacedOrder"]>((placed) => {
+    // Written as waiting for a payment, which has now been made.
+    const order =
+      placed.status === "Payment Pending"
+        ? { ...placed, status: "Waiting for Confirmation", canCancel: true }
+        : placed;
     setOrders((current) =>
       current.some((o) => o.id === order.id) ? current : [order, ...current]
     );
+    refreshWallet();
     setLines([]);
     setAppliedOffer(null);
     setOrderNotes("");
     setUseWallet(false);
-  }, []);
+  }, [refreshWallet]);
 
   const value = useMemo<StoreValue>(
     () => ({
@@ -1961,6 +2195,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       refreshOffers,
       restaurantOffers,
       publicOffers,
+      myCoupons,
       totals,
       addLine,
       setQuantity,
@@ -1970,6 +2205,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setUseWallet,
       billStatus,
       refreshBill: () => setBillNonce((n) => n + 1),
+      reorder,
+      refreshOrders,
       addresses: addressBook,
       selectedAddressId,
       selectAddress,
@@ -2026,13 +2263,18 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
        * Signed out counts as first-time: they have placed no order with this
        * app, and the welcome offers are exactly what should greet them.
        */
+      ordersLoaded,
       isFirstTimeCustomer: token === null || (ordersLoaded && orders.length === 0),
       banners,
       foodCategories,
       selectedCategory,
       setSelectedCategory,
       // The filtered list when a category is chosen, the whole list otherwise.
-      visibleRestaurants: categoryRestaurants ?? catalogue.restaurants,
+      // The filtered answer says which; the catalogue's copy knows their menus.
+      visibleRestaurants:
+        categoryRestaurants?.map(
+          (entry) => catalogue.restaurants.find((r) => r.id === entry.id) ?? entry
+        ) ?? catalogue.restaurants,
       dishes: catalogue.dishes,
       restaurantById: (id: string) =>
         catalogue.restaurants.find((r) => r.id === id),
@@ -2058,9 +2300,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       refreshOffers,
       restaurantOffers,
       publicOffers,
+      myCoupons,
       totals,
       useWallet,
       billStatus,
+      reorder,
+      refreshOrders,
       addLine,
       setQuantity,
       clearCart,

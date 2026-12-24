@@ -1,5 +1,6 @@
 import React from "react";
-import { Alert, ScrollView, TextInput, View } from "react-native";
+import { TextInput, View } from "react-native";
+import { Alert } from "@/lib/alert";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Button, Card, Divider, Toggle, Txt, colors } from "@/components/ui";
 import { ScreenHeader } from "@/components/screen-header";
@@ -66,11 +67,17 @@ export default function OrderSettings() {
   }, [vendor.prepMinutes, vendor.packagingFee]);
 
   const save = async () => {
+    const minutes = Number(prep);
+    if (!(minutes >= 5 && minutes <= 180)) {
+      Alert.alert("Check the preparation time", "Enter between 5 and 180 minutes.");
+      return;
+    }
     setSaving(true);
     try {
       await api.patch("/vendor/restaurant", {
-        ...(prep ? { currentPrepTimeMinutes: Number(prep) } : {}),
-        ...(packing ? { dailyPackagingFee: Number(packing) } : {}),
+        currentPrepTimeMinutes: minutes,
+        // Cleared means no charge, not "leave the old one on".
+        dailyPackagingFee: Number(packing) || 0,
       });
       await refresh();
       Alert.alert("Saved", "Your order settings have been updated.");
@@ -96,7 +103,12 @@ export default function OrderSettings() {
                 Turn this off to stop new orders reaching your kitchen.
               </Txt>
             </View>
-            <Toggle value={storeOpen} onValueChange={(open) => setStoreOpen(open)} />
+            <Toggle value={storeOpen} onValueChange={(open) =>
+                // With the preparation time already on file, not a guess.
+                setStoreOpen(open, Number(prep) || vendor.prepMinutes || undefined)
+              }
+              accessibilityLabel="Accepting orders"
+            />
           </View>
           <Divider />
           <NumberRow

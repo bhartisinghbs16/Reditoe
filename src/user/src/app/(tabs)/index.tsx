@@ -1,5 +1,6 @@
 import React from "react";
 import {
+  ActivityIndicator,
   AppState,
   Image,
   Modal,
@@ -470,7 +471,7 @@ function PromoCarousel() {
                   </Txt>
                 </View>
                 <Txt size="tiny" weight="bold" tone="white" className="mt-0.5">
-                  ON ORDERS ABOVE {currency(offer.minOrder)}
+                  {offer.minOrder > 0 ? `ON ORDERS ABOVE ${currency(offer.minOrder)}` : "ON ANY ORDER"}
                 </Txt>
 
                 <View className="mt-3 flex-row items-center gap-2">
@@ -770,12 +771,16 @@ const LOGO_ASPECT = 818 / 395;
 export default function HomeScreen() {
   const router = useRouter();
   const {
+    addresses,
+    selectedAddressId,
     itemCount,
+    destination,
     popularDishes,
     visibleRestaurants: restaurants,
     selectedCategory,
     setSelectedCategory,
     apiError,
+    dataSource,
     reloadCatalogue,
   } = useStore();
   const popular = popularDishes();
@@ -850,6 +855,33 @@ export default function HomeScreen() {
                 </Txt>
               </Pressable>
             </Card>
+          ) : restaurants.length === 0 && dataSource !== "api" ? (
+            <View className="items-center py-10" accessibilityLabel="Loading restaurants">
+              <ActivityIndicator size="large" color={colors.brand[600]} />
+            </View>
+          ) : restaurants.length === 0 && destination.latitude == null ? (
+            /* Restaurants are listed by distance, so without a place there is
+               nothing to list - which is not the same as nobody delivering. */
+            <Card className="mx-4 items-center p-6">
+              <Ionicons name="location-outline" size={30} color={colors.brand[600]} />
+              <Txt weight="bold" className="mt-2.5">
+                {addresses.length > 0 ? "We can't place this address" : "Where should we deliver?"}
+              </Txt>
+              <Txt size="tiny" tone="muted" className="mt-1 text-center">
+                {addresses.length > 0
+                  ? "Set its location to see the restaurants that deliver to you."
+                  : "Add your address to see the restaurants that deliver to you."}
+              </Txt>
+              <Pressable
+                onPress={() => router.push(addresses.length > 0 ? `/address/new?id=${selectedAddressId}` : "/address/new")}
+                accessibilityRole="button"
+                className="mt-3 rounded-lg bg-brand-600 px-4 py-2 active:opacity-80"
+              >
+                <Txt size="tiny" weight="bold" tone="white">
+                  {addresses.length > 0 ? "Set location" : "Add delivery address"}
+                </Txt>
+              </Pressable>
+            </Card>
           ) : restaurants.length === 0 ? (
             <Card className="mx-4 items-center p-6">
               <Ionicons name="storefront-outline" size={30} color={colors.ink.faint} />
@@ -882,7 +914,11 @@ export default function HomeScreen() {
              */
             <View className="gap-3 px-4">
               {[...restaurants]
-                .sort((a, b) => b.rating - a.rating)
+                // Ones that can take an order now, then the best rated.
+                .sort(
+                  (a, b) =>
+                    Number(b.isOpen !== false) - Number(a.isOpen !== false) || b.rating - a.rating
+                )
                 .map((restaurant, index) => (
                   <RestaurantCard
                     key={restaurant.id}
@@ -897,7 +933,7 @@ export default function HomeScreen() {
 
         <TrustStrip />
 
-        <View className="mt-6">
+        {popular.length > 0 && <View className="mt-6">
           <SectionHead
             title="Popular Dishes"
             onAction={() => router.push("/search")}
@@ -912,7 +948,7 @@ export default function HomeScreen() {
               <DishCard key={dish.id} dish={dish} index={index} />
             ))}
           </ScrollView>
-        </View>
+        </View>}
 
       </ScrollView>
 

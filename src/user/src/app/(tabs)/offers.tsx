@@ -23,6 +23,7 @@ function CouponTicket({
   offer,
   applied,
   short = 0,
+  note,
   onApply,
   onRemove,
 }: {
@@ -30,6 +31,8 @@ function CouponTicket({
   applied: boolean;
   /** Rupees still to add before it can be used; 0 when it can be. */
   short?: number;
+  /** Why it cannot be used on this order, when that is not the amount. */
+  note?: string;
   onApply: () => void;
   onRemove: () => void;
 }) {
@@ -93,7 +96,6 @@ function CouponTicket({
                 {offer.code}
               </Txt>
             </Txt>
-            <Ionicons name="copy-outline" size={12} color={colors.ink.faint} />
           </View>
 
           <Txt size="micro" tone="muted" className="mt-1.5">
@@ -102,7 +104,7 @@ function CouponTicket({
               offer.kind === "percent" && offer.maxDiscount
                 ? `up to ${currency(offer.maxDiscount)} off`
                 : null,
-              `valid till ${date(offer.expiresOn)}`,
+              offer.expiresOn ? `valid till ${date(offer.expiresOn)}` : null,
             ]
               .filter(Boolean)
               .join(" · ")}
@@ -111,23 +113,27 @@ function CouponTicket({
             <Txt size="tiny" weight="bold" tone="brand" className="mt-1">
               Add {currencyExact(short)} more to use this
             </Txt>
+          ) : note ? (
+            <Txt size="tiny" weight="bold" tone="brand" className="mt-1">
+              {note}
+            </Txt>
           ) : null}
         </View>
 
         <Pressable
           onPress={applied ? onRemove : onApply}
-          disabled={short > 0 && !applied}
+          disabled={(short > 0 || Boolean(note)) && !applied}
           accessibilityLabel={`${applied ? "Remove" : "Apply"} ${offer.code}`}
           className={`h-9 items-center justify-center rounded-tile border px-4 active:opacity-70 ${
             applied
               ? "border-leaf-600 bg-leaf-50"
-              : short > 0
+              : short > 0 || note
                 ? "border-line bg-white opacity-50"
                 : "border-brand-500 bg-white"
           }`}
         >
-          <Txt size="sm" weight="bold" tone={applied ? "ok" : short > 0 ? "muted" : "brand"}>
-            {applied ? "Applied" : "Apply"}
+          <Txt size="sm" weight="bold" tone={applied ? "ok" : short > 0 || note ? "muted" : "brand"}>
+            {applied ? "Remove" : "Apply"}
           </Txt>
         </Pressable>
       </View>
@@ -137,18 +143,35 @@ function CouponTicket({
 
 export default function OffersScreen() {
   const router = useRouter();
-  const { applyOffer, appliedOffer, itemCount, lockedOffers, offers, refreshOffers } = useStore();
+  const { applyOffer, appliedOffer, itemCount, lockedOffers, myCoupons, offers, refreshOffers } = useStore();
   // Which screen opened this one, when it was not the tab bar.
-  const { from } = useLocalSearchParams<{ from?: string }>();
+  const { from, show } = useLocalSearchParams<{ from?: string; show?: string }>();
+  /** "My Coupons": only the ones issued to this customer, usable now or not. */
+  const [mine, setMine] = React.useState(show === "mine");
+  React.useEffect(() => {
+    if (show !== "mine") return;
+    setMine(true);
+    router.setParams({ show: "" });
+  }, [show, router]);
   const [group, setGroup] = React.useState<string>("all");
   const [code, setCode] = React.useState("");
   const [codeProblem, setCodeProblem] = React.useState<string | null>(null);
 
   useFocusEffect(refreshOffers);
+  // Leaving puts the full list back, so the Offers tab never reopens on "My Coupons".
+  useFocusEffect(React.useCallback(() => () => setMine(false), []));
 
-  const inGroup = (offer: Offer) => group === "all" || offer.group === group;
+  // Only the groups there is something in; four of the six could never have any.
+  const present = new Set([...offers, ...lockedOffers.map((e) => e.offer)].map((o) => o.group));
+  const groups = offerGroups.filter((entry) => entry.id === "all" || present.has(entry.id));
+  const inGroup = (offer: Offer) =>
+    mine
+      ? offer.issuedToYou === true
+      : group === "all" || !present.has(group as Offer["group"]) || offer.group === group;
   const shown = offers.filter(inGroup);
   const locked = lockedOffers.filter((entry) => inGroup(entry.offer));
+  const listed = new Set([...shown, ...locked.map((e) => e.offer)].map((o) => o.id));
+  const elsewhere = mine ? myCoupons.filter((offer) => !listed.has(offer.id)) : [];
 
   const apply = (offer: Offer) => {
     applyOffer(offer);
@@ -188,7 +211,11 @@ export default function OffersScreen() {
             Save more on every order
           </Txt>
         </View>
-        <HeaderAction icon="ticket-outline" label="My Coupons" />
+        <HeaderAction
+          icon="ticket-outline"
+          label={mine ? "All Offers" : "My Coupons"}
+          onPress={() => setMine((on) => !on)}
+        />
       </View>
 
       <ScrollView
@@ -231,13 +258,13 @@ export default function OffersScreen() {
         ) : null}
 
         {/* Categories */}
-        <Card className="mx-4 mt-4 px-1 py-3">
+        {!mine && groups.length > 2 && <Card className="mx-4 mt-4 px-1 py-3">
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
             contentContainerClassName="gap-1 px-2"
           >
-            {offerGroups.map((entry) => {
+            {groups.map((entry) => {
               const active = group === entry.id;
               return (
                 <Pressable
@@ -263,18 +290,20 @@ export default function OffersScreen() {
               );
             })}
           </ScrollView>
-        </Card>
+        </Card>}
 
         {/* Coupons */}
         <SectionHead
-          title="Offers for this order"
-          onAction={() => setGroup("all")}
+          title={mine ? "Coupons issued to you" : "Offers for this order"}
+          onAction={!mine && group !== "all" ? () => setGroup("all") : undefined}
           className="mb-3 mt-6 px-4"
         />
 
-        {shown.length === 0 && locked.length === 0 && (
+        {shown.length === 0 && locked.length === 0 && elsewhere.length === 0 && (
           <Txt size="sm" tone="muted" className="mx-4 mb-2">
-            {itemCount > 0
+            {mine
+              ? "No coupons have been issued to you yet. When Reditoe or a restaurant gives you one, it appears here."
+              : itemCount > 0
               ? "No offers apply to this order yet. Offers for this restaurant, and coupons issued to you, appear here when the order qualifies."
               : "Add a dish to your cart to see the offers you can use on that order."}
           </Txt>
@@ -298,6 +327,21 @@ export default function OffersScreen() {
             applied={appliedOffer?.id === offer.id}
             onApply={() => apply(offer)}
             onRemove={() => applyOffer(null)}
+          />
+        ))}
+
+        {elsewhere.map((offer) => (
+          <CouponTicket
+            key={offer.id}
+            offer={offer}
+            applied={false}
+            note={
+              itemCount === 0
+                ? "Add a dish to your cart to use this"
+                : "Not for the restaurant in your cart"
+            }
+            onApply={() => {}}
+            onRemove={() => {}}
           />
         ))}
 

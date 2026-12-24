@@ -1,6 +1,7 @@
 import React from "react";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { Alert, Modal, Pressable, ScrollView, View } from "react-native";
+import { Modal, Pressable, ScrollView, View } from "react-native";
+import { Alert } from "@/lib/alert";
 import { Ionicons } from "@expo/vector-icons";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -185,7 +186,6 @@ function OfferCard({
 
           <View className="flex-row flex-wrap gap-y-2">
             <Term icon="calendar-outline" label={offer.validityLabel} value={offer.validity} />
-            <Term icon="time-outline" label="Time" value={offer.time} />
             <Term icon="person-outline" label="Min. Order" value={currency(offer.minOrder)} />
           </View>
         </View>
@@ -283,9 +283,14 @@ function Performance() {
         </Txt>
       </View>
 
+      {ranked.length === 0 && (
+        <Txt size="tiny" tone="muted" className="px-3.5 py-6 text-center">
+          Create an offer to see how it performs.
+        </Txt>
+      )}
       {ranked.map((offer, index) => (
         <View
-          key={offer.code}
+          key={offer.id}
           className={`flex-row items-center gap-2 px-3.5 py-2.5 ${
             index === ranked.length - 1 ? "" : "border-b border-line"
           }`}
@@ -512,7 +517,7 @@ export default function Offers() {
             tint="green"
             label="Total Coupons Used"
             value={String(offerStats.couponsUsed)}
-            footnote="This Month"
+            footnote="All time"
             filled
             compact
             className="flex-1"
@@ -522,7 +527,7 @@ export default function Offers() {
             tint="amber"
             label="Discount Given"
             value={money(offerStats.discountGiven)}
-            footnote="This Month"
+            footnote="All time"
             filled
             compact
             className="flex-1"
@@ -532,7 +537,7 @@ export default function Offers() {
             tint="blue"
             label="Revenue from Offers"
             value={money(offerStats.revenueFromOffers)}
-            footnote="This Month"
+            footnote="All time"
             filled
             compact
             className="flex-1"

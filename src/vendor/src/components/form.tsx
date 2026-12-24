@@ -375,6 +375,8 @@ export function CheckRow({
   return (
     <Pressable
       onPress={onToggle}
+      accessibilityRole="checkbox"
+      accessibilityState={{ checked: Boolean(checked) }}
       className="flex-row items-center gap-2.5 py-2 active:opacity-70"
     >
       <View
@@ -388,11 +390,10 @@ export function CheckRow({
       </View>
       {icon && <Ionicons name={icon} size={16} color={colors.ink.muted} />}
       <View className="min-w-0 flex-1">
-        <Txt size="sm" numberOfLines={1}>
-          {label}
-        </Txt>
+        {/* In full: this is where a vendor agrees to the terms. */}
+        <Txt size="sm">{label}</Txt>
         {detail && (
-          <Txt size="tiny" tone="muted" numberOfLines={1}>
+          <Txt size="tiny" tone="muted">
             {detail}
           </Txt>
         )}

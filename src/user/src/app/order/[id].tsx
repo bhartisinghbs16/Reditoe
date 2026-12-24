@@ -1,5 +1,5 @@
 import React from "react";
-import { ActivityIndicator, Alert, Linking, Pressable, ScrollView, TextInput, View } from "react-native";
+import { ActivityIndicator, Linking, Pressable, ScrollView, TextInput, View } from "react-native";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -15,7 +15,7 @@ import {
   VegMark,
   colors,
 } from "@/components/ui";
-import { ScreenHeader, HeaderAction } from "@/components/screen-header";
+import { ScreenHeader, HeaderAction, useGoBack } from "@/components/screen-header";
 import { Photo } from "@/components/photo";
 import { photoUri } from "@/lib/images";
 import { accents, categoryTint } from "@/lib/theme";
@@ -25,6 +25,10 @@ import { addressTypeStyle } from "@/lib/data";
 import { LiveMap, type Coordinate } from "@/components/live-map";
 import { api } from "@/lib/api";
 import { useStore, type PlacedOrder } from "@/lib/store";
+import { Alert } from "@/lib/alert";
+import { isCash, paymentName } from "@/lib/payment-name";
+import { useReorder } from "@/lib/reorder";
+import { shareText } from "@/lib/share";
 import { KeyboardScroll } from "@/components/keyboard";
 
 /**
@@ -35,23 +39,24 @@ import { KeyboardScroll } from "@/components/keyboard";
  */
 
 const STAGES = [
-  { key: "Order Confirmed", label: "Confirmed", icon: "bag-check-outline" as const },
+  { key: "Order Confirmed", label: "Placed", icon: "bag-check-outline" as const },
   { key: "Processing", label: "Preparing", icon: "restaurant-outline" as const },
   { key: "OnWay", label: "On the way", icon: "bicycle-outline" as const },
   { key: "Delivered", label: "Delivered", icon: "checkmark-circle-outline" as const },
 ];
 
 const SUPPORT_TOPICS = [
-  { icon: "bag-remove-outline" as const, label: "Wrong item", accent: "red" as const },
-  { icon: "alert-circle-outline" as const, label: "Missing item", accent: "amber" as const },
-  { icon: "time-outline" as const, label: "Late delivery", accent: "blue" as const },
-  { icon: "help-circle-outline" as const, label: "Other issue", accent: "green" as const },
+  // `reason` is the matching one on the refund screen, where there is one.
+  { icon: "bag-remove-outline" as const, label: "Wrong item", accent: "red" as const, reason: "rr4" },
+  { icon: "alert-circle-outline" as const, label: "Missing item", accent: "amber" as const, reason: "rr3" },
+  { icon: "time-outline" as const, label: "Late delivery", accent: "blue" as const, reason: null },
+  { icon: "help-circle-outline" as const, label: "Other issue", accent: "green" as const, reason: null },
 ];
 
 export default function OrderDetailScreen() {
   const { id, placed } = useLocalSearchParams<{ id: string; placed?: string }>();
   const router = useRouter();
-  const { orders, reloadAuthedData } = useStore();
+  const { orders, ordersLoaded, reloadAuthedData } = useStore();
 
   // The server's copy: the status now, and - for an order placed a moment ago
   // - the restaurant's address and number, which the app's own copy lacks.
@@ -69,7 +74,7 @@ export default function OrderDetailScreen() {
         <ScreenHeader title="Order Details" />
         <EmptyState
           icon="receipt-outline"
-          title="Order not found"
+          title={ordersLoaded ? "Order not found" : "Loading your order…"}
           action="Back to orders"
           onAction={() => router.replace("/orders")}
         />
@@ -87,7 +92,10 @@ export default function OrderDetailScreen() {
  */
 function OrderDetail({ order, justPlaced }: { order: PlacedOrder; justPlaced: boolean }) {
   const router = useRouter();
-  const { addLine, addresses, cancelOrder, dishById, restaurantById } = useStore();
+  const { addresses, cancelOrder, restaurantById } = useStore();
+  const goBack = useGoBack();
+  const orderAgain = useReorder();
+  const reorder = () => orderAgain(order);
 
   /**
    * The live picture, on this screen rather than one tap away.
@@ -107,7 +115,7 @@ function OrderDetail({ order, justPlaced }: { order: PlacedOrder; justPlaced: bo
   }>({ route: [] });
   const [trackLoading, setTrackLoading] = React.useState(true);
 
-  const finished = order.status === "Delivered" || order.status === "Cancelled";
+  const finished = ["Delivered", "Cancelled", "Refunded"].includes(order.status);
 
   React.useEffect(() => {
     let stopped = false;
@@ -178,6 +186,25 @@ function OrderDetail({ order, justPlaced }: { order: PlacedOrder; justPlaced: bo
     }
   };
 
+  const shareInvoice = async () => {
+    if (!delivered) {
+      Alert.alert("Invoice not ready", "Your invoice is generated once the order has been delivered.");
+      return;
+    }
+    try {
+      const link = await api.invoiceLink(order.id);
+      await shareText(`Invoice for Reditoe order ${order.code}: ${link}`);
+    } catch (error) {
+      Alert.alert("Couldn't share the invoice", error instanceof Error ? error.message : "Please try again.");
+    }
+  };
+
+  /** A refund where the order can have one; otherwise a message to support. */
+  const report = (label: string, reason: string | null) =>
+    order.canRequestRefund && reason
+      ? router.push({ pathname: "/refunds", params: { orderId: order.id, reason } })
+      : router.push({ pathname: "/support", params: { subject: `${label} - order ${order.code}` } });
+
   /* The customer's rating of this order, and sending it. */
   const [rating, setRating] = React.useState(0);
   const [comment, setComment] = React.useState("");
@@ -199,6 +226,8 @@ function OrderDetail({ order, justPlaced }: { order: PlacedOrder; justPlaced: bo
       });
       setReviewed(true);
     } catch (error) {
+      // Reviewed on an earlier visit; one review per order is the rule.
+      if (error instanceof Error && /already reviewed/i.test(error.message)) setReviewed(true);
       Alert.alert(
         "Couldn't send",
         error instanceof Error ? error.message : "Please try again."
@@ -216,13 +245,16 @@ function OrderDetail({ order, justPlaced }: { order: PlacedOrder; justPlaced: bo
   const canCancelNow =
     order.canCancel ??
     ["Waiting for Confirmation", "Payment Pending"].includes(order.status);
-  const paidOnline = order.paymentMethod !== "" && order.paymentMethod.toLowerCase() !== "cod";
+  const paidByWallet = order.paymentMethod.toLowerCase() === "wallet";
+  const paidOnline = order.paymentMethod !== "" && !isCash(order.paymentMethod) && !paidByWallet;
 
   const confirmCancel = () =>
     Alert.alert(
       "Cancel this order?",
       paidOnline
         ? "The restaurant hasn't accepted it yet. A refund will be raised for what you paid."
+        : paidByWallet
+          ? "The restaurant hasn't accepted it yet. Your Reditoe Money will be returned to your wallet."
         : "The restaurant hasn't accepted it yet. This can't be undone.",
       [
         { text: "Keep order", style: "cancel" },
@@ -265,20 +297,8 @@ function OrderDetail({ order, justPlaced }: { order: PlacedOrder; justPlaced: bo
 
   const itemCount = order.lines.reduce((sum, l) => sum + l.quantity, 0);
 
-  const reorder = () => {
-    order.lines.forEach((line) => {
-      const dish = dishById(line.dishId);
-      if (!dish) return;
-      for (let i = 0; i < line.quantity; i++) {
-        addLine(dish, {
-          portionName: line.portionName,
-          unitPrice: line.unitPrice,
-          extras: [],
-        });
-      }
-    });
-    router.push("/cart");
-  };
+  const closedAt = order.reachedAt?.[order.status];
+  const waiting = ["Waiting for Confirmation", "Payment Pending"].includes(order.status);
 
   const statusCopy = delivered
     ? {
@@ -295,14 +315,28 @@ function OrderDetail({ order, justPlaced }: { order: PlacedOrder; justPlaced: bo
           title: order.status,
           detail:
             order.status === "Refunded"
-              ? "Your refund has been credited to the original payment method"
+              ? "Your refund has been processed"
               : "This order was cancelled",
-          stamp: `${order.status} on ${date(order.placedAt)}`,
+          stamp: closedAt
+            ? `${order.status} on ${date(closedAt)}, ${time(closedAt)}`
+            : `Ordered on ${date(order.placedAt)}`,
         }
       : {
           tone: "info" as const,
-          title: justPlaced ? "Order placed" : "On its way",
-          detail: `${restaurant?.name ?? "The kitchen"} is getting your order ready`,
+          title: waiting
+            ? "Order placed"
+            : order.status === "OnWay"
+              ? "On its way"
+              : order.status === "Ready"
+                ? "Ready for pickup"
+                : "Being prepared",
+          detail: waiting
+            ? `Waiting for ${restaurantName} to accept it`
+            : order.status === "OnWay"
+              ? "Your delivery partner is bringing it to you"
+              : order.status === "Ready"
+                ? "Your food is ready and waiting for the delivery partner"
+                : `${restaurantName} is getting your order ready`,
           stamp: `Arriving by ${time(order.etaAt)}`,
         };
 
@@ -310,7 +344,7 @@ function OrderDetail({ order, justPlaced }: { order: PlacedOrder; justPlaced: bo
     <SafeAreaView edges={["top"]} className="flex-1 bg-surface">
       <ScreenHeader
         title="Order Details"
-        onBack={() => (justPlaced ? router.replace("/orders") : router.back())}
+        onBack={() => (justPlaced ? router.replace("/orders") : goBack())}
         right={
           <HeaderAction
             icon="headset-outline"
@@ -347,7 +381,15 @@ function OrderDetail({ order, justPlaced }: { order: PlacedOrder; justPlaced: bo
               }`}
             >
               <Ionicons
-                name={delivered ? "checkmark" : cancelled ? "close" : "bicycle"}
+                name={
+                  delivered
+                    ? "checkmark"
+                    : cancelled
+                      ? "close"
+                      : order.status === "OnWay"
+                        ? "bicycle"
+                        : "restaurant"
+                }
                 size={21}
                 color="#ffffff"
               />
@@ -457,17 +499,31 @@ function OrderDetail({ order, justPlaced }: { order: PlacedOrder; justPlaced: bo
                   )}
                 </View>
 
-                {[
-                  { icon: "call" as const, label: "Call", url: `tel:${assignedRider.phone ?? ""}` },
-                  {
-                    icon: "chatbubble-ellipses" as const,
-                    label: "Chat",
-                    url: `sms:${assignedRider.phone ?? ""}`,
-                  },
-                ].map((action) => (
+                {/* Neither is offered once the order is finished: the chat is
+                    closed then, and the rider is on somebody else's order. */}
+                {(delivered
+                  ? []
+                  : [
+                      ...(assignedRider.phone
+                        ? [
+                            {
+                              icon: "call" as const,
+                              label: "Call",
+                              onPress: () => void Linking.openURL(`tel:${assignedRider.phone}`),
+                            },
+                          ]
+                        : []),
+                      {
+                        icon: "chatbubble-ellipses" as const,
+                        label: "Chat",
+                        onPress: () => router.push(`/chat/${order.id}`),
+                      },
+                    ]
+                ).map((action) => (
                   <View key={action.label} className="items-center gap-1">
                     <Pressable
-                      onPress={() => assignedRider.phone && Linking.openURL(action.url)}
+                      onPress={action.onPress}
+                      accessibilityLabel={`${action.label} your delivery partner`}
                       className="h-10 w-10 items-center justify-center rounded-full border border-line active:opacity-70"
                     >
                       <Ionicons name={action.icon} size={17} color={colors.ink.default} />
@@ -508,7 +564,7 @@ function OrderDetail({ order, justPlaced }: { order: PlacedOrder; justPlaced: bo
               restaurant={track.restaurant}
               destination={track.destination}
               route={track.route}
-              restaurantLabel={restaurant?.name ?? "Restaurant"}
+              restaurantLabel={restaurantName}
               destinationLabel="Your Location"
               loading={trackLoading}
               finished={finished}
@@ -519,7 +575,7 @@ function OrderDetail({ order, justPlaced }: { order: PlacedOrder; justPlaced: bo
             >
               <Ionicons name="locate" size={16} color={colors.brand[600]} />
               <Txt size="sm" weight="bold" tone="brand">
-                Live Tracking
+                {finished ? "View Route" : "Live Tracking"}
               </Txt>
             </Pressable>
           </Card>
@@ -535,12 +591,9 @@ function OrderDetail({ order, justPlaced }: { order: PlacedOrder; justPlaced: bo
               <IconTile icon={addressStyle.icon} tint={accents[addressStyle.accent]} size={44} />
               <View className="min-w-0 flex-1">
                 <View className="flex-row items-center gap-2">
+                  {/* "Change" was here: it opened the address book, which
+                      never moved an order already placed. */}
                   <Txt weight="bold">{address.label}</Txt>
-                  <Pressable onPress={() => router.push("/addresses")} hitSlop={8}>
-                    <Txt size="tiny" weight="bold" tone="brand">
-                      Change
-                    </Txt>
-                  </Pressable>
                 </View>
                 <Txt size="tiny" tone="soft" className="mt-0.5">
                   {address.line},
@@ -554,7 +607,6 @@ function OrderDetail({ order, justPlaced }: { order: PlacedOrder; justPlaced: bo
                   </Txt>
                 ) : null}
               </View>
-              <Ionicons name="chevron-forward" size={17} color={colors.ink.faint} />
             </View>
           </Card>
         )}
@@ -617,7 +669,8 @@ function OrderDetail({ order, justPlaced }: { order: PlacedOrder; justPlaced: bo
           <View className="min-w-0 flex-1">
             <Txt weight="bold">Payment Details</Txt>
             <Txt size="tiny" tone="muted" numberOfLines={1}>
-              Paid using {order.paymentDetail}
+              {isCash(order.paymentMethod) ? "" : "Paid using "}
+              {paymentName(order.paymentDetail || order.paymentMethod)}
             </Txt>
           </View>
           <View className="items-end">
@@ -625,8 +678,12 @@ function OrderDetail({ order, justPlaced }: { order: PlacedOrder; justPlaced: bo
             <Txt size="tiny" weight="semibold" tone={cancelled ? "info" : "ok"}>
               {order.status === "Refunded"
                 ? "Refunded"
-                : order.paymentMethod === "COD"
-                  ? "Pay on delivery"
+                : isCash(order.paymentMethod)
+                  ? delivered
+                    ? "Paid in cash"
+                    : cancelled
+                      ? "Nothing to pay"
+                      : "Pay on delivery"
                   : "Paid"}
             </Txt>
           </View>
@@ -642,11 +699,9 @@ function OrderDetail({ order, justPlaced }: { order: PlacedOrder; justPlaced: bo
             <Pressable
               key={action.label}
               onPress={() => {
-                if (action.label === "Report an Issue") {
-                  router.push("/refunds");
-                } else {
-                  openInvoice();
-                }
+                if (action.label === "Report an Issue") report("Issue", "rr5");
+                else if (action.label === "Share Invoice") void shareInvoice();
+                else void openInvoice();
               }}
               className="h-14 flex-1 items-center justify-center gap-1 rounded-card border border-brand-500 px-1 active:opacity-70"
             >
@@ -670,7 +725,7 @@ function OrderDetail({ order, justPlaced }: { order: PlacedOrder; justPlaced: bo
             {SUPPORT_TOPICS.map((topic) => (
               <Pressable
                 key={topic.label}
-                onPress={() => router.push("/refunds")}
+                onPress={() => report(topic.label, topic.reason)}
                 className="h-11 w-[48%] flex-row items-center justify-center gap-1.5 rounded-tile border border-line px-2 active:opacity-70"
               >
                 <Ionicons
