@@ -30,12 +30,12 @@ before(async () => {
   mongo = await MongoMemoryServer.create();
   await mongoose.connect(mongo.getUri('reditoe_rider_demo_test'));
   await User.create({
-    name: 'Demo Vendor', email: 'vendor9000003594@example.test', phone: '+919000003594',
+    name: 'Demo Vendor', email: 'vendor9219583594@example.test', phone: '+919219583594',
     password: 'not-used-anywhere-1A!', role: 'vendor', isVerified: true,
   });
-  await seedTestRestaurant({ latitude: 26.91, longitude: 80.942, vendor: '9000003594' }, { apply: true });
+  await seedTestRestaurant({ latitude: 26.91, longitude: 80.942, vendor: '9219583594' }, { apply: true });
   rider = await User.create({
-    name: 'Test Delivery Partner', email: 'rider@example.test', phone: '9000002900',
+    name: 'Test Delivery Partner', email: 'rider@example.test', phone: '8299272900',
     password: 'not-used-anywhere-1A!', role: 'rider', kycStatus: 'approved', riderId: 'RID-TEST2900',
     isOnline: false,
   });
@@ -46,7 +46,7 @@ after(async () => {
 });
 
 test('refuses while the partner is offline', async () => {
-  const res = await seedRiderDemoOrder({ rider: '9000002900' }, { apply: true });
+  const res = await seedRiderDemoOrder({ rider: '8299272900' }, { apply: true });
   assert.ok(res.problems.some((p) => /OFFLINE/.test(p)));
   assert.equal(await Order.countDocuments({ notes: DEMO_TAG }), 0);
 });
@@ -57,11 +57,11 @@ test('online partner near the kitchen is offered the order by the real dispatch'
     { $set: { isOnline: true, currentLocation: { type: 'Point', coordinates: [80.9425, 26.9105] } } }
   );
 
-  const dry = await seedRiderDemoOrder({ rider: '9000002900' });
+  const dry = await seedRiderDemoOrder({ rider: '8299272900' });
   assert.deepEqual(dry.problems, []);
   assert.equal(await Order.countDocuments({ notes: DEMO_TAG }), 0);
 
-  const done = await seedRiderDemoOrder({ rider: '9000002900' }, { apply: true });
+  const done = await seedRiderDemoOrder({ rider: '8299272900' }, { apply: true });
   assert.deepEqual(done.problems, []);
   assert.equal(done.order.status, 'Order Confirmed');
   assert.equal(done.order.deliveryFee, 45);
@@ -71,23 +71,23 @@ test('online partner near the kitchen is offered the order by the real dispatch'
   assert.equal(placed.radiusDispatch.state, 'running');
   assert.ok(placed.radiusDispatch.offeredTo.map(String).includes(String(rider._id)));
 
-  await seedRiderDemoOrder({ rider: '9000002900', remove: true }, { apply: true });
+  await seedRiderDemoOrder({ rider: '8299272900', remove: true }, { apply: true });
   assert.equal(await Order.countDocuments({ notes: DEMO_TAG }), 0);
 });
 
 test('refuses a partner too far from any restaurant', async () => {
   await User.updateOne({ _id: rider._id }, { $set: { currentLocation: { type: 'Point', coordinates: [77.209, 28.6139] } } });
-  const res = await seedRiderDemoOrder({ rider: '9000002900' });
+  const res = await seedRiderDemoOrder({ rider: '8299272900' });
   assert.ok(res.problems.some((p) => /km from the partner/.test(p)));
 });
 
 test('--near-me puts a hidden kitchen next to a far-away partner and the order reaches them', async () => {
   // Still in Delhi from the test above, far from every restaurant.
-  const dry = await seedRiderDemoOrder({ rider: '9000002900', nearMe: true });
+  const dry = await seedRiderDemoOrder({ rider: '8299272900', nearMe: true });
   assert.deepEqual(dry.problems, []);
   assert.equal(await Restaurant.countDocuments({ outletId: NEAR_ME_OUTLET }), 0);
 
-  const done = await seedRiderDemoOrder({ rider: '9000002900', nearMe: true }, { apply: true });
+  const done = await seedRiderDemoOrder({ rider: '8299272900', nearMe: true }, { apply: true });
   assert.deepEqual(done.problems, []);
   const kitchen = await Restaurant.findOne({ outletId: NEAR_ME_OUTLET }).lean();
   assert.equal(kitchen.isEnabled, false, 'hidden from the customer app');
@@ -98,7 +98,7 @@ test('--near-me puts a hidden kitchen next to a far-away partner and the order r
   assert.ok(placed.radiusDispatch.offeredTo.map(String).includes(String(rider._id)));
 
   // A second run reuses the same kitchen.
-  await seedRiderDemoOrder({ rider: '9000002900', nearMe: true }, { apply: true });
+  await seedRiderDemoOrder({ rider: '8299272900', nearMe: true }, { apply: true });
   assert.equal(await Restaurant.countDocuments({ outletId: NEAR_ME_OUTLET }), 1);
   assert.equal(await FoodItem.countDocuments({ restaurantId: kitchen._id }), 2);
 });

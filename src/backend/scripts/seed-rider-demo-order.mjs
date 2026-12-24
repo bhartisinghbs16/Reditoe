@@ -3,9 +3,9 @@
  * them a real "New order request" (popup, sound, earning, restaurant name,
  * one-minute countdown, Accept / Reject).
  *
- *   node src/backend/scripts/seed-rider-demo-order.mjs --rider 9000002900            # dry run
- *   node src/backend/scripts/seed-rider-demo-order.mjs --rider 9000002900 --apply    # places it
- *   node src/backend/scripts/seed-rider-demo-order.mjs --rider 9000002900 --remove --apply   # deletes them again
+ *   node src/backend/scripts/seed-rider-demo-order.mjs --rider 8299272900            # dry run
+ *   node src/backend/scripts/seed-rider-demo-order.mjs --rider 8299272900 --apply    # places it
+ *   node src/backend/scripts/seed-rider-demo-order.mjs --rider 8299272900 --remove --apply   # deletes them again
  *
  * BEFORE --apply: open the Delivery Partner app, sign in, allow location and
  * switch Online. The server only offers orders to partners who are online, and

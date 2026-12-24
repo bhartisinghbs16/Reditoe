@@ -1,7 +1,7 @@
 /**
  * Creates (or finishes) one approved delivery-partner account for phone testing.
  *
- *   node src/backend/scripts/seed-test-rider.mjs --phone 9000002900
+ *   node src/backend/scripts/seed-test-rider.mjs --phone 8299272900
  *   ... plus --apply to write
  *
  * Dry run by default. backend/.env POINTS AT THE LIVE DATABASE, so nothing is

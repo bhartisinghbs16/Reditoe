@@ -49,7 +49,7 @@ const run = (...args) => {
 const seed = async ({ status = 'pending', isEnabled = false, kycStatus = 'under_review' } = {}) => {
   await Promise.all([User.deleteMany({}), Restaurant.deleteMany({}), FoodItem.deleteMany({})]);
   const owner = await User.create({
-    name: 'Kitchen', email: 'kitchen@example.com', phone: '+919000003594',
+    name: 'Kitchen', email: 'kitchen@example.com', phone: '+919219583594',
     password: 'whatever-1', role: 'vendor',
   });
   const restaurant = await Restaurant.create({
@@ -72,7 +72,7 @@ describe('approve-vendor.mjs', () => {
 
   test('a dry run reports and changes nothing', async () => {
     const { restaurant } = await seed();
-    const res = run('9000003594');
+    const res = run('9219583594');
     assert.equal(res.code, 0, res.out);
     assert.match(res.out, /Dry run/);
     assert.match(res.out, /Test Hotel/);
@@ -87,7 +87,7 @@ describe('approve-vendor.mjs', () => {
 
   test('--apply approves and enables it, records it, and moves a KYC under review to approved', async () => {
     const { restaurant } = await seed();
-    const res = run('+91 90000 03594', '--apply');
+    const res = run('+91 92195 83594', '--apply');
     assert.equal(res.code, 0, res.out);
     assert.match(res.out, /APPROVED and enabled/);
 
@@ -101,7 +101,7 @@ describe('approve-vendor.mjs', () => {
 
   test('leaves a KYC that is not under review as it was', async () => {
     const { restaurant } = await seed({ kycStatus: 'pending' });
-    run('9000003594', '--apply');
+    run('9219583594', '--apply');
     const after = await Restaurant.findById(restaurant._id);
     assert.equal(after.status, 'approved');
     assert.equal(after.kycStatus, 'pending');
@@ -110,7 +110,7 @@ describe('approve-vendor.mjs', () => {
   test('an already-approved restaurant is left alone', async () => {
     const { restaurant } = await seed({ status: 'approved', isEnabled: true, kycStatus: 'approved' });
     const before = await Restaurant.findById(restaurant._id);
-    const res = run('9000003594', '--apply');
+    const res = run('9219583594', '--apply');
     assert.match(res.out, /already approved and enabled/);
     const after = await Restaurant.findById(restaurant._id);
     assert.equal(after.approvalHistory.length, before.approvalHistory.length);
@@ -118,8 +118,8 @@ describe('approve-vendor.mjs', () => {
 
   test('only touches the account with that number, and only a vendor', async () => {
     const { restaurant } = await seed();
-    await User.updateOne({ phone: '+919000003594' }, { role: 'user' });
-    const res = run('9000003594', '--apply');
+    await User.updateOne({ phone: '+919219583594' }, { role: 'user' });
+    const res = run('9219583594', '--apply');
     assert.match(res.out, /not a vendor account/);
     assert.equal((await Restaurant.findById(restaurant._id)).status, 'pending');
 
@@ -132,12 +132,12 @@ describe('approve-vendor.mjs', () => {
     const { owner, restaurant } = await seed();
     const second = await Restaurant.create({ name: 'Second', owner: owner._id });
 
-    const ambiguous = run('9000003594', '--apply');
+    const ambiguous = run('9219583594', '--apply');
     assert.equal(ambiguous.code, 1);
     assert.match(ambiguous.out, /pass --restaurant <id>/);
     assert.equal((await Restaurant.findById(restaurant._id)).status, 'pending');
 
-    const chosen = run('9000003594', '--apply', '--restaurant', String(restaurant._id));
+    const chosen = run('9219583594', '--apply', '--restaurant', String(restaurant._id));
     assert.equal(chosen.code, 0, chosen.out);
     assert.equal((await Restaurant.findById(restaurant._id)).status, 'approved');
     assert.equal((await Restaurant.findById(second._id)).status, 'pending');
@@ -153,10 +153,10 @@ describe('a vendor account that has no restaurant', () => {
       password: 'whatever-1', role: 'vendor',
     });
     const stray = await Restaurant.create({
-      name: 'Stray Kitchen', owner: other._id, phone: '+919000003594', status: 'pending',
+      name: 'Stray Kitchen', owner: other._id, phone: '+919219583594', status: 'pending',
     });
 
-    const res = run('9000003594', '--apply');
+    const res = run('9219583594', '--apply');
     assert.equal(res.code, 0, res.out);
     assert.match(res.out, /no restaurant found for this account/);
     assert.match(res.out, /No restaurant is owned by that account/);
@@ -169,9 +169,9 @@ describe('a vendor account that has no restaurant', () => {
   test('with nothing anywhere it says the registration never produced a restaurant', async () => {
     await seed();
     await Restaurant.deleteMany({});
-    const res = run('9000003594');
+    const res = run('9219583594');
     assert.equal(res.code, 0, res.out);
-    assert.match(res.out, /contact number ends 9000003594: none/);
+    assert.match(res.out, /contact number ends 9219583594: none/);
     assert.match(res.out, /never produced a restaurant record/);
   });
 });
@@ -190,7 +190,7 @@ describe('--create, for an account whose sign-up never made a restaurant', () =>
 
   test('a dry run says what it would create and writes nothing', async () => {
     await accountOnly();
-    const res = run('9000003594', ...create);
+    const res = run('9219583594', ...create);
     assert.equal(res.code, 0, res.out);
     assert.match(res.out, /would create "Hotel Sai" in Lucknow at 26\.9124, 80\.9462/);
     assert.match(res.out, /dry run - add --apply to create it/);
@@ -199,7 +199,7 @@ describe('--create, for an account whose sign-up never made a restaurant', () =>
 
   test('--apply creates it, owned by the account, approved, enabled, with its location', async () => {
     const owner = await accountOnly();
-    const res = run('9000003594', ...create, '--apply');
+    const res = run('9219583594', ...create, '--apply');
     assert.equal(res.code, 0, res.out);
     assert.match(res.out, /CREATED/);
 
@@ -212,14 +212,14 @@ describe('--create, for an account whose sign-up never made a restaurant', () =>
     assert.equal(made.address.coordinates.latitude, 26.9124);
     assert.equal(made.address.coordinates.longitude, 80.9462);
     assert.deepEqual([...made.categories], ['North Indian']);
-    assert.equal(made.phone, '+919000003594');
+    assert.equal(made.phone, '+919219583594');
     assert.match(made.outletId, /^RES-/);
     assert.equal(made.approvalHistory.at(-1).status, 'approved');
   });
 
   test('asks for what is missing instead of guessing, and writes nothing', async () => {
     await accountOnly();
-    const res = run('9000003594', '--create', '--name', 'Hotel Sai', '--apply');
+    const res = run('9219583594', '--create', '--name', 'Hotel Sai', '--apply');
     assert.equal(res.code, 1);
     assert.match(res.out, /still needed: --city <city>  --lat .*--lng /);
     assert.equal(await Restaurant.countDocuments(), 0);
@@ -227,14 +227,14 @@ describe('--create, for an account whose sign-up never made a restaurant', () =>
 
   test('refuses a position that is not in India, rather than listing it nowhere', async () => {
     await accountOnly();
-    const res = run('9000003594', '--create', '--name', 'X', '--city', 'Y', '--lat', '0', '--lng', '0', '--apply');
+    const res = run('9219583594', '--create', '--name', 'X', '--city', 'Y', '--lat', '0', '--lng', '0', '--apply');
     assert.equal(res.code, 1);
     assert.equal(await Restaurant.countDocuments(), 0);
   });
 
   test('never makes a second restaurant for an account that has one', async () => {
     await seed();
-    const res = run('9000003594', ...create, '--apply');
+    const res = run('9219583594', ...create, '--apply');
     assert.equal(res.code, 1);
     assert.match(res.out, /already has a restaurant/);
     assert.equal(await Restaurant.countDocuments(), 1);

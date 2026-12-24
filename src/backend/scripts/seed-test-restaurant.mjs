@@ -5,7 +5,7 @@
  * (Awadhi Dastarkhwan, Crust & Co. Pizzeria, Chaat Gali).
  *
  *   node scripts/seed-test-restaurant.mjs --lat 26.9100 --lng 80.9420 \
- *        --vendor 9000003594 --customer 9876543210            # dry run: changes nothing
+ *        --vendor 9219583594 --customer 9876543210            # dry run: changes nothing
  *   ... the same line plus --apply                            # writes it
  *
  * It reads MONGODB_URI from the environment, or from backend/.env. THAT FILE
