@@ -18,6 +18,7 @@ import axios from 'axios';
 import { computeDynamicEta } from '../../services/etaService.js';
 import { startRadiusDispatch } from '../../services/radiusDispatchService.js';
 import { announceCancelled } from '../../services/riderPushService.js';
+import { RIDER_CARD_FIELDS, riderCardFor } from '../../utils/riderCard.js';
 import notificationService from '../../services/notificationService.js';
 import websocketService from '../../services/websocketService.js';
 import { couponIsForUser } from '../../services/couponAssignment.js';
@@ -1181,7 +1182,7 @@ export const getMyOrders = async (req, res) => {
      */
     const orders = await Order.find({ userId, status: { $ne: 'Payment Pending' } })
       .populate('restaurantId', 'name image rating deliveryTime deliveryFee address phone currentPrepTimeMinutes deliveryBufferMinutes')
-      .populate('riderId', 'name phone rating currentRating image profileImage')
+      .populate('riderId', RIDER_CARD_FIELDS)
       .populate('items.foodItemId', 'name image price')
       .sort({ createdAt: -1 });
     const formattedOrders = await Promise.all(orders.map(async (order) => {
@@ -1196,7 +1197,7 @@ export const getMyOrders = async (req, res) => {
         orderNumber: order.orderNumber || deriveOrderNumberFromId(order._id),
         orderId: order.orderNumber || deriveOrderNumberFromId(order._id),
         restaurantId: order.restaurantId,
-        riderId: order.riderId,
+        rider: riderCardFor(order),
         items: order.items,
         subtotal: order.subtotal,
         tax: order.tax,

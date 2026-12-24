@@ -4,6 +4,7 @@ import DeliveryBoy from '../models/DeliveryBoy.js';
 import UserNotification from '../models/UserNotification.js';
 import notificationService from './notificationService.js';
 import { customerStageFor } from '../utils/customerOrderStage.js';
+import { RIDER_CARD_FIELDS, riderCardFor } from '../utils/riderCard.js';
 import { hasPoint, restaurantPoint } from './serviceabilityService.js';
 
 /** Orders whose rider is no longer anybody's business to follow. */
@@ -69,7 +70,7 @@ class LocationTrackingService {
    */
   riderPositionFor(order) {
     const rider = order.riderId;
-    if (!rider || FINISHED.includes(order.status)) return null;
+    if (!rider || order.riderAcceptance === 'pending' || FINISHED.includes(order.status)) return null;
 
     const live = this.activeTracking.get(String(order._id));
     // After a reassignment the previous rider's position is not this one's.
@@ -283,7 +284,7 @@ class LocationTrackingService {
   async getOrderTrackingData(orderId, userId) {
     try {
       const order = await Order.findById(orderId)
-        .populate('riderId', 'name phone photo vehicleNumber currentLocation lastLocationAt')
+        .populate('riderId', `${RIDER_CARD_FIELDS} currentLocation lastLocationAt`)
         .populate('userId', 'name')
         .populate('restaurantId', 'name address');
 
@@ -309,17 +310,8 @@ class LocationTrackingService {
       // Build timeline
       const timeline = this.buildOrderTimeline(order);
 
-      // Get rider info if assigned
-      let riderInfo = null;
-      if (order.riderId) {
-        riderInfo = {
-          id: order.riderId._id,
-          name: order.riderId.name,
-          phone: order.riderId.phone,
-          photo: order.riderId.photo,
-          vehicleNumber: order.riderId.vehicleNumber,
-        };
-      }
+      // Nobody until a partner has accepted, as on the restaurant's screen.
+      const riderInfo = riderCardFor(order);
 
       /**
        * Where this delivery sits in the rider's run, when they are carrying

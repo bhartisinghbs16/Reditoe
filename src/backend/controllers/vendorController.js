@@ -18,6 +18,7 @@ import { announceCancelled, pushOrderUpdate } from '../services/riderPushService
 import notificationService from '../services/notificationService.js';
 import websocketService from '../services/websocketService.js';
 import { closeOrderCommunicationIfNeeded } from '../services/orderCommunicationLifecycleService.js';
+import { RIDER_CARD_FIELDS, riderCardFor } from '../utils/riderCard.js';
 
 // Generate 6-digit OTP
 const generateOTP = () => {
@@ -904,6 +905,7 @@ export const getVendorOrders = async (req, res) => {
     const orders = await Order.find(query)
       .populate('userId', 'name email phone')
       .populate('items.foodItemId', 'name image price')
+      .populate('riderId', RIDER_CARD_FIELDS)
       .sort({ createdAt: -1 });
 
     console.log('Orders found:', orders.length);
@@ -958,6 +960,8 @@ export const getVendorOrders = async (req, res) => {
             paymentMethod: order.paymentMethod,
             paymentStatus: order.paymentStatus,
             notes: order.notes,
+            /** Who is collecting it - once they have said yes to it. */
+            rider: riderCardFor(order),
             createdAt: order.createdAt,
             updatedAt: order.updatedAt,
           };
