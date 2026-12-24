@@ -144,13 +144,13 @@ export default function ReferralsScreen() {
 
         {enabled === false ? null : (
         <Card className="mt-5 p-4">
-          <Txt size="tiny" tone="muted">Your referral link</Txt>
+          <Txt size="tiny" tone="muted">Your referral code</Txt>
           {busy ? (
-            <View className="mt-3 flex-row items-center gap-2"><ActivityIndicator /><Txt size="sm" tone="muted">Generating referral link…</Txt></View>
+            <View className="mt-3 flex-row items-center gap-2"><ActivityIndicator /><Txt size="sm" tone="muted">Generating referral code…</Txt></View>
           ) : current?.link ? (
-            <Txt size="sm" weight="semibold" className="mt-2" selectable>{current.link}</Txt>
+            <Txt size="lg" weight="bold" className="mt-2" selectable>{current.code}</Txt>
           ) : (
-            <Txt size="sm" tone="muted" className="mt-2">Select an option to generate your link.</Txt>
+            <Txt size="sm" tone="muted" className="mt-2">Select an option to generate your code.</Txt>
           )}
           {error ? <Txt size="tiny" className="mt-2 text-red-600">{error}</Txt> : null}
           <Pressable onPress={shareSelected} disabled={busy || !current?.link} className="mt-4 flex-row items-center justify-center gap-2 rounded-2xl bg-brand-600 py-4 active:opacity-80 disabled:opacity-50">

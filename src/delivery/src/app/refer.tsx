@@ -94,7 +94,7 @@ export default function ReferScreen() {
       void load();
       return invite;
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not create your link.");
+      setError(reason instanceof Error ? reason.message : "Could not create your code.");
       return null;
     } finally {
       setBusy(false);
@@ -174,20 +174,15 @@ export default function ReferScreen() {
 
             <Card className="p-4">
               <Txt size="tiny" tone="muted">
-                Your link for a {target.label.toLowerCase()}
+                Your code for a {target.label.toLowerCase()}
               </Txt>
               {current?.link ? (
-                <>
-                  <Txt size="sm" weight="semibold" className="mt-1.5">
-                    {current.link}
-                  </Txt>
-                  <Txt size="tiny" tone="muted" className="mt-1">
-                    Code {current.code}
-                  </Txt>
-                </>
+                <Txt size="lg" weight="bold" className="mt-1.5">
+                  {current.code}
+                </Txt>
               ) : (
                 <Txt size="sm" tone="muted" className="mt-1.5">
-                  Tap Share and we will make your link.
+                  Tap Share and we will make your code.
                 </Txt>
               )}
               {error ? (
@@ -214,7 +209,7 @@ export default function ReferScreen() {
               </View>
               {rows.length === 0 ? (
                 <Txt size="sm" tone="muted" className="mt-3">
-                  Nobody yet. Share your link and it will show here when they sign up.
+                  Nobody yet. Share your code and it will show here when they sign up.
                 </Txt>
               ) : (
                 rows.map((row) => {
