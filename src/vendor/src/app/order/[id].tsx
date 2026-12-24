@@ -129,6 +129,8 @@ function SummaryCard({ order }: { order: VendorOrder }) {
   const eta = estimatedDelivery(order);
   const minutesLeft = Math.round((eta.getTime() - Date.now()) / 60_000);
   const cod = order.payment === "COD";
+  const finished = order.stage === "delivered" || order.stage === "cancelled";
+  const deliveredAt = order.timeline.find((event) => event.status === "Delivered")?.at;
 
   return (
     <Card className="mx-4 mt-3 p-4">
@@ -154,14 +156,26 @@ function SummaryCard({ order }: { order: VendorOrder }) {
       <View className="flex-row gap-3">
         <View className="flex-1 items-center">
           <Txt size="tiny" tone="muted">
-            Estimated Delivery
+            {order.stage === "delivered"
+              ? "Delivered"
+              : order.stage === "cancelled"
+                ? "Items"
+                : "Estimated Delivery"}
           </Txt>
           <Txt size="xl" weight="bold" tone="indigo" className="mt-0.5">
-            {time(eta)}
+            {order.stage === "delivered"
+              ? deliveredAt
+                ? time(deliveredAt)
+                : "Done"
+              : order.stage === "cancelled"
+                ? order.lines.reduce((sum, line) => sum + line.quantity, 0)
+                : time(eta)}
           </Txt>
-          <Txt size="micro" tone="muted">
-            {minutesLeft > 0 ? `(${minutesLeft} mins left)` : "(due now)"}
-          </Txt>
+          {!finished && (
+            <Txt size="micro" tone="muted">
+              {minutesLeft > 0 ? `(${minutesLeft} mins left)` : "(due now)"}
+            </Txt>
+          )}
         </View>
 
         <View className="w-px bg-line" />
@@ -506,9 +520,6 @@ export default function OrderDetails() {
 
         <Panel
           title="Order Status"
-          action="View History"
-          onAction={() => {}}
-          accent="indigo"
           className="mx-4 mt-3"
         >
           <View className="border-t border-line pt-3.5">
