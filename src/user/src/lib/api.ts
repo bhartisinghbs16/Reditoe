@@ -121,6 +121,17 @@ export function mediaUrl(value?: string | null): string | undefined {
   return `${origin}/${raw.replace(/^\/+/, "")}`;
 }
 
+/** The delivery partner on an order. Absent until one has accepted it. */
+export interface RiderInfo {
+  name?: string;
+  phone?: string;
+  photo?: string | null;
+  vehicleName?: string;
+  vehicleNumber?: string;
+  /** Null when nobody has rated them yet. */
+  rating?: number | null;
+}
+
 /**
  * A delivery address as the API stores it.
  *
@@ -1778,7 +1789,7 @@ export const api = {
         deliveryLocation?: { latitude: number; longitude: number };
         routeCoordinates?: { latitude: number; longitude: number }[];
         estimatedTime?: number;
-        riderInfo?: { name?: string; phone?: string; vehicleNumber?: string } | null;
+        riderInfo?: RiderInfo | null;
         lastUpdate?: string;
         /**
          * Where this delivery sits in the rider's run, when they are carrying

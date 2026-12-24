@@ -6,6 +6,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { PageBar } from "@/components/screen-header";
 import { PickupDoneButton, confirmReject } from "@/components/pickup-done";
 import { Photo } from "@/components/photo";
+import { RiderAvatar } from "@/components/rider-avatar";
 import {
   Badge,
   Button,
@@ -305,11 +306,27 @@ function ContextCards({ order }: { order: VendorOrder }) {
         </View>
         {order.rider ? (
           <>
-            <View className="mt-3 gap-2">
-              <Detail icon="person-outline" text={order.rider.name} />
-              <Detail icon="call-outline" text={order.rider.phone} />
-              <Detail icon="bicycle-outline" text="TVS Apache 160" />
-              <Detail icon="car-outline" text="AP39 K 1234" />
+            <View className="mt-3 flex-row items-center gap-3">
+              <RiderAvatar name={order.rider.name} photo={order.rider.photo} size={52} />
+              <View className="min-w-0 flex-1 gap-1.5">
+                <View className="flex-row items-center gap-2">
+                  <Txt weight="bold" numberOfLines={1} className="min-w-0 flex-shrink">
+                    {order.rider.name}
+                  </Txt>
+                  {!!order.rider.rating && (
+                    <View className="flex-row items-center gap-0.5">
+                      <Ionicons name="star" size={12} color={colors.warn.default} />
+                      <Txt size="tiny" weight="semibold">
+                        {order.rider.rating.toFixed(1)}
+                      </Txt>
+                    </View>
+                  )}
+                </View>
+                <Detail icon="call-outline" text={order.rider.phone || "No number"} />
+                {!!order.rider.vehicle && (
+                  <Detail icon="bicycle-outline" text={order.rider.vehicle} />
+                )}
+              </View>
             </View>
             <Button
               label="Call Rider"
@@ -323,7 +340,9 @@ function ContextCards({ order }: { order: VendorOrder }) {
           </>
         ) : (
           <Txt size="tiny" tone="muted" className="mt-2">
-            A delivery partner is assigned once the order is marked ready.
+            {order.stage === "cancelled"
+              ? "No delivery partner was assigned."
+              : "The delivery partner's details appear here once one accepts the order."}
           </Txt>
         )}
       </Card>
@@ -488,11 +507,13 @@ export default function OrderDetails() {
             <Timeline order={order} />
           </View>
 
-          {order.rider && (
+          {order.rider && order.stage !== "delivered" && order.stage !== "cancelled" && (
             <View className="mx-4 mb-4 mt-1 flex-row items-center gap-2.5 rounded-tile bg-info-soft px-3 py-2.5">
               <IconPlate icon="bicycle" tint="blue" size={30} background="#ffffff" />
               <Txt size="tiny" tone="soft" className="flex-1">
-                {order.rider.name} is on the way with your order
+                {order.stage === "picked"
+                  ? `${order.rider.name} is taking it to the customer`
+                  : `${order.rider.name} is coming to collect it`}
               </Txt>
               <Button
                 label="Call"
@@ -500,7 +521,7 @@ export default function OrderDetails() {
                 variant="outline"
                 accent="indigo"
                 size="sm"
-                onPress={() => callNumber(order.rider?.phone ?? order.phone)}
+                onPress={() => callNumber(order.rider?.phone)}
               />
             </View>
           )}

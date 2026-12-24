@@ -9,7 +9,6 @@ import {
   IconTile,
   SectionHead,
   StageTrack,
-  Thumb,
   Txt,
   VegMark,
   colors,
@@ -17,8 +16,9 @@ import {
 import { ScreenHeader, HeaderAction } from "@/components/screen-header";
 import { RestaurantCard } from "@/components/cards";
 import { BillLines } from "@/components/bill";
+import { RiderAvatar } from "@/components/rider-avatar";
 import { LiveMap, distanceKm, type Coordinate } from "@/components/live-map";
-import { api } from "@/lib/api";
+import { api, type RiderInfo } from "@/lib/api";
 import { accents } from "@/lib/theme";
 import { currency, currencyExact, etaFromNow, time } from "@/lib/format";
 import {
@@ -89,7 +89,7 @@ function TrackOrder({ order }: { order: PlacedOrder }) {
     destination?: Coordinate | null;
     route: Coordinate[];
     /** Who is actually carrying it, once one has been assigned. */
-    riderInfo?: { name?: string; phone?: string; vehicleNumber?: string } | null;
+    riderInfo?: RiderInfo | null;
     /** Set only while the rider is carrying more than this one order. */
     batch?: {
       totalStops: number;
@@ -253,7 +253,11 @@ function TrackOrder({ order }: { order: PlacedOrder }) {
     ? {
         name: track.riderInfo.name,
         phone: track.riderInfo.phone ?? null,
-        plate: track.riderInfo.vehicleNumber ?? null,
+        vehicle: [track.riderInfo.vehicleName, track.riderInfo.vehicleNumber]
+          .filter(Boolean)
+          .join(" · "),
+        photo: track.riderInfo.photo,
+        rating: track.riderInfo.rating,
       }
     : null;
   const suggestions = restaurants.filter((r) => r.id !== order.restaurantId).slice(0, 4);
@@ -439,14 +443,29 @@ function TrackOrder({ order }: { order: PlacedOrder }) {
           )
         ) : (
         <Card className="mx-4 mt-4 flex-row items-center gap-3 p-3">
-          <Thumb label={partner.name} tint={accents.green} size={56} radius={28} />
+          <RiderAvatar name={partner.name} photo={partner.photo} size={56} />
           <View className="min-w-0 flex-1">
-            <Txt weight="bold" numberOfLines={2} className="min-w-0 flex-shrink">
-              {partner.name}
-            </Txt>
+            <View className="flex-row items-center gap-1.5">
+              <Txt weight="bold" numberOfLines={2} className="min-w-0 flex-shrink">
+                {partner.name}
+              </Txt>
+              {!!partner.rating && (
+                <>
+                  <Ionicons name="star" size={12} color={colors.warn.default} />
+                  <Txt size="tiny" weight="semibold">
+                    {partner.rating.toFixed(1)}
+                  </Txt>
+                </>
+              )}
+            </View>
             <Txt size="tiny" tone="muted">
-              Your Delivery Partner
+              {delivered ? "Delivered your order" : "Your Delivery Partner"}
             </Txt>
+            {!!partner.vehicle && (
+              <Txt size="tiny" tone="muted" numberOfLines={2}>
+                {partner.vehicle}
+              </Txt>
+            )}
             {partner.phone && (
               <View className="mt-0.5 flex-row items-center gap-1.5">
                 <Ionicons name="call-outline" size={12} color={colors.ink.muted} />
@@ -458,21 +477,18 @@ function TrackOrder({ order }: { order: PlacedOrder }) {
           </View>
 
           <View className="items-end gap-1.5">
-            {partner.plate && (
-              <Txt size="micro" tone="muted">
-                {partner.plate}
-              </Txt>
-            )}
-            <View className="flex-row items-center gap-1.5">
-              <Pressable
-                onPress={() => partner.phone && Linking.openURL(`tel:${partner.phone}`)}
-                className="flex-row items-center gap-1.5 rounded-tile border border-line px-2.5 py-2 active:opacity-70"
-              >
-                <Ionicons name="call" size={13} color={colors.ink.default} />
-                <Txt size="micro" weight="bold">
-                  Call
-                </Txt>
-              </Pressable>
+            {!delivered && !cancelled && <View className="gap-1.5">
+              {partner.phone && (
+                <Pressable
+                  onPress={() => void Linking.openURL(`tel:${partner.phone}`)}
+                  className="flex-row items-center gap-1.5 rounded-tile border border-line px-2.5 py-2 active:opacity-70"
+                >
+                  <Ionicons name="call" size={13} color={colors.ink.default} />
+                  <Txt size="micro" weight="bold">
+                    Call
+                  </Txt>
+                </Pressable>
+              )}
               <Pressable
                 // In-app now. This used to open the phone's SMS app, which
                 // handed the rider's number to a private thread nobody could
@@ -485,7 +501,7 @@ function TrackOrder({ order }: { order: PlacedOrder }) {
                   Chat
                 </Txt>
               </Pressable>
-            </View>
+            </View>}
           </View>
         </Card>
         )}

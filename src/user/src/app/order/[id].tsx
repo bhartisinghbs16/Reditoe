@@ -10,7 +10,6 @@ import {
   EmptyState,
   IconTile,
   StageTrack,
-  Thumb,
   Txt,
   VegMark,
   colors,
@@ -22,8 +21,9 @@ import { accents, categoryTint } from "@/lib/theme";
 import { currency, currencyExact, date, time } from "@/lib/format";
 import { BillLines } from "@/components/bill";
 import { addressTypeStyle } from "@/lib/data";
+import { RiderAvatar } from "@/components/rider-avatar";
 import { LiveMap, type Coordinate } from "@/components/live-map";
-import { api } from "@/lib/api";
+import { api, type RiderInfo } from "@/lib/api";
 import { useStore, type PlacedOrder } from "@/lib/store";
 import { KeyboardScroll } from "@/components/keyboard";
 
@@ -103,7 +103,7 @@ function OrderDetail({ order, justPlaced }: { order: PlacedOrder; justPlaced: bo
     restaurant?: Coordinate | null;
     destination?: Coordinate | null;
     route: Coordinate[];
-    riderInfo?: { name?: string; phone?: string; vehicleNumber?: string } | null;
+    riderInfo?: RiderInfo | null;
   }>({ route: [] });
   const [trackLoading, setTrackLoading] = React.useState(true);
 
@@ -442,32 +442,63 @@ function OrderDetail({ order, justPlaced }: { order: PlacedOrder; justPlaced: bo
           <Card className="mx-4 mt-4 flex-row items-center gap-3 p-3">
             {assignedRider ? (
               <>
-                <Thumb label={assignedRider.name!} tint={accents.green} size={50} radius={25} />
+                <RiderAvatar name={assignedRider.name!} photo={assignedRider.photo} size={50} />
                 <View className="min-w-0 flex-1">
                   <Txt size="tiny" tone="muted">
                     {delivered ? "Delivered by" : "Your Delivery Partner"}
                   </Txt>
-                  <Txt weight="bold" numberOfLines={1}>
-                    {assignedRider.name}
-                  </Txt>
-                  {!!assignedRider.vehicleNumber && (
+                  <View className="flex-row items-center gap-1.5">
+                    <Txt weight="bold" numberOfLines={1} className="min-w-0 flex-shrink">
+                      {assignedRider.name}
+                    </Txt>
+                    {!!assignedRider.rating && (
+                      <>
+                        <Ionicons name="star" size={12} color={colors.warn.default} />
+                        <Txt size="tiny" weight="semibold">
+                          {assignedRider.rating.toFixed(1)}
+                        </Txt>
+                      </>
+                    )}
+                  </View>
+                  {!!(assignedRider.vehicleName || assignedRider.vehicleNumber) && (
+                    <Txt size="tiny" tone="muted" numberOfLines={2}>
+                      {[assignedRider.vehicleName, assignedRider.vehicleNumber]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </Txt>
+                  )}
+                  {!!assignedRider.phone && !delivered && (
                     <Txt size="tiny" tone="muted">
-                      {assignedRider.vehicleNumber}
+                      {assignedRider.phone}
                     </Txt>
                   )}
                 </View>
 
-                {[
-                  { icon: "call" as const, label: "Call", url: `tel:${assignedRider.phone ?? ""}` },
-                  {
-                    icon: "chatbubble-ellipses" as const,
-                    label: "Chat",
-                    url: `sms:${assignedRider.phone ?? ""}`,
-                  },
-                ].map((action) => (
+                {/* Neither is offered once the order is finished: the chat is
+                    closed then, and the rider is on somebody else's order. */}
+                {(delivered
+                  ? []
+                  : [
+                      ...(assignedRider.phone
+                        ? [
+                            {
+                              icon: "call" as const,
+                              label: "Call",
+                              onPress: () => void Linking.openURL(`tel:${assignedRider.phone}`),
+                            },
+                          ]
+                        : []),
+                      {
+                        icon: "chatbubble-ellipses" as const,
+                        label: "Chat",
+                        onPress: () => router.push(`/chat/${order.id}`),
+                      },
+                    ]
+                ).map((action) => (
                   <View key={action.label} className="items-center gap-1">
                     <Pressable
-                      onPress={() => assignedRider.phone && Linking.openURL(action.url)}
+                      onPress={action.onPress}
+                      accessibilityLabel={`${action.label} your delivery partner`}
                       className="h-10 w-10 items-center justify-center rounded-full border border-line active:opacity-70"
                     >
                       <Ionicons name={action.icon} size={17} color={colors.ink.default} />

@@ -81,7 +81,13 @@ export interface VendorOrder {
   payment: "Online" | "COD";
   paid: boolean;
   prepMinutes: number;
-  rider?: { name: string; phone: string };
+  rider?: {
+    name: string;
+    phone: string;
+    vehicle: string;
+    photo?: string;
+    rating?: number;
+  };
   cancelReason?: string;
   notes?: string[];
 }

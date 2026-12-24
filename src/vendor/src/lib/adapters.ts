@@ -157,7 +157,7 @@ function joinAddress(address: any, fallback = "No address on file"): string {
 export function toOrder(raw: any): VendorOrder {
   const items: any[] = Array.isArray(raw?.items) ? raw.items : [];
   const customer = raw?.userId ?? {};
-  const rider = raw?.riderId;
+  const rider = raw?.rider;
 
   const subtotal = Number(raw?.subtotal ?? 0);
   /**
@@ -204,7 +204,15 @@ export function toOrder(raw: any): VendorOrder {
     payment: raw?.paymentMethod === "cod" ? "COD" : "Online",
     paid: raw?.paymentStatus === "paid",
     prepMinutes: Number(raw?.preparationTime ?? 20),
-    rider: rider?.name ? { name: rider.name, phone: rider.phone ?? "—" } : undefined,
+    rider: rider?.name
+      ? {
+          name: rider.name,
+          phone: rider.phone || "",
+          vehicle: rider.vehicle || "",
+          photo: rider.photo || undefined,
+          rating: Number(rider.rating) || undefined,
+        }
+      : undefined,
     cancelReason: raw?.cancellationReason || raw?.adminNotes || undefined,
     notes: raw?.notes ? [String(raw.notes)] : undefined,
   };
