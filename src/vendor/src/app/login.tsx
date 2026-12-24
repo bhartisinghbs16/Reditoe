@@ -12,6 +12,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { TextField } from "@/components/form";
 import { Button, Card, Txt, colors } from "@/components/ui";
 import { LOGO_RATIO } from "@/components/brand";
+import { WebSignIn } from "@/components/web-signin";
 import { useStore } from "@/lib/store";
 import { KeyboardScroll } from "@/components/keyboard";
 
@@ -118,6 +119,36 @@ export default function Login() {
       setBusy(false);
     }
   };
+
+  if (Platform.OS === "web") {
+    return (
+      <WebSignIn
+        badge="Vendor partner"
+        tagline="Restaurant & Kitchen Management"
+        icon="storefront-outline"
+        title="Welcome back, vendor!"
+        detail="Sign in with your registered mobile number to manage your restaurant, menu, and orders."
+        join={{
+          title: "New to Reditoe?",
+          detail: "Register your restaurant and start receiving orders",
+          formTitle: "Register your restaurant",
+          formDetail: "Verify your mobile number first, then add your restaurant's details.",
+        }}
+        phone={phone}
+        onPhone={changeNumber}
+        phoneValid={validNumber}
+        code={otp}
+        onCode={setOtp}
+        codeSent={otpSent}
+        busy={busy}
+        resendIn={resendIn}
+        onSubmit={() => void (otpSent ? submitCode() : askForCode())}
+        onResend={() => void askForCode()}
+        notice={notice}
+        error={error}
+      />
+    );
+  }
 
   return (
     <SafeAreaView edges={["top", "bottom"]} className="flex-1 bg-surface-sunken">

@@ -13,6 +13,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Card, Note, Txt, colors } from "@/components/ui";
 import { ScreenHeader } from "@/components/screen-header";
 import { hero } from "@/lib/images";
+import { WebSignIn } from "@/components/web-signin";
 import { useStore } from "@/lib/store";
 import { KeyboardScroll } from "@/components/keyboard";
 
@@ -249,6 +250,41 @@ export default function SignInScreen() {
           </Pressable>
         </View>
       </SafeAreaView>
+    );
+  }
+
+  if (Platform.OS === "web") {
+    return (
+      <WebSignIn
+        badge="Customer"
+        tagline="Food Ordering & Delivery"
+        icon="fast-food-outline"
+        title="Welcome back!"
+        detail="Sign in with your mobile number to order food and track your deliveries."
+        join={{
+          title: "New to Reditoe?",
+          detail: "Create an account and order your first meal",
+          formTitle: "Create your account",
+          formDetail: "Verify your mobile number first, then add your name and a few details.",
+        }}
+        phone={phone}
+        onPhone={(next) => {
+          setPhone(next.replace(/\D/g, "").slice(0, 10));
+          if (awaitingCode) resetSteps();
+        }}
+        phoneValid={isMobile(phone)}
+        code={code}
+        onCode={setCode}
+        codeSent={awaitingCode}
+        busy={signingIn}
+        resendIn={resendIn}
+        onSubmit={() => void submit()}
+        onResend={() => void sendCode()}
+        notice={notice}
+        error={authError}
+        hint={knownHere ? "You've signed in here with this number before, so no code is needed." : null}
+        sendLabel={knownHere ? "Continue" : undefined}
+      />
     );
   }
 

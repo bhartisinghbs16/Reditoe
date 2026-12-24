@@ -1,5 +1,5 @@
 import React from "react";
-import { Image, Pressable, ScrollView, View } from "react-native";
+import { Image, Platform, Pressable, ScrollView, View } from "react-native";
 import { useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
@@ -12,6 +12,7 @@ import {
   colors,
 } from "@/components/ui";
 import { Ionicons } from "@expo/vector-icons";
+import { WebSignIn } from "@/components/web-signin";
 import { useSession } from "@/lib/session";
 import { EMPTY_DRAFT, loadDraft, saveDraft } from "@/lib/registration";
 import { LOGO_RATIO, RiderHero } from "@/components/brand";
@@ -133,6 +134,36 @@ export default function Login() {
       setBusy(false);
     }
   };
+
+  if (Platform.OS === "web") {
+    return (
+      <WebSignIn
+        badge="Delivery partner"
+        tagline="Deliveries & Earnings"
+        icon="bicycle-outline"
+        title="Welcome back, partner!"
+        detail="Sign in with your registered mobile number to see your orders, deliveries, and earnings."
+        join={{
+          title: "New to Reditoe?",
+          detail: "Become a delivery partner and start earning",
+          formTitle: "Become a delivery partner",
+          formDetail: "Verify your mobile number first, then complete your application.",
+        }}
+        phone={phone}
+        onPhone={changeNumber}
+        phoneValid={validNumber}
+        code={otp}
+        onCode={setOtp}
+        codeSent={otpSent}
+        busy={busy}
+        resendIn={resendIn}
+        onSubmit={() => void (otpSent ? submitCode() : askForCode())}
+        onResend={() => void askForCode()}
+        notice={notice}
+        error={error}
+      />
+    );
+  }
 
   return (
     <SafeAreaView edges={["top"]} className="flex-1 bg-surface-sunken">
