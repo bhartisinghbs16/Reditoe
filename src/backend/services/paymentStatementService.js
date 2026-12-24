@@ -148,7 +148,7 @@ export async function riderStatementData(riderId, period, { earningIds, bonusTim
       .populate('orderId', 'orderNumber tip')
       .lean(),
     RiderWallet.findOne({ riderId }).lean(),
-    RiderWithdrawal.find({ riderId, status: 'completed', processedAt: range }).sort({ processedAt: 1 }).lean(),
+    RiderWithdrawal.find({ riderId, status: 'processed', processedAt: range }).sort({ processedAt: 1 }).lean(),
     RiderBankAccount.findOne({ riderId }).sort({ createdAt: -1 }).lean(),
     Order.countDocuments({ riderId, createdAt: range }),
     Order.countDocuments({ riderId, createdAt: range, status: 'Cancelled' }),
@@ -316,9 +316,10 @@ const namesOf = async (Model, ids) => new Map(
 );
 
 /** Bonuses credited in the period that no statement has counted, by partner. */
-async function openBonuses(period) {
+async function openBonuses(period, riderId) {
   const inPeriod = (e) => e.type === 'converted' && e.at >= period.start && e.at <= period.end;
   const wallets = await RiderWallet.find({
+    ...(riderId ? { riderId } : {}),
     bonusLedger: { $elemMatch: { type: 'converted', at: { $gte: period.start, $lte: period.end } } },
   }).select('riderId bonusLedger').lean();
 
@@ -339,9 +340,9 @@ async function openBonuses(period) {
  *
  * `payees` is 'all', 'vendors' or 'riders'. Orders already on an earlier
  * statement are left out, so running it twice, or over overlapping days,
- * never bills the same order again.
+ * never bills the same order again. `riderId` limits it to one partner.
  */
-export async function processPayment({ period, payees = 'all', adminId = null }) {
+export async function processPayment({ period, payees = 'all', adminId = null, riderId = null }) {
   const range = { $gte: period.start, $lte: period.end };
   const result = { statements: [], orderInvoices: 0, skipped: [] };
   const notices = [];
@@ -376,11 +377,13 @@ export async function processPayment({ period, payees = 'all', adminId = null })
   }
 
   if (payees !== 'vendors') {
-    const earnings = await RiderEarning.find({ createdAt: range, status: { $ne: 'reversed' } })
+    const earnings = await RiderEarning.find({
+      ...(riderId ? { riderId } : {}), createdAt: range, status: { $ne: 'reversed' },
+    })
       .select('_id riderId').lean();
     const billed = await alreadyOn('earningIds', earnings.map((e) => e._id));
     const open = groupBy(earnings.filter((e) => e.riderId && !billed.has(String(e._id))), 'riderId');
-    const bonuses = await openBonuses(period);
+    const bonuses = await openBonuses(period, riderId);
     // A partner can have a bonus to be paid and no deliveries in the period.
     const ids = [...new Set([...open.keys(), ...bonuses.keys()])];
     const names = await namesOf(User, ids);
@@ -404,14 +407,35 @@ export async function processPayment({ period, payees = 'all', adminId = null })
   return result;
 }
 
+/**
+ * The statement that goes with a partner's withdrawal being paid: everything
+ * they earned that is not on one yet. Never throws; the payment stands anyway.
+ */
+export async function issueForPaidRider(riderId, adminId = null) {
+  try {
+    const now = new Date();
+    const period = billingPeriod(istDay(new Date(now.getTime() - (MAX_PERIOD_DAYS - 1) * DAY_MS)), istDay(now), now);
+    return await processPayment({ period, payees: 'riders', riderId, adminId });
+  } catch (error) {
+    console.error('[payment-statement] after withdrawal failed:', error?.message || error);
+    return null;
+  }
+}
+
 /* ── The documents of one statement ─────────────────────────────────────── */
 
 const feeInvoiceNumber = (statement) => statement.number.replace(/^VPS-/, 'VTI-');
 
 /** What can be opened for a statement. */
 function documentsOf(statement) {
-  const documents = [{ type: 'statement', part: 1, title: 'Payment statement', detail: statement.number }];
-  if (statement.payeeType === 'rider') return documents;
+  const rider = statement.payeeType === 'rider';
+  const documents = [{
+    type: 'statement',
+    part: 1,
+    title: rider ? 'Payout invoice & earnings statement' : 'Payment statement',
+    detail: statement.number,
+  }];
+  if (rider) return documents;
 
   documents.push({
     type: 'fee_invoice', part: 1, title: 'Tax invoice for Reditoe fees', detail: feeInvoiceNumber(statement),

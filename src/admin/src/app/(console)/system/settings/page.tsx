@@ -205,9 +205,11 @@ export default function SettingsPage() {
   // empty form after the data lands.
   const [draft, setDraft] = React.useState<SettingsShape>({});
   const [dirty, setDirty] = React.useState(false);
+  const [touched, setTouched] = React.useState<string[]>([]);
   const [seededFrom, setSeededFrom] = React.useState<SettingsShape | null>(null);
 
-  if (settings.data && settings.data !== seededFrom) {
+  // Not while there are unsaved edits: a background refetch would undo them.
+  if (settings.data && settings.data !== seededFrom && !dirty) {
     setSeededFrom(settings.data);
     setDraft(settings.data);
     setDirty(false);
@@ -215,6 +217,7 @@ export default function SettingsPage() {
 
   function set(key: string, value: unknown) {
     setDraft((current) => ({ ...current, [key]: value }));
+    setTouched((keys) => (keys.includes(key) ? keys : [...keys, key]));
     setDirty(true);
   }
 
@@ -243,7 +246,15 @@ export default function SettingsPage() {
 
   async function onSave() {
     try {
-      await save.mutateAsync(draft);
+      // Referral amounts are sent only when they were edited here, and alone
+      // when nothing else was: a tab left open must not write old ones back.
+      const only = touched.every((key) => key === "referralSettings");
+      const { referralSettings, ...rest } = draft;
+      await save.mutateAsync({
+        ...(only ? {} : rest),
+        ...(touched.includes("referralSettings") ? { referralSettings } : {}),
+      });
+      setTouched([]);
       setDirty(false);
       toast.success("Settings saved");
     } catch (error) {
@@ -782,7 +793,7 @@ export default function SettingsPage() {
           <TabsContent value="referral">
             <Panel title="Referral programme" description="Set separate rewards for customer, vendor and delivery-partner referrals. These values are controlled by Admin and are used by the User app immediately after saving.">
               <div className="space-y-4">
-                <ToggleRow label="Referral programme enabled" description="Allow users to create referral invitations." checked={referralFlag("enabled", true)} onCheckedChange={(checked) => setReferral("enabled", checked)} />
+                <ToggleRow label="Referral programme enabled" description="Allow users to create referral invitations." checked={referralFlag("enabled", false)} onCheckedChange={(checked) => setReferral("enabled", checked)} />
                 <div className="grid gap-4 md:grid-cols-3">
                   <Field label="User referral reward (₹)" htmlFor="userReferralAmount" hint="Paid to the referring user after the referred customer completes the referral condition.">
                     <Input id="userReferralAmount" type="number" min={0} value={referralValue("userReferralAmount")} onChange={(e) => setReferral("userReferralAmount", Number(e.target.value))} />

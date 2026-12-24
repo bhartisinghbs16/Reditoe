@@ -240,6 +240,8 @@ const orderSchema = new mongoose.Schema({
     coordinates: {
       latitude: Number,
       longitude: Number,
+      /** Looked up from the written address: near the door, not at it. */
+      approximate: Boolean,
     },
   },
   paymentMethod: {
@@ -385,6 +387,8 @@ const orderSchema = new mongoose.Schema({
   radiusDispatch: {
     state: { type: String, enum: ['running', 'done', null], default: null },
     round: { type: Number, default: 0 },
+    /** When every round ran out with nobody accepting: the admin has to assign it. */
+    failedAt: { type: Date, default: null },
     offeredTo: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
   },
 
@@ -451,6 +455,7 @@ const orderSchema = new mongoose.Schema({
 
 // The dispatch timer asks for running rounds every few seconds.
 orderSchema.index({ 'radiusDispatch.state': 1, dispatchExpiresAt: 1 });
+orderSchema.index({ 'radiusDispatch.failedAt': 1 }, { sparse: true });
 
 // Ensure orderNumber in API responses (for legacy orders without it). Never overwrite stored.
 function ensureOrderNumber(doc) {

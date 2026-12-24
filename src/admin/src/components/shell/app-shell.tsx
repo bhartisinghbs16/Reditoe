@@ -7,6 +7,8 @@ import { useSession } from "@/components/providers";
 import { SidebarNav } from "@/components/shell/sidebar-nav";
 import { Topbar } from "@/components/shell/topbar";
 import { CommandPalette, useCommandPalette } from "@/components/shell/command-palette";
+import { NeedsPartnerToasts } from "@/components/orders/needs-partner-alerts";
+import { useOrdersNeedingPartner } from "@/lib/queries";
 import { BrandMark } from "@/components/shell/brand";
 import { hueForRoute } from "@/lib/accent";
 import { accessForPath, canAccess, navigationFor } from "@/lib/nav";
@@ -64,6 +66,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { status, user } = useSession();
   const [drawerOpen, setDrawerOpen] = React.useState(false);
   const palette = useCommandPalette();
+  const unassigned = useOrdersNeedingPartner(
+    status === "authenticated" && canAccess(user?.permissions, accessForPath("/orders"))
+  );
 
   React.useEffect(() => {
     if (status === "unauthenticated") router.replace("/login");
@@ -92,6 +97,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <Topbar
           onOpenSidebar={() => setDrawerOpen(true)}
           onOpenSearch={() => palette.setOpen(true)}
+          notificationCount={unassigned.data?.length ?? 0}
         />
         <main className="relative flex-1 px-4 py-4 lg:px-5 lg:py-5">
           <div
@@ -108,6 +114,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </main>
       </div>
 
+      <NeedsPartnerToasts orders={unassigned.data} />
       <CommandPalette open={palette.open} onOpenChange={palette.setOpen} />
     </div>
   );

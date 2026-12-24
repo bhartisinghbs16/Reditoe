@@ -17,6 +17,10 @@ import axios from 'axios';
  * Looks up one address. Returns null rather than throwing: an address that
  * cannot be located is still an address, and refusing to save it would be a
  * worse failure than pricing that one delivery from the base fare.
+ *
+ * `approximate` is true unless Google matched the building itself. Such a
+ * point is good enough to price a delivery with, but it can be the middle of
+ * the street or of the town, so a rider must not be navigated to it.
  */
 export const geocodeAddress = async (parts) => {
   const key = process.env.GOOGLE_MAPS_API_KEY;
@@ -39,10 +43,14 @@ export const geocodeAddress = async (parts) => {
       return null;
     }
 
-    const point = data.results[0].geometry?.location;
+    const [match] = data.results;
+    const point = match.geometry?.location;
     if (!Number.isFinite(point?.lat) || !Number.isFinite(point?.lng)) return null;
 
-    return { latitude: point.lat, longitude: point.lng };
+    const exact =
+      !match.partial_match &&
+      ['ROOFTOP', 'RANGE_INTERPOLATED'].includes(match.geometry?.location_type);
+    return { latitude: point.lat, longitude: point.lng, approximate: !exact };
   } catch (error) {
     console.warn('[geocode] lookup failed:', error.message);
     return null;

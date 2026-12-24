@@ -21,6 +21,7 @@ import type {
   Invoice,
   MenuItem,
   NotificationRecord,
+  OrderNeedingPartner,
   Order,
   PaymentStatement,
   ProcessPaymentResult,
@@ -377,6 +378,21 @@ export const useActivityLogs = listHook<ActivityLog>(
   "logs",
   "activity"
 );
+/**
+ * Orders waiting for somebody to assign a partner by hand. Asked for often,
+ * and also while the tab is in the background: food is getting cold.
+ */
+export function useOrdersNeedingPartner(enabled = true) {
+  return useQuery<OrderNeedingPartner[]>({
+    queryKey: ["orders", "needs-partner"],
+    queryFn: async () =>
+      (await api.get<{ orders?: OrderNeedingPartner[] }>("/admin/orders/needs-partner"))?.orders ?? [],
+    enabled,
+    refetchInterval: 15_000,
+    refetchIntervalInBackground: true,
+  });
+}
+
 export const useNotifications = listHook<NotificationRecord>(
   "/admin/notifications",
   "notifications",

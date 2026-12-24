@@ -4,7 +4,8 @@
  * The request goes to every available partner within 1 km of the restaurant.
  * If nobody accepts in a minute it goes to everyone within 2 km, then 3, 4 and
  * 5, a minute each, always leaving out those who rejected it. The first to
- * accept has it and it disappears for the rest.
+ * accept has it and it disappears for the rest. When the 5 km minute runs out
+ * too, the admin panel is alerted so that somebody can be assigned by hand.
  *
  * This runs ahead of the existing dispatch, which is unchanged: an order that
  * is Ready with nobody on it, and no round still running, is dispatched the
@@ -15,6 +16,7 @@
  */
 import Order from '../models/Order.js';
 import User from '../models/User.js';
+import Notification from '../models/Notification.js';
 import notificationService from './notificationService.js';
 import { triggerAutoDispatchForReadyOrder, distanceKmBetween, riderPoint } from './riderDispatchService.js';
 import { OFFERABLE_STATUSES, pointOf } from './riderStageService.js';
@@ -45,12 +47,58 @@ const partnersWithin = async (centre, radiusKm, declined) => {
     .sort((a, b) => a.distanceKm - b.distanceKm);
 };
 
+const WHY = {
+  no_partner_within_5km: 'No delivery partner within 5 km accepted it.',
+  restaurant_location_missing:
+    'The restaurant has no map location saved, so no delivery partner could be asked.',
+};
+
+/** One line in the admin panel's notifications, linked to the order. */
+const alertAdmin = async (order, reason) => {
+  try {
+    const now = new Date();
+    await Notification.create({
+      title: `Order #${order.orderNumber || String(order._id).slice(-6)} needs a delivery partner`,
+      message: `${order.restaurantId?.name || 'Restaurant'}: ${WHY[reason] || WHY.no_partner_within_5km} Please assign one manually.`,
+      type: 'ALERT',
+      recipient: 'ADMIN',
+      orderId: order._id,
+      isSent: true,
+      sentAt: now,
+    });
+  } catch (error) {
+    console.error('[RadiusDispatchAdminAlert]', error?.message || error);
+  }
+};
+
+/** Orders whose rounds ran out and that still have nobody. Leaves the list once assigned. */
+export const ordersNeedingPartner = async () => {
+  const orders = await Order.find({
+    'radiusDispatch.failedAt': { $ne: null },
+    riderId: null,
+    status: { $in: OFFERABLE_STATUSES },
+  })
+    .select('orderNumber status radiusDispatch.failedAt dispatchFailureReason restaurantId createdAt')
+    .populate('restaurantId', 'name')
+    .sort({ 'radiusDispatch.failedAt': -1 })
+    .limit(50);
+  return orders.map((order) => ({
+    id: String(order._id),
+    orderNumber: order.orderNumber,
+    restaurantName: order.restaurantId?.name || 'Restaurant',
+    status: order.status,
+    failedAt: order.radiusDispatch.failedAt,
+    createdAt: order.createdAt,
+  }));
+};
+
 const finish = async (order, reason) => {
   const closed = await Order.findOneAndUpdate(
     { _id: order._id, riderId: null, 'radiusDispatch.state': order.radiusDispatch?.state ?? null },
     {
       $set: {
         'radiusDispatch.state': 'done',
+        'radiusDispatch.failedAt': new Date(),
         dispatchState: 'expired',
         dispatchFailureReason: reason,
         candidateRiderIds: [],
@@ -59,6 +107,7 @@ const finish = async (order, reason) => {
     { new: true }
   );
   if (!closed) return;
+  await alertAdmin(order, reason);
   await pushRequestClosed(order._id, order.candidateRiderIds);
   // Already cooked: hand over to the usual dispatch now rather than on a poll.
   if (closed.status === 'Ready') {
@@ -91,6 +140,7 @@ const runRound = async (order, round, now) => {
       $set: {
         'radiusDispatch.state': 'running',
         'radiusDispatch.round': round,
+        'radiusDispatch.failedAt': null,
         dispatchState: 'pending',
         dispatchStartedAt: now,
         dispatchExpiresAt: expiresAt,

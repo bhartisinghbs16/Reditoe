@@ -29,12 +29,19 @@ router.get('/config', async (req, res) => {
   try {
     const { getReferralProgramConfig } = await import('../services/referralService.js');
     const config = await getReferralProgramConfig();
+    // Always the setting as it is now, never a copy a phone or proxy kept.
+    res.set('Cache-Control', 'no-store');
     res.json({
       status: 'success',
       data: {
         enabled: config.enabled !== false,
         referrerAmount: Number(config.userReferralAmount) || 0,
         refereeAmount: Number(config.refereeRewardAmount) || 0,
+        amounts: {
+          user: Number(config.userReferralAmount) || 0,
+          vendor: Number(config.vendorReferralAmount) || 0,
+          delivery_partner: Number(config.deliveryReferralAmount) || 0,
+        },
       },
     });
   } catch (error) {

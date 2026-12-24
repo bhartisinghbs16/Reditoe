@@ -430,7 +430,11 @@ export const triggerOrderBroadcast = async (req, res) => {
 /** Both ends of the trip and what it pays: what every rider screen needs. */
 const tripDetails = (order) => ({
   restaurantLocation: pointOf(order.restaurantId?.address?.coordinates),
-  dropLocation: pointOf(order.deliveryAddress?.coordinates),
+  // A pin that was only looked up from the text is left out, and the app then
+  // navigates by the written address: it would lead to a nearby place.
+  dropLocation: order.deliveryAddress?.coordinates?.approximate
+    ? null
+    : pointOf(order.deliveryAddress?.coordinates),
   deliveryDistanceKm: order.distanceKmUsed || null,
   riderEarning: riderEarningFor(order),
   riderStage: riderStageOf(order),

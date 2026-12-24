@@ -22,7 +22,9 @@ export const getNotifications = async (req, res) => {
 
     const filter = {};
     if (type && TYPES.includes(type)) filter.type = type;
-    if (recipient && RECIPIENTS.includes(recipient)) filter.recipient = recipient;
+    if (recipient && [...RECIPIENTS, 'ADMIN'].includes(recipient)) filter.recipient = recipient;
+    // The campaign list is about messages to people, not the console's own alerts.
+    else if (recipient === 'PEOPLE') filter.recipient = { $ne: 'ADMIN' };
     if (isSent !== undefined && isSent !== '') {
       filter.isSent = isSent === 'true';
     }

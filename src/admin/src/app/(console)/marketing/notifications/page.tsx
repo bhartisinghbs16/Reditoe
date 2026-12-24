@@ -37,7 +37,7 @@ const STATUS_OPTIONS = [
 
 export default function PushNotificationsPage() {
   const list = useListState({ audience: "", status: "" });
-  const notifications = useNotifications(list.params);
+  const notifications = useNotifications({ ...list.params, recipient: "PEOPLE" });
   const createNotification = useCreateNotification();
   const [composing, setComposing] = React.useState(false);
 

@@ -11,7 +11,8 @@ import { EmptyState, ErrorState } from "@/components/common/empty-state";
 import { SegmentedTabs } from "@/components/common/filter-bar";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useNotifications } from "@/lib/queries";
+import { NeedsPartnerList } from "@/components/orders/needs-partner-alerts";
+import { useNotifications, useOrdersNeedingPartner } from "@/lib/queries";
 import { dateTime, number as formatNumber, relativeTime, titleCase } from "@/lib/format";
 import type { NotificationRecord } from "@/lib/types";
 
@@ -26,6 +27,7 @@ const TABS = [
 export default function NotificationsInboxPage() {
   const [type, setType] = React.useState("");
   const notifications = useNotifications({ page: 1, limit: 50, type: type || undefined });
+  const unassigned = useOrdersNeedingPartner();
   const rows = notifications.data?.items ?? [];
 
   return (
@@ -65,6 +67,8 @@ export default function NotificationsInboxPage() {
           loading={notifications.isPending}
         />
       </StatGrid>
+
+      <NeedsPartnerList orders={unassigned.data} />
 
       <SegmentedTabs
         value={type}
@@ -116,6 +120,14 @@ export default function NotificationsInboxPage() {
                   <p className="mt-0.5 text-sm text-muted-foreground text-pretty">
                     {notification.message ?? "—"}
                   </p>
+                  {notification.orderId && (
+                    <Link
+                      href={`/orders/${notification.orderId}`}
+                      className="mt-1 inline-block text-sm font-medium text-primary hover:underline"
+                    >
+                      Open order
+                    </Link>
+                  )}
                   <p className="mt-1 text-xs text-muted-foreground">
                     <time dateTime={notification.createdAt}>
                       {relativeTime(notification.sentAt ?? notification.createdAt)}

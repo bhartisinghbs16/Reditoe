@@ -30,6 +30,8 @@ const addressSchema = new mongoose.Schema({
   coordinates: {
     latitude: Number,
     longitude: Number,
+    /** Looked up from the written address: near the door, not at it. */
+    approximate: Boolean,
   },
 }, {
   _id: true,

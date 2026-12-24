@@ -651,8 +651,20 @@ export interface ActivityLog extends Timestamped {
   metadata?: Record<string, unknown>;
 }
 
+/** An order no delivery partner within 5 km accepted, still without one. */
+export interface OrderNeedingPartner {
+  id: string;
+  orderNumber: string;
+  restaurantName: string;
+  status: string;
+  failedAt: string;
+  createdAt: string;
+}
+
 export interface NotificationRecord extends Timestamped {
   _id: string;
+  /** Set on the console's own alerts about an order. */
+  orderId?: string | null;
   title?: string;
   message?: string;
   type?: string;

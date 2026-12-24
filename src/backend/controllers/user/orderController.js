@@ -640,6 +640,27 @@ export const previewOrderPricing = async (req, res) => {
   }
 };
 
+/**
+ * The delivery address with its pin marked approximate when it is one.
+ *
+ * The app sends back only latitude and longitude, so whether the point was
+ * taken at the door or looked up from the text is read from the saved address
+ * it came from.
+ */
+const withPinQuality = (deliveryAddress, savedAddresses) => {
+  const pin = deliveryAddress?.coordinates;
+  if (pin?.latitude == null) return deliveryAddress;
+  const approximate = (savedAddresses || []).some(
+    ({ coordinates: saved }) =>
+      saved?.approximate &&
+      Number(saved.latitude) === Number(pin.latitude) &&
+      Number(saved.longitude) === Number(pin.longitude)
+  );
+  return approximate
+    ? { ...deliveryAddress, coordinates: { ...pin, approximate: true } }
+    : deliveryAddress;
+};
+
 // Create order - POST /api/orders/create
 export const createOrder = async (req, res) => {
   try {
@@ -933,7 +954,7 @@ export const createOrder = async (req, res) => {
       discountFundedBy: couponResult.fundedBy || 'platform',
       total: roundedTotal,
       status: initialOrderStatus,
-      deliveryAddress: deliveryAddress || user.savedAddresses[0] || {},
+      deliveryAddress: withPinQuality(deliveryAddress, user.savedAddresses) || user.savedAddresses[0] || {},
       paymentMethod: finalPaymentMethod,
       paymentStatus: paidByWallet ? 'paid' : 'pending',
       ...(paidByWallet ? { paidAt: new Date() } : {}),

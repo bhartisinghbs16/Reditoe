@@ -11,7 +11,19 @@ import User from '../../models/User.js';
 import Restaurant from '../../models/Restaurant.js';
 import DeliveryBoy from '../../models/DeliveryBoy.js';
 import Dispute from '../../models/Dispute.js';
+import { ordersNeedingPartner } from '../../services/radiusDispatchService.js';
 import mongoose from 'mongoose';
+
+/** GET /admin/orders/needs-partner - nobody accepted within 5 km; assign by hand. */
+export const getOrdersNeedingPartner = async (_req, res) => {
+  try {
+    const orders = await ordersNeedingPartner();
+    return res.json({ status: 'success', data: { orders } });
+  } catch (error) {
+    console.error('[needs-partner]', error?.message || error);
+    return res.status(500).json({ status: 'error', message: 'Could not load unassigned orders' });
+  }
+};
 import websocketService from '../../services/websocketService.js';
 import { closeOrderCommunicationIfNeeded } from '../../services/orderCommunicationLifecycleService.js';
 import notificationService from '../../services/notificationService.js';

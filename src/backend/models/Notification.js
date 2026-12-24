@@ -24,7 +24,8 @@ const notificationSchema = new mongoose.Schema({
   recipient: {
     type: String,
     required: true,
-    enum: ['ALL', 'CUSTOMERS', 'VENDORS', 'RIDERS', 'SPECIFIC'],
+    // ADMIN is an alert for the console itself; it is never sent to a phone.
+    enum: ['ALL', 'CUSTOMERS', 'VENDORS', 'RIDERS', 'SPECIFIC', 'ADMIN'],
   },
   isSent: {
     type: Boolean,
@@ -32,6 +33,12 @@ const notificationSchema = new mongoose.Schema({
   },
   sentAt: {
     type: Date,
+    default: null,
+  },
+  /** The order an ADMIN alert is about. */
+  orderId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Order',
     default: null,
   },
   createdBy: {

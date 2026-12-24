@@ -95,11 +95,11 @@ export function buildStatementData({
       totalEarning, incentive, tips, bonus: bonusAmount, platformFee, penalty, tds, netPayable,
     },
     payout: {
-      status: settled ? 'Paid' : 'Pending',
-      date: settled && lastPaid ? formatDate(lastPaid.processedAt || lastPaid.updatedAt) : '',
-      paid: settled ? paid : 0,
+      status: settled ? 'Paid' : paid > 0 ? 'Partly paid' : 'Pending',
+      date: lastPaid ? formatDate(lastPaid.processedAt || lastPaid.updatedAt) : '',
+      paid,
       mode: lastPaid?.autopayReference || lastPaid?.isAutopay ? 'NEFT (auto)' : lastPaid ? 'NEFT' : '',
-      utr: settled && lastPaid ? (lastPaid.transactionReference || lastPaid.autopayReference || '') : '',
+      utr: lastPaid ? (lastPaid.transactionReference || lastPaid.autopayReference || '') : '',
       account: maskAccount(bank.accountNumber),
     },
     activity: {

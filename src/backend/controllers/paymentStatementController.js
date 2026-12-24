@@ -23,11 +23,11 @@ const broke = (res, error, what) => {
 
 const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
-async function sendDocument(res, statement, type, part) {
+async function sendDocument(res, statement, type, part, { inline = false } = {}) {
   const file = statement && (await renderDocument(statement, String(type || 'statement'), Number(part) || 1));
   if (!file) return fail(res, 404, 'Document not found');
   res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Disposition', `attachment; filename="${file.filename.replace(/[^\w.-]/g, '')}"`);
+  res.setHeader('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename="${file.filename.replace(/[^\w.-]/g, '')}"`);
   res.setHeader('Content-Length', file.buffer.length);
   res.setHeader('Cache-Control', 'private, no-store');
   return res.send(file.buffer);
@@ -153,7 +153,8 @@ export const openPaymentDocument = async (req, res) => {
   }
   try {
     const statement = await PaymentStatement.findById(claims.statementId).lean();
-    return await sendDocument(res, statement, claims.type, claims.part);
+    // ?view=1 shows it in the browser; otherwise it is saved to the phone.
+    return await sendDocument(res, statement, claims.type, claims.part, { inline: req.query.view === '1' });
   } catch (error) {
     return broke(res, error, 'link download');
   }

@@ -5,6 +5,7 @@
 import RiderWithdrawal from '../../models/RiderWithdrawal.js';
 import RiderWallet from '../../models/RiderWallet.js';
 import User from '../../models/User.js';
+import { issueForPaidRider } from '../../services/paymentStatementService.js';
 import mongoose from 'mongoose';
 
 /**
@@ -329,6 +330,9 @@ export const processWithdrawal = async (req, res) => {
       wallet.totalWithdrawn += withdrawal.amount;
       await wallet.save();
     }
+
+    // Their app shows the document for it straight away.
+    await issueForPaidRider(withdrawal.riderId, adminId);
 
     // Populate rider information for response
     await withdrawal.populate('riderId', 'name email phone riderId');

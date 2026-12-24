@@ -11,6 +11,7 @@ import {
   updateOrderStatus,
   assignRiderToOrder,
   getLiveOrders,
+  getOrdersNeedingPartner,
   cancelOrder,
   markRefund,
   resolveDispute,
@@ -22,6 +23,7 @@ const router = express.Router();
 // Specific routes before :id
 router.get('/', getOrders);
 router.get('/live', getLiveOrders);
+router.get('/needs-partner', getOrdersNeedingPartner);
 router.patch('/:id/status', updateOrderStatus);
 router.patch('/:id/assign-rider', assignRiderToOrder);
 router.patch('/:id/cancel', cancelOrder);
