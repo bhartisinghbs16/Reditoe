@@ -19,7 +19,7 @@ import {
   Txt,
   colors,
 } from "@/components/ui";
-import { ago, money, time } from "@/lib/format";
+import { ago, date, friendlyDateTime, money, time } from "@/lib/format";
 import { img } from "@/lib/images";
 import { categoryTint, stageStyle } from "@/lib/theme";
 import {
@@ -42,12 +42,17 @@ import { callNumber } from "@/lib/call";
  * timestamps cannot be read side by side at phone width.
  */
 
-const STEPS: { label: string; icon: keyof typeof Ionicons.glyphMap; offset: number }[] = [
-  { label: "Order Placed", icon: "bag-check-outline", offset: 0 },
-  { label: "Confirmed", icon: "checkmark", offset: 1 },
-  { label: "Preparing", icon: "restaurant-outline", offset: 9 },
-  { label: "Out for Delivery", icon: "bicycle-outline", offset: 19 },
-  { label: "Delivered", icon: "home-outline", offset: 34 },
+const STEPS: {
+  label: string;
+  icon: keyof typeof Ionicons.glyphMap;
+  /** The server statuses that mean this step was reached. */
+  statuses: string[];
+}[] = [
+  { label: "Order Placed", icon: "bag-check-outline", statuses: [] },
+  { label: "Confirmed", icon: "checkmark", statuses: ["Order Confirmed"] },
+  { label: "Preparing", icon: "restaurant-outline", statuses: ["Processing", "Preparing"] },
+  { label: "Out for Delivery", icon: "bicycle-outline", statuses: ["OnWay"] },
+  { label: "Delivered", icon: "home-outline", statuses: ["Delivered"] },
 ];
 
 /** How far down the five steps a given stage has reached. */
@@ -65,14 +70,17 @@ function reachedCount(stage: OrderStage): number {
 
 function Timeline({ order }: { order: VendorOrder }) {
   const reached = reachedCount(order.stage);
-  const placed = new Date(order.placedAt).getTime();
 
   return (
     <View className="px-4 pb-1">
       {STEPS.map((step, index) => {
         const done = index < reached;
         const last = index === STEPS.length - 1;
-        const at = new Date(placed + step.offset * 60_000);
+        // When the server recorded it; no time is shown for one it did not.
+        const at =
+          index === 0
+            ? order.placedAt
+            : order.timeline.find((event) => step.statuses.includes(event.status))?.at;
 
         return (
           <View key={step.label} className="flex-row gap-3">
@@ -105,7 +113,7 @@ function Timeline({ order }: { order: VendorOrder }) {
                 {step.label}
               </Txt>
               <Txt size="micro" tone="faint">
-                {done ? `18 May, ${time(at)}` : "Pending"}
+                {!done ? "Pending" : at ? friendlyDateTime(at) : "Done"}
               </Txt>
             </View>
           </View>
@@ -133,7 +141,7 @@ function SummaryCard({ order }: { order: VendorOrder }) {
         #{order.reference}
       </Txt>
       <Txt size="tiny" tone="muted" className="mt-0.5">
-        18 May 2024, {time(order.placedAt)}
+        {date(order.placedAt)}, {time(order.placedAt)}
       </Txt>
       <View className="mt-1.5 self-start rounded-chip bg-surface-sunken px-2 py-1">
         <Txt size="micro" tone="soft">

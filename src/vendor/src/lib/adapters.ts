@@ -213,6 +213,9 @@ export function toOrder(raw: any): VendorOrder {
           rating: Number(rider.rating) || undefined,
         }
       : undefined,
+    timeline: (Array.isArray(raw?.timeline) ? raw.timeline : [])
+      .filter((entry: any) => entry?.status && entry?.timestamp)
+      .map((entry: any) => ({ status: String(entry.status), at: String(entry.timestamp) })),
     cancelReason: raw?.cancellationReason || raw?.adminNotes || undefined,
     notes: raw?.notes ? [String(raw.notes)] : undefined,
   };

@@ -88,6 +88,8 @@ export interface VendorOrder {
     photo?: string;
     rating?: number;
   };
+  /** What the server recorded, and when. Oldest first. */
+  timeline: { status: string; at: string }[];
   cancelReason?: string;
   notes?: string[];
 }
