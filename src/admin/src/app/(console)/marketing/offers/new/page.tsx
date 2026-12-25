@@ -11,7 +11,6 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -80,29 +79,8 @@ const recipients = (list?: Coupon["assignedUsers"]): Recipient[] =>
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri"];
 const WEEKEND = ["Sat", "Sun"];
-
-const TOGGLES = [
-  {
-    key: "firstOrderOnly" as const,
-    label: "First order only",
-    hint: "Valid only on a customer's first order.",
-  },
-  {
-    key: "stackable" as const,
-    label: "Stackable with other offers",
-    hint: "Allow combining with other offers.",
-  },
-  {
-    key: "showOnBanner" as const,
-    label: "Show on banner",
-    hint: "Surface this offer on banners and sections.",
-  },
-  {
-    key: "highlight" as const,
-    label: "Highlight offer",
-    hint: "Mark as special or highlighted.",
-  },
-];
+/** The server counts days from Sunday. */
+const DAY_NUMBER: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
 
 const NOTES = [
   "Make the code unique and easy to remember.",
@@ -112,7 +90,6 @@ const NOTES = [
 
 interface FormState {
   name: string;
-  applyMode: string;
   code: string;
   description: string;
   audience: CouponAudience;
@@ -124,19 +101,16 @@ interface FormState {
   minOrderValue: string;
   maxDiscount: string;
   usageLimit: string;
+  perUserLimit: string;
   startDate: string;
   endDate: string;
   timezone: string;
   days: string[];
   firstOrderOnly: boolean;
-  stackable: boolean;
-  showOnBanner: boolean;
-  highlight: boolean;
 }
 
 const EMPTY: FormState = {
   name: "",
-  applyMode: "code",
   code: "",
   description: "",
   audience: "all",
@@ -147,14 +121,12 @@ const EMPTY: FormState = {
   minOrderValue: "",
   maxDiscount: "",
   usageLimit: "",
+  perUserLimit: "",
   startDate: "",
   endDate: "",
   timezone: "Asia/Kolkata (IST)",
   days: [...DAYS],
   firstOrderOnly: false,
-  stackable: false,
-  showOnBanner: true,
-  highlight: false,
 };
 
 function Field({
@@ -231,6 +203,11 @@ function formFrom(coupon: Coupon): FormState {
     minOrderValue: text(coupon.minOrderValue),
     maxDiscount: text(coupon.maxDiscount),
     usageLimit: text(coupon.usageLimit),
+    perUserLimit: text(coupon.perUserLimit),
+    days: coupon.activeDays?.length
+      ? DAYS.filter((day) => coupon.activeDays?.includes(DAY_NUMBER[day]))
+      : [...DAYS],
+    firstOrderOnly: coupon.firstOrderOnly === true,
     startDate: localInput(coupon.validFrom),
     endDate: localInput(coupon.validTill),
   };
@@ -310,8 +287,7 @@ function OfferForm({ editing }: { editing?: Coupon }) {
   function validate() {
     const next: Partial<Record<keyof FormState, string>> = {};
     if (!form.name.trim()) next.name = "Give the offer a name.";
-    if (form.applyMode === "code" && !form.code.trim())
-      next.code = "A code is required when the customer applies it.";
+    if (!form.code.trim()) next.code = "Customers need a code to use the offer.";
     if (!(discountValue > 0)) next.discountValue = "Enter a discount.";
     if (!isFlat && discountValue > 100)
       next.discountValue = "A percentage discount can't exceed 100%.";
@@ -329,6 +305,7 @@ function OfferForm({ editing }: { editing?: Coupon }) {
       new Date(form.endDate).getTime() < new Date(form.startDate).getTime()
     )
       next.endDate = "The end date must be on or after the start date.";
+    if (form.days.length === 0) next.days = "Pick at least one day.";
     setErrors(next);
     return Object.keys(next).length === 0;
   }
@@ -347,6 +324,9 @@ function OfferForm({ editing }: { editing?: Coupon }) {
       maxDiscount: isFlat ? null : maxDiscount || null,
       minOrderValue: minOrder || null,
       usageLimit: Number(form.usageLimit) || null,
+      perUserLimit: Number(form.perUserLimit) || null,
+      activeDays: form.days.map((day) => DAY_NUMBER[day]),
+      firstOrderOnly: form.firstOrderOnly,
       validFrom: instant(form.startDate, form.timezone),
       validTill: instant(form.endDate, form.timezone),
       audience: form.audience,
@@ -360,13 +340,10 @@ function OfferForm({ editing }: { editing?: Coupon }) {
       } else {
         await create.mutateAsync({
           ...draft,
-          code:
-            form.applyMode === "code"
-              ? form.code.trim().toUpperCase()
-              : `AUTO-${form.name.trim().slice(0, 12).toUpperCase().replace(/\s+/g, "")}`,
+          code: form.code.trim().toUpperCase(),
           isActive: true,
         });
-        toast.success(`${draft.title} created. The days and the additional settings are not stored yet.`);
+        toast.success(`${draft.title} created.`);
       }
       router.push("/marketing/offers");
     } catch (error) {
@@ -406,63 +383,15 @@ function OfferForm({ editing }: { editing?: Coupon }) {
                 />
               </Field>
 
-              <Field label="Offer Type" required>
-                <RadioGroup
-                  value={form.applyMode}
-                  onValueChange={(value) => set("applyMode", value)}
-                  className="grid gap-2 sm:grid-cols-2"
-                >
-                  {[
-                    {
-                      value: "code",
-                      title: "Coupon code",
-                      hint: "The customer applies a code.",
-                    },
-                    {
-                      value: "auto",
-                      title: "Auto apply",
-                      hint: "Applied automatically at checkout.",
-                    },
-                  ].map((option) => (
-                    <label
-                      key={option.value}
-                      htmlFor={`mode-${option.value}`}
-                      className={cn(
-                        "flex cursor-pointer items-start gap-2.5 rounded-xl border p-3 transition-colors",
-                        form.applyMode === option.value
-                          ? "border-primary bg-primary/5"
-                          : "border-border hover:bg-muted/50"
-                      )}
-                    >
-                      <RadioGroupItem
-                        value={option.value}
-                        id={`mode-${option.value}`}
-                        className="mt-0.5"
-                      />
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-[0.8125rem] font-medium">
-                          {option.title}
-                        </span>
-                        <span className="block text-[0.6875rem] text-muted-foreground">
-                          {option.hint}
-                        </span>
-                      </span>
-                    </label>
-                  ))}
-                </RadioGroup>
-              </Field>
-
               <Field
                 label="Offer Code"
                 htmlFor="code"
-                required={form.applyMode === "code"}
+                required
                 error={errors.code}
                 hint={
                   editing
                     ? "The code cannot be changed, because orders already use it."
-                    : form.applyMode === "code"
-                      ? "Customers type this to claim the offer."
-                      : "Auto-applied offers still get a code for reporting."
+                    : "Customers type this, or pick it from the list, at checkout."
                 }
               >
                 <Input
@@ -615,18 +544,46 @@ function OfferForm({ editing }: { editing?: Coupon }) {
               </Field>
 
               <Field
-                label="Usage Limit"
+                label="Total uses"
                 htmlFor="usageLimit"
-                hint="Leave empty for unlimited."
+                hint="By all customers together. Empty means no limit."
               >
                 <Input
                   id="usageLimit"
                   inputMode="numeric"
                   value={form.usageLimit}
-                  placeholder="1"
+                  placeholder="No limit"
                   onChange={(event) => set("usageLimit", event.target.value)}
                 />
               </Field>
+
+              <Field
+                label="Uses per customer"
+                htmlFor="perUserLimit"
+                hint="Empty means no limit."
+              >
+                <Input
+                  id="perUserLimit"
+                  inputMode="numeric"
+                  value={form.perUserLimit}
+                  placeholder="No limit"
+                  onChange={(event) => set("perUserLimit", event.target.value)}
+                />
+              </Field>
+
+              <div className="flex items-start justify-between gap-4 pt-1">
+                <div className="min-w-0">
+                  <Label htmlFor="firstOrderOnly">First order only</Label>
+                  <p className="mt-1 text-[0.75rem] text-muted-foreground">
+                    Only for customers who have never ordered.
+                  </p>
+                </div>
+                <Switch
+                  id="firstOrderOnly"
+                  checked={form.firstOrderOnly}
+                  onCheckedChange={(checked) => set("firstOrderOnly", checked)}
+                />
+              </div>
             </div>
           </Panel>
 
@@ -677,7 +634,10 @@ function OfferForm({ editing }: { editing?: Coupon }) {
             </div>
 
             <div className="mt-4 border-t border-border pt-3">
-              <Label>Valid On</Label>
+              <Label>Days it works (Indian time)</Label>
+              {errors.days && (
+                <p className="mt-1 text-[0.75rem] text-danger-foreground">{errors.days}</p>
+              )}
               <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                 {[
                   { label: "All days", days: DAYS },
@@ -715,33 +675,6 @@ function OfferForm({ editing }: { editing?: Coupon }) {
                 ))}
               </div>
             </div>
-          </Panel>
-
-          <Panel title="4. Additional Settings">
-            <div className="grid gap-x-8 sm:grid-cols-2">
-              {TOGGLES.map((toggle) => (
-                <div
-                  key={toggle.key}
-                  className="flex items-start justify-between gap-4 py-2.5"
-                >
-                  <div className="min-w-0">
-                    <p className="text-[0.8125rem] font-medium">{toggle.label}</p>
-                    <p className="text-[0.6875rem] text-muted-foreground">
-                      {toggle.hint}
-                    </p>
-                  </div>
-                  <Switch
-                    checked={form[toggle.key]}
-                    onCheckedChange={(checked) => set(toggle.key, checked)}
-                  />
-                </div>
-              ))}
-            </div>
-            <p className="mt-3 rounded-lg bg-warning-muted px-3 py-2.5 text-[0.75rem] text-warning-foreground">
-              A coupon record has no field for these four, nor for the day picker
-              above. They are captured and shown in the summary, but won&apos;t
-              persist until the coupon model carries them.
-            </p>
           </Panel>
 
           <div className="surface flex flex-wrap items-center justify-end gap-2 p-4">
@@ -783,10 +716,6 @@ function OfferForm({ editing }: { editing?: Coupon }) {
 
           <Panel title="Offer Summary">
             <SummaryRow
-              label="Offer Type"
-              value={form.applyMode === "code" ? "Coupon code" : "Auto apply"}
-            />
-            <SummaryRow
               label="Discount Type"
               value={isFlat ? "Flat discount" : "Percentage"}
             />
@@ -816,7 +745,12 @@ function OfferForm({ editing }: { editing?: Coupon }) {
               }
             />
             <SummaryRow
-              label="Usage Limit"
+              label="Uses per customer"
+              value={form.perUserLimit ? formatNumber(Number(form.perUserLimit)) : "Unlimited"}
+            />
+            <SummaryRow label="First order only" value={form.firstOrderOnly ? "Yes" : "No"} />
+            <SummaryRow
+              label="Total uses"
               value={
                 form.usageLimit
                   ? `${formatNumber(Number(form.usageLimit))} in total`

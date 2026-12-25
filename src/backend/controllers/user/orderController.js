@@ -21,8 +21,10 @@ import { announceCancelled } from '../../services/riderPushService.js';
 import { RIDER_CARD_FIELDS, riderCardFor } from '../../utils/riderCard.js';
 import notificationService from '../../services/notificationService.js';
 import websocketService from '../../services/websocketService.js';
+import { couponTimingProblem } from '../../services/couponRules.js';
 import { couponIsForUser } from '../../services/couponAssignment.js';
 import { applyWalletUse, planWalletUse, returnWalletUse } from '../../services/walletBuckets.js';
+import { orderRefusal } from '../../services/platformControls.js';
 
 const toRad = (deg) => (deg * Math.PI) / 180;
 const haversineKm = (a, b) => {
@@ -373,6 +375,14 @@ const calculateCouponDiscount = async ({ couponCode, orderTotal, restaurantId, u
       err.code = 'COUPON_USER_LIMIT_REACHED';
       throw err;
     }
+  }
+
+  const timing = await couponTimingProblem(coupon, userId, now);
+  if (timing) {
+    const err = new Error(timing);
+    err.statusCode = 400;
+    err.code = 'COUPON_NOT_APPLICABLE';
+    throw err;
   }
 
   if (coupon.minOrderValue && orderTotal < coupon.minOrderValue) {
@@ -889,6 +899,13 @@ export const createOrder = async (req, res) => {
         code: 'unknown_payment_method',
         message: `Unsupported payment method: ${paymentMethod}`,
       });
+    }
+
+    // What the admin has switched off for everyone, on the Settings page.
+    const refusal = await orderRefusal({ subtotal, paymentMethod });
+    if (refusal) {
+      const { statusCode, code, message } = refusal;
+      return res.status(statusCode).json({ status: 'error', code, message });
     }
 
     /*

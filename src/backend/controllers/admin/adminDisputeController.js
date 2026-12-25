@@ -3,6 +3,7 @@ import Order from '../../models/Order.js';
 import User from '../../models/User.js';
 import mongoose from 'mongoose';
 import websocketService from '../../services/websocketService.js';
+import { escapeRegex } from '../../utils/escapeRegex.js';
 
 /**
  * GET /admin/disputes - List all disputes with filtering and pagination
@@ -54,9 +55,20 @@ export const getDisputes = async (req, res) => {
       if (Object.keys(dateFilter).length > 0) filter.createdAt = dateFilter;
     }
 
+    const search = String(req.query.search || '').trim().replace(/^#/, '');
+    if (search) {
+      const like = { $regex: escapeRegex(search), $options: 'i' };
+      const orders = await Order.find({ orderNumber: like }).select('_id').limit(500).lean();
+      filter.$or = [
+        { disputeId: like },
+        { title: like },
+        { orderId: { $in: orders.map((order) => order._id) } },
+      ];
+    }
+
     const [disputes, total] = await Promise.all([
       Dispute.find(filter)
-        .populate('orderId', 'total status createdAt restaurantId')
+        .populate('orderId', 'orderNumber total status createdAt restaurantId')
         .populate('orderId.restaurantId', 'name')
         .populate('initiatorId', 'name email phone')
         .populate('participants.userId', 'name email phone')
@@ -99,7 +111,7 @@ export const getDisputeById = async (req, res) => {
     }
 
     const dispute = await Dispute.findById(id)
-      .populate('orderId', 'total status createdAt items deliveryAddress restaurantId userId riderId')
+      .populate('orderId', 'orderNumber total status createdAt items deliveryAddress restaurantId userId riderId')
       .populate('orderId.restaurantId', 'name phone address')
       .populate('orderId.userId', 'name email phone')
       .populate('orderId.riderId', 'name email phone')
@@ -138,14 +150,29 @@ export const getDisputeById = async (req, res) => {
  */
 export const createDispute = async (req, res) => {
   try {
+    let { orderId } = req.body;
     const {
-      orderId,
       disputeType,
       title,
       description,
       participants,
       priority = 'medium'
     } = req.body;
+
+    // The console sends the order number staff can read off the order.
+    if (!orderId && req.body.orderNumber) {
+      const wanted = String(req.body.orderNumber).trim().replace(/^#/, '');
+      const found = await Order.findOne({
+        orderNumber: { $regex: `^${escapeRegex(wanted)}$`, $options: 'i' },
+      }).select('_id');
+      if (!found) {
+        return res.status(404).json({
+          status: 'error',
+          message: `No order has the number ${wanted}`,
+        });
+      }
+      orderId = found._id;
+    }
 
     // Validation
     if (!orderId || !mongoose.Types.ObjectId.isValid(orderId)) {

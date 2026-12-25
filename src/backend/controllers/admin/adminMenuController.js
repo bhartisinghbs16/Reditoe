@@ -6,6 +6,7 @@ import FoodItem from '../../models/FoodItem.js';
 import { uploadedFileUrl } from '../../config/s3Upload.js';
 import Restaurant from '../../models/Restaurant.js';
 import mongoose from 'mongoose';
+import { escapeRegex } from '../../utils/escapeRegex.js';
 
 /**
  * Format food item for admin response (align with FoodItem schema; no extra fields).
@@ -20,6 +21,10 @@ function formatItem(doc) {
     description: d.description ?? null,
     image: d.image || null,
     category: d.category ?? '',
+    cuisine: d.cuisine ?? '',
+    foodType: d.foodType || 'veg',
+    isVeg: (d.foodType || 'veg') === 'veg',
+    tags: d.tags || [],
     price: Number(d.price) || 0,
     isAvailable: d.isAvailable !== false,
     preparationTime: d.preparationTime ?? null,
@@ -76,7 +81,8 @@ export const uploadMenuItemImage = async (req, res) => {
 export const getMenuItems = async (req, res) => {
   try {
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
-    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 50));
+    // One restaurant's whole menu is read at once to count its sections.
+    const limit = Math.min(500, Math.max(1, parseInt(req.query.limit, 10) || 50));
     const skip = (page - 1) * limit;
     const restaurantId = req.query.restaurantId;
     const category = req.query.category;
@@ -90,11 +96,30 @@ export const getMenuItems = async (req, res) => {
     if (isAvailable !== undefined && isAvailable !== '') {
       filter.isAvailable = isAvailable === 'true';
     }
+    const { availability, diet, type } = req.query;
+    if (availability === 'available') filter.isAvailable = { $ne: false };
+    if (availability === 'unavailable') filter.isAvailable = false;
+    // A dish saved before the type was asked for is served as veg.
+    if (diet === 'veg') filter.foodType = { $nin: ['non-veg', 'egg'] };
+    if (diet === 'nonveg') filter.foodType = 'non-veg';
+    if (diet === 'egg') filter.foodType = 'egg';
+
+    const matching = [];
+    const search = String(req.query.search || '').trim();
+    if (search) {
+      const like = { $regex: escapeRegex(search), $options: 'i' };
+      matching.push({ $or: [{ name: like }, { description: like }, { category: like }, { cuisine: like }] });
+    }
+    if (type === 'combo') {
+      const combo = { $regex: 'combo', $options: 'i' };
+      matching.push({ $or: [{ name: combo }, { category: combo }, { tags: combo }] });
+    }
+    if (matching.length) filter.$and = matching;
 
     const [items, total] = await Promise.all([
       FoodItem.find(filter)
         .populate('restaurantId', 'name image')
-        .sort({ createdAt: -1 })
+        .sort({ createdAt: -1, _id: -1 })
         .skip(skip)
         .limit(limit)
         .lean(),
@@ -154,18 +179,24 @@ export const getMenuItemById = async (req, res) => {
   }
 };
 
+const FOOD_TYPES = ['veg', 'non-veg', 'egg'];
+
+/** Veg, non-veg or egg, however the caller says it. Undefined when not said. */
+function foodTypeFrom({ foodType, isVeg }) {
+  if (FOOD_TYPES.includes(foodType)) return foodType;
+  if (typeof isVeg === 'boolean') return isVeg ? 'veg' : 'non-veg';
+  return undefined;
+}
+
+const cleanTags = (tags) =>
+  [...new Set((Array.isArray(tags) ? tags : []).map((tag) => String(tag).trim()).filter(Boolean))].slice(0, 20);
+
 /**
  * POST /admin/menu-items - Create new food item
  */
 export const createMenuItem = async (req, res) => {
   try {
     const { name, price, description, image, restaurantId, category, isAvailable, preparationTime, addons } = req.body;
-
-    // Debug logging to track incoming price
-    console.log("=== CREATE MENU ITEM PRICE DEBUG ===");
-    console.log("Incoming price:", price);
-    console.log("Price type:", typeof price);
-    console.log("====================================");
 
     if (!name || typeof name !== 'string' || !name.trim()) {
       return res.status(400).json({
@@ -202,14 +233,13 @@ export const createMenuItem = async (req, res) => {
       image: image || '',
       restaurantId: new mongoose.Types.ObjectId(restaurantId),
       category: (category && typeof category === 'string') ? category.trim() : '',
+      cuisine: typeof req.body.cuisine === 'string' ? req.body.cuisine.trim() : '',
+      foodType: foodTypeFrom(req.body) || 'veg',
+      tags: cleanTags(req.body.tags),
       isAvailable: isAvailable !== false,
       preparationTime: preparationTime != null ? Number(preparationTime) : undefined,
       addons: Array.isArray(addons) ? addons : [],
     });
-
-    // Debug logging to track saved price
-    console.log("Saved item price:", item.price);
-    console.log("====================================");
 
     const populated = await FoodItem.findById(item._id).populate('restaurantId', 'name image').lean();
 
@@ -233,15 +263,6 @@ export const updateMenuItem = async (req, res) => {
   try {
     const { id } = req.params;
     const { name, price, description, image, restaurantId, category, isAvailable, preparationTime, addons } = req.body;
-
-    // Debug logging to track incoming price
-    if (price !== undefined) {
-      console.log("=== UPDATE MENU ITEM PRICE DEBUG ===");
-      console.log("Item ID:", id);
-      console.log("Incoming price:", price);
-      console.log("Price type:", typeof price);
-      console.log("====================================");
-    }
 
     if (!id || !mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({
@@ -268,11 +289,14 @@ export const updateMenuItem = async (req, res) => {
         });
       }
       item.price = priceNum;
-      console.log("Updated item price:", item.price);
     }
     if (description !== undefined) item.description = typeof description === 'string' ? description.trim() : '';
     if (image !== undefined) item.image = image || '';
     if (category !== undefined) item.category = typeof category === 'string' ? category.trim() : '';
+    if (typeof req.body.cuisine === 'string') item.cuisine = req.body.cuisine.trim();
+    const foodType = foodTypeFrom(req.body);
+    if (foodType) item.foodType = foodType;
+    if (Array.isArray(req.body.tags)) item.tags = cleanTags(req.body.tags);
     if (isAvailable !== undefined) item.isAvailable = Boolean(isAvailable);
     if (restaurantId !== undefined) {
       if (!mongoose.Types.ObjectId.isValid(restaurantId)) {

@@ -10,6 +10,7 @@
  * ReferralProfile holds a user's own code and running totals.
  */
 import ReferralTransaction from '../../models/ReferralTransaction.js';
+import { escapeRegex } from '../../utils/escapeRegex.js';
 
 const DEFAULT_LIMIT = 25;
 
@@ -34,7 +35,7 @@ export const getReferrals = async (req, res) => {
     const query = {};
     if (status) query.status = status;
     if (search) {
-      query.referralCode = { $regex: String(search).trim(), $options: 'i' };
+      query.referralCode = { $regex: escapeRegex(String(search).trim()), $options: 'i' };
     }
     if (from || to) {
       query.createdAt = {};

@@ -118,16 +118,6 @@ import type { MenuItem, Restaurant } from "@/lib/types";
 
 
 
-const STATUS_OPTIONS = [
-
-  { value: "active", label: "Active" },
-
-  { value: "inactive", label: "Inactive" },
-
-];
-
-
-
 const AVAILABILITY_OPTIONS = [
 
   { value: "available", label: "Available" },
@@ -138,12 +128,12 @@ const AVAILABILITY_OPTIONS = [
 
 
 
-/** No bestseller flag is stored; a strong rating is the closest real signal. */
-
-const BESTSELLER_RATING = 4.5;
-
-
-
+/** The mark beside a dish: green, red or, for egg, yellow. */
+const DIET = {
+  veg: { label: "Vegetarian", border: "border-emerald-600", fill: "bg-emerald-600" },
+  "non-veg": { label: "Non-vegetarian", border: "border-rose-600", fill: "bg-rose-600" },
+  egg: { label: "Contains egg", border: "border-amber-500", fill: "bg-amber-500" },
+};
 function CatalogueStat({
 
   icon: Icon,
@@ -315,8 +305,7 @@ function RestaurantMenu({ restaurant }: { restaurant: Restaurant }) {
   const allCategories = useCategories({ limit: 100 });
 
   const allCuisines = useCuisines({ limit: 100 });
-
-  const list = useListState({ status: "", availability: "", category: "" }, 10);
+  const list = useListState({ availability: "", category: "" }, 10);
 
   const items = useMenuItems({ ...list.params, restaurantId: restaurant._id });
 
@@ -324,17 +313,20 @@ function RestaurantMenu({ restaurant }: { restaurant: Restaurant }) {
 
 
 
-  const rows = React.useMemo(() => items.data?.items ?? [], [items.data]);
-
-
-
+  const rows = items.data?.items ?? [];
+  /*
+   * The whole menu, for the counts, the category list and the preview. They
+   * were worked out from the ten rows on screen, so a category whose dishes
+   * sat on page two did not exist.
+   */
+  const whole = useMenuItems({ restaurantId: restaurant._id, page: 1, limit: 500 });
+  const menu = React.useMemo(() => whole.data?.items ?? [], [whole.data]);
   const categories = React.useMemo(() => {
 
     const totals = new Map<string, number>();
 
-    for (const item of rows) {
-
-      const name = item.category ?? "Uncategorised";
+    for (const item of menu) {
+      const name = item.category || "Uncategorised";
 
       totals.set(name, (totals.get(name) ?? 0) + 1);
 
@@ -345,36 +337,7 @@ function RestaurantMenu({ restaurant }: { restaurant: Restaurant }) {
       .map(([label, count]) => ({ label, count }))
 
       .sort((a, b) => b.count - a.count);
-
-  }, [rows]);
-
-
-
-  const visible = React.useMemo(() => {
-
-    const category = list.filters.category ?? "";
-
-    const status = list.filters.status ?? "";
-
-    const availability = list.filters.availability ?? "";
-
-    return rows.filter((item) => {
-
-      if (category && (item.category ?? "Uncategorised") !== category) return false;
-
-      if (status === "active" && item.isActive === false) return false;
-
-      if (status === "inactive" && item.isActive !== false) return false;
-
-      if (availability === "available" && item.isAvailable === false) return false;
-
-      if (availability === "unavailable" && item.isAvailable !== false) return false;
-
-      return true;
-
-    });
-
-  }, [rows, list.filters]);
+  }, [menu]);
 
 
 
@@ -424,30 +387,21 @@ function RestaurantMenu({ restaurant }: { restaurant: Restaurant }) {
 
       .filter(Boolean) as string[];
 
-    const fromItems = rows.map((item) => item.cuisine).filter(Boolean) as string[];
+    const fromItems = menu.map((item) => item.cuisine).filter(Boolean) as string[];
 
     const merged = [...fromTaxonomy, ...fromItems, ...(restaurant.categories ?? [])];
 
     return [...new Set(merged)].sort();
 
-  }, [allCuisines.data, rows, restaurant.categories]);
-
-
-
-  const live = rows.filter((item) => item.isAvailable !== false).length;
-
-  const inactive = rows.length - live;
-
-  const bestsellers = rows.filter(
-
-    (item) => (item.rating ?? 0) >= BESTSELLER_RATING
-
-  ).length;
-
-  const combos = rows.filter((item) =>
-
-    (item.category ?? "").toLowerCase().includes("combo")
-
+  }, [allCuisines.data, menu, restaurant.categories]);
+  const live = menu.filter((item) => item.isAvailable !== false).length;
+  const inactive = menu.length - live;
+  const withAddons = menu.filter((item) => (item.addons?.length ?? 0) > 0).length;
+  const withPhoto = menu.filter((item) => item.image).length;
+  const combos = menu.filter((item) =>
+    [item.name, item.category, ...(item.tags ?? [])].some((text) =>
+      (text ?? "").toLowerCase().includes("combo")
+    )
   ).length;
 
 
@@ -571,7 +525,7 @@ function RestaurantMenu({ restaurant }: { restaurant: Restaurant }) {
 
             <p className="mt-0.5 truncate text-[0.6875rem] text-muted-foreground">
 
-              {shortId(restaurant._id, "REST")} · FSSAI: —
+              {shortId(restaurant._id, "REST")}
 
             </p>
 
@@ -607,7 +561,7 @@ function RestaurantMenu({ restaurant }: { restaurant: Restaurant }) {
 
           label="Total Items"
 
-          value={formatNumber(items.data?.total)}
+          value={formatNumber(whole.data?.total)}
 
           breakdown={[
 
@@ -637,7 +591,7 @@ function RestaurantMenu({ restaurant }: { restaurant: Restaurant }) {
 
           value={formatNumber(categories.length)}
 
-          breakdown={[{ label: "Add-ons", value: "—" }]}
+          breakdown={[{ label: "Dishes with add-ons", value: formatNumber(withAddons) }]}
 
         />
 
@@ -647,11 +601,13 @@ function RestaurantMenu({ restaurant }: { restaurant: Restaurant }) {
 
           tint="bg-violet-50 text-violet-600"
 
-          label="Combo Offers"
+          label="Combos"
 
           value={formatNumber(combos)}
 
-          breakdown={[{ label: "Bestsellers", value: formatNumber(bestsellers) }]}
+          breakdown={[
+            { label: "Dishes with a photo", value: `${formatNumber(withPhoto)} of ${formatNumber(menu.length)}` },
+          ]}
 
         />
 
@@ -688,20 +644,6 @@ function RestaurantMenu({ restaurant }: { restaurant: Restaurant }) {
           placeholder="All Categories"
 
           allLabel="All Categories"
-
-        />
-
-        <FilterSelect
-
-          value={list.filters.status ?? ""}
-
-          onChange={(value) => list.setFilter("status", value)}
-
-          options={STATUS_OPTIONS}
-
-          placeholder="All Status"
-
-          allLabel="All Status"
 
         />
 
@@ -745,8 +687,7 @@ function RestaurantMenu({ restaurant }: { restaurant: Restaurant }) {
 
         >
 
-          {items.isPending ? (
-
+          {whole.isPending ? (
             <div className="space-y-1.5 p-2">
 
               {Array.from({ length: 6 }).map((_, i) => (
@@ -793,7 +734,7 @@ function RestaurantMenu({ restaurant }: { restaurant: Restaurant }) {
 
                   All Items
 
-                  <span className="tabular-nums">{formatNumber(rows.length)}</span>
+                  <span className="tabular-nums">{formatNumber(menu.length)}</span>
 
                 </button>
 
@@ -861,7 +802,7 @@ function RestaurantMenu({ restaurant }: { restaurant: Restaurant }) {
 
           <Panel
 
-            title={`Menu Items (${formatNumber(visible.length)})`}
+            title={`Menu Items (${formatNumber(items.data?.total)})`}
 
             action={
 
@@ -923,7 +864,7 @@ function RestaurantMenu({ restaurant }: { restaurant: Restaurant }) {
 
               </div>
 
-            ) : visible.length === 0 ? (
+            ) : rows.length === 0 ? (
 
               <EmptyState
 
@@ -939,7 +880,7 @@ function RestaurantMenu({ restaurant }: { restaurant: Restaurant }) {
 
               <div className="grid gap-3 p-4 sm:grid-cols-2 2xl:grid-cols-3">
 
-                {visible.map((item) => (
+                {rows.map((item) => (
 
                   <MenuCard
                         key={item._id}
@@ -983,12 +924,6 @@ function RestaurantMenu({ restaurant }: { restaurant: Restaurant }) {
 
                       <th scope="col" className="px-3 py-2.5 text-left font-medium">
 
-                        Status
-
-                      </th>
-
-                      <th scope="col" className="px-3 py-2.5 text-left font-medium">
-
                         Availability
 
                       </th>
@@ -1005,7 +940,7 @@ function RestaurantMenu({ restaurant }: { restaurant: Restaurant }) {
 
                   <tbody>
 
-                    {visible.map((item) => (
+                    {rows.map((item) => (
 
                       <MenuRow
                         key={item._id}
@@ -1079,11 +1014,7 @@ function RestaurantMenu({ restaurant }: { restaurant: Restaurant }) {
 
           {(() => {
 
-            const live = (items.data?.items ?? []).filter(
-
-              (item) => item.isActive !== false && item.isAvailable !== false
-
-            );
+            const live = menu.filter((item) => item.isAvailable !== false);
 
             if (live.length === 0) {
 
@@ -1202,56 +1133,18 @@ function RestaurantMenu({ restaurant }: { restaurant: Restaurant }) {
 
 
 
-/** Price with its struck original and the saving, as the reference draws it. */
-
 function Price({ item }: { item: MenuItem }) {
-
-  const off =
-
-    item.originalPrice && item.price && item.originalPrice > item.price
-
-      ? Math.round(((item.originalPrice - item.price) / item.originalPrice) * 100)
-
-      : null;
-
   return (
-
     <div className="text-right">
-
       <span className="font-medium tabular-nums">{currency(item.price)}</span>
-
-      {item.originalPrice && off !== null && (
-
-        <>
-
-          <span className="ml-1.5 text-[0.75rem] text-muted-foreground line-through tabular-nums">
-
-            {currency(item.originalPrice)}
-
-          </span>
-
-          <div className="text-[0.6875rem] font-semibold text-emerald-600">
-
-            {off}% OFF
-
-          </div>
-
-        </>
-
-      )}
-
-
-
     </div>
-
   );
-
 }
 
 
 
 function ItemIdentity({ item }: { item: MenuItem }) {
-
+  const diet = DIET[item.foodType ?? (item.isVeg === false ? "non-veg" : "veg")];
   return (
 
     <div className="flex min-w-0 items-start gap-2.5">
@@ -1278,13 +1171,14 @@ function ItemIdentity({ item }: { item: MenuItem }) {
 
           <span
 
-            aria-label={item.isVeg ? "Vegetarian" : "Non-vegetarian"}
+            role="img"
+            aria-label={diet.label}
 
             className={cn(
 
               "flex size-3 shrink-0 items-center justify-center rounded-[3px] border",
 
-              item.isVeg ? "border-emerald-600" : "border-rose-600"
+              diet.border
 
             )}
 
@@ -1296,7 +1190,7 @@ function ItemIdentity({ item }: { item: MenuItem }) {
 
                 "size-1.5 rounded-full",
 
-                item.isVeg ? "bg-emerald-600" : "bg-rose-600"
+                diet.fill
 
               )}
 
@@ -1309,12 +1203,6 @@ function ItemIdentity({ item }: { item: MenuItem }) {
             {item.name ?? "Item"}
 
           </span>
-
-          {(item.rating ?? 0) >= BESTSELLER_RATING && (
-
-            <StatusBadge tone="warning" dot={false} label="Bestseller" />
-
-          )}
 
         </div>
 
@@ -1376,14 +1264,16 @@ function RowActions({
               category: item.category,
               cuisine: item.cuisine,
               description: item.description,
-              isVeg: item.isVeg,
+              foodType: item.foodType,
+              tags: item.tags,
+              addons: item.addons,
+              image: item.image,
               price: item.price,
-              originalPrice: item.originalPrice,
-              isActive: false,
               isAvailable: false,
             },
             {
-              onSuccess: () => toast.success(`${item.name ?? "Item"} duplicated`),
+              onSuccess: () =>
+                toast.success(`Copied ${item.name ?? "the item"}. The copy is out of stock until you change it.`),
               onError: (error) =>
                 toast.error(
                   error instanceof Error ? error.message : "Couldn't duplicate the item"
@@ -1479,12 +1369,6 @@ function MenuRow({
 
       <td className="px-3 py-3">
 
-        <StatusBadge status={item.isActive === false ? "inactive" : "active"} />
-
-      </td>
-
-      <td className="px-3 py-3">
-
         <StatusBadge
 
           status={item.isAvailable === false ? "offline" : "online"}
@@ -1535,8 +1419,6 @@ function MenuCard({
       <div className="mt-3 flex items-end justify-between gap-3 border-t border-border pt-2.5">
 
         <div className="flex flex-wrap items-center gap-1.5">
-
-          <StatusBadge status={item.isActive === false ? "inactive" : "active"} />
 
           <StatusBadge
 

@@ -29,7 +29,7 @@ import { api, ApiError } from "@/lib/api";
 type Step = "email" | "otp" | "password";
 
 /** Matches the API's own minimum, so a rejection cannot come as a surprise. */
-const MIN_PASSWORD = 8;
+const MIN_PASSWORD = 12;
 
 interface ForgotResponse {
   message?: string;

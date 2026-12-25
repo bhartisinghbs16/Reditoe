@@ -4,6 +4,7 @@
 import VendorSupportTicket from '../../models/VendorSupportTicket.js';
 import User from '../../models/User.js';
 import Restaurant from '../../models/Restaurant.js';
+import { escapeRegex } from '../../utils/escapeRegex.js';
 
 // GET /api/admin/vendor-support - Get all support tickets
 export const getSupportTickets = async (req, res) => {
@@ -30,9 +31,9 @@ export const getSupportTickets = async (req, res) => {
     // Search functionality
     if (search) {
       filter.$or = [
-        { ticketNumber: { $regex: search, $options: 'i' } },
-        { subject: { $regex: search, $options: 'i' } },
-        { description: { $regex: search, $options: 'i' } }
+        { ticketNumber: { $regex: escapeRegex(search), $options: 'i' } },
+        { subject: { $regex: escapeRegex(search), $options: 'i' } },
+        { description: { $regex: escapeRegex(search), $options: 'i' } }
       ];
     }
 

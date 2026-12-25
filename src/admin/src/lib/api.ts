@@ -247,6 +247,7 @@ export async function fetchList<T>(
     total?: number;
     page?: number;
     totalPages?: number;
+    pagination?: { total?: number; page?: number; current?: number; pages?: number };
   }>(path, { method: "GET", query });
 
   const data = envelope?.data;
@@ -264,10 +265,20 @@ export async function fetchList<T>(
     }
   }
 
-  const total = envelope?.total ?? items.length;
-  const page = envelope?.page ?? 1;
+  // Some endpoints keep the totals in a `pagination` block, beside the rows or
+  // inside `data`. Missed, the pager believed the first page was everything.
+  const nested =
+    envelope?.pagination ??
+    (data && !Array.isArray(data)
+      ? (data as { pagination?: { total?: number; page?: number; current?: number; pages?: number } })
+          .pagination
+      : undefined);
+
+  const total = envelope?.total ?? nested?.total ?? items.length;
+  const page = envelope?.page ?? nested?.page ?? nested?.current ?? 1;
   const totalPages =
-    envelope?.totalPages ?? Math.max(1, Math.ceil(total / Math.max(items.length, 1)));
+    envelope?.totalPages ??
+    nested?.pages ?? Math.max(1, Math.ceil(total / Math.max(items.length, 1)));
 
   return { items, total, page, totalPages };
 }

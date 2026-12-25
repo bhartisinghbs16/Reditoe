@@ -11,6 +11,7 @@ import LocationOffer from '../../models/LocationOffer.js';
 import CampaignAnalytics from '../../models/CampaignAnalytics.js';
 import Restaurant from '../../models/Restaurant.js';
 import User from '../../models/User.js';
+import { escapeRegex } from '../../utils/escapeRegex.js';
 
 // ==================== COUPONS ====================
 
@@ -33,9 +34,9 @@ export const getCoupons = async (req, res) => {
     
     if (search) {
       query.$or = [
-        { code: { $regex: search, $options: 'i' } },
-        { name: { $regex: search, $options: 'i' } },
-        { description: { $regex: search, $options: 'i' } },
+        { code: { $regex: escapeRegex(search), $options: 'i' } },
+        { name: { $regex: escapeRegex(search), $options: 'i' } },
+        { description: { $regex: escapeRegex(search), $options: 'i' } },
       ];
     }
     
@@ -608,8 +609,8 @@ export const getBanners = async (req, res) => {
     
     if (search) {
       query.$or = [
-        { title: { $regex: search, $options: 'i' } },
-        { description: { $regex: search, $options: 'i' } },
+        { title: { $regex: escapeRegex(search), $options: 'i' } },
+        { description: { $regex: escapeRegex(search), $options: 'i' } },
       ];
     }
     
@@ -876,8 +877,8 @@ export const getLocationOffers = async (req, res) => {
     
     if (search) {
       query.$or = [
-        { title: { $regex: search, $options: 'i' } },
-        { description: { $regex: search, $options: 'i' } },
+        { title: { $regex: escapeRegex(search), $options: 'i' } },
+        { description: { $regex: escapeRegex(search), $options: 'i' } },
       ];
     }
     

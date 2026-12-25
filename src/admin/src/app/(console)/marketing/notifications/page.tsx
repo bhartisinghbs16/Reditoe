@@ -1,7 +1,9 @@
 "use client";
 
 import * as React from "react";
-import { BellRing, Eye, Plus, Send } from "lucide-react";
+import Link from "next/link";
+import { BellRing, Eye, Plus, Send, Trash2, UsersRound } from "lucide-react";
+import { toast } from "sonner";
 import { ResourceListPage } from "@/components/common/resource-page";
 import { StatCard, StatGrid } from "@/components/common/stat-card";
 import { StackedCell } from "@/components/common/cells";
@@ -9,8 +11,9 @@ import { StatusBadge } from "@/components/common/status-badge";
 import { FilterSelect, SearchField } from "@/components/common/filter-bar";
 import type { Column } from "@/components/common/data-table";
 import { Button } from "@/components/ui/button";
-import { useCreateNotification, useNotifications } from "@/lib/queries";
-import { CreateDialog } from "@/components/common/create-dialog";
+import { useDeleteNotification, useNotifications, useSendNotification } from "@/lib/queries";
+import { ConfirmDialog, type ConfirmRequest } from "@/components/common/confirm-dialog";
+import { NOTIFICATION_AUDIENCES, sentSummary } from "@/lib/notifications";
 import { useListState } from "@/lib/use-list-state";
 import {
   dateTime,
@@ -21,12 +24,14 @@ import {
 } from "@/lib/format";
 import type { NotificationRecord } from "@/lib/types";
 
-const AUDIENCE_OPTIONS = [
-  { value: "all", label: "Everyone" },
-  { value: "customers", label: "Customers" },
-  { value: "vendors", label: "Vendors" },
-  { value: "riders", label: "Delivery partners" },
-];
+/** "New customers (joined…)" is too long for a table cell or a filter. */
+const AUDIENCE_OPTIONS = NOTIFICATION_AUDIENCES.map((entry) => ({
+  value: entry.value.toLowerCase(),
+  label: entry.label.replace(/ \(.*$/, ""),
+}));
+
+const audienceLabel = (value?: string) =>
+  AUDIENCE_OPTIONS.find((entry) => entry.value === value)?.label ?? titleCase(value ?? "all");
 
 const STATUS_OPTIONS = [
   { value: "draft", label: "Draft" },
@@ -38,8 +43,9 @@ const STATUS_OPTIONS = [
 export default function PushNotificationsPage() {
   const list = useListState({ audience: "", status: "" });
   const notifications = useNotifications({ ...list.params, recipient: "PEOPLE" });
-  const createNotification = useCreateNotification();
-  const [composing, setComposing] = React.useState(false);
+  const send = useSendNotification();
+  const remove = useDeleteNotification();
+  const [confirm, setConfirm] = React.useState<ConfirmRequest | null>(null);
 
   const columns: Column<NotificationRecord>[] = [
     {
@@ -57,7 +63,7 @@ export default function PushNotificationsPage() {
       id: "audience",
       header: "Audience",
       hideBelow: "md",
-      cell: (notification) => titleCase(notification.audience ?? "all"),
+      cell: (notification) => notification.recipientName ?? audienceLabel(notification.audience),
     },
     {
       id: "type",
@@ -67,26 +73,28 @@ export default function PushNotificationsPage() {
     },
     {
       id: "sent",
-      header: "Delivered",
+      header: "Phones reached",
       align: "right",
       hideBelow: "lg",
       cell: (notification) => (
         <span className="tabular-nums">
-          {formatNumber(notification.sentCount ?? 0)}
+          {notification.status === "sent"
+            ? `${formatNumber(notification.sentCount ?? 0)} of ${formatNumber(notification.targetCount ?? 0)}`
+            : "—"}
         </span>
       ),
     },
     {
       id: "open",
-      header: "Open rate",
+      header: "Opened",
       align: "right",
       hideBelow: "xl",
       cell: (notification) => {
-        const sent = notification.sentCount ?? 0;
+        const people = notification.targetCount ?? 0;
         const read = notification.readCount ?? 0;
         return (
           <span className="tabular-nums">
-            {sent > 0 ? percent((read / sent) * 100) : "—"}
+            {people > 0 ? `${formatNumber(read)} (${percent((read / people) * 100)})` : "—"}
           </span>
         );
       },
@@ -98,13 +106,72 @@ export default function PushNotificationsPage() {
     },
     {
       id: "when",
-      header: "Sent",
+      header: "When",
       hideBelow: "lg",
+      cell: (notification) => {
+        const scheduled = notification.status === "scheduled";
+        const at = scheduled
+          ? notification.scheduledFor
+          : (notification.sentAt ?? notification.createdAt);
+        return (
+          <StackedCell
+            primary={
+              scheduled ? "Goes out" : notification.sentAt ? relativeTime(at) : "Not sent yet"
+            }
+            secondary={dateTime(at)}
+          />
+        );
+      },
+    },
+    {
+      id: "actions",
+      header: "Action",
+      align: "right",
       cell: (notification) => (
-        <StackedCell
-          primary={relativeTime(notification.sentAt ?? notification.createdAt)}
-          secondary={dateTime(notification.sentAt ?? notification.createdAt)}
-        />
+        <div className="flex items-center justify-end gap-1.5">
+          {["draft", "scheduled"].includes(notification.status ?? "") && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                setConfirm({
+                  title: "Send this now?",
+                  description: `"${notification.title ?? "This notification"}" goes to: ${audienceLabel(notification.audience)}. A sent notification cannot be taken back.`,
+                  confirmLabel: "Send now",
+                  run: async () => {
+                    const result = await send.mutateAsync({ id: notification._id });
+                    toast.success(sentSummary(result.notification));
+                  },
+                })
+              }
+            >
+              <Send className="size-3.5" />
+              Send now
+            </Button>
+          )}
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Delete notification"
+            onClick={() =>
+              setConfirm({
+                title: "Delete this notification?",
+                description:
+                  notification.status === "sent"
+                    ? "It is removed from this list and from delivery partners' lists. Phones that already got it keep it."
+                    : "It has not been sent, and will not be.",
+                confirmLabel: "Delete",
+                destructive: true,
+                run: async () => {
+                  await remove.mutateAsync({ id: notification._id });
+                  toast.success("Notification deleted");
+                },
+              })
+            }
+          >
+            <Trash2 className="size-4" />
+          </Button>
+        </div>
       ),
     },
   ];
@@ -112,6 +179,7 @@ export default function PushNotificationsPage() {
   const rows = notifications.data?.items ?? [];
   const totalSent = rows.reduce((sum, item) => sum + (item.sentCount ?? 0), 0);
   const totalRead = rows.reduce((sum, item) => sum + (item.readCount ?? 0), 0);
+  const totalPeople = rows.reduce((sum, item) => sum + (item.targetCount ?? 0), 0);
 
   return (
     <>
@@ -124,9 +192,11 @@ export default function PushNotificationsPage() {
         { label: "Push notifications" },
       ]}
       actions={
-        <Button size="lg" onClick={() => setComposing(true)}>
-          <Plus className="size-4" />
-          New notification
+        <Button asChild size="lg">
+          <Link href="/marketing/notifications/new">
+            <Plus className="size-4" />
+            New notification
+          </Link>
         </Button>
       }
       stats={
@@ -139,22 +209,22 @@ export default function PushNotificationsPage() {
             loading={notifications.isPending}
           />
           <StatCard
-            label="Delivered (page)"
+            label="People (page)"
+            value={formatNumber(totalPeople)}
+            icon={UsersRound}
+            tone="violet"
+            loading={notifications.isPending}
+          />
+          <StatCard
+            label="Phones reached (page)"
             value={formatNumber(totalSent)}
             icon={Send}
-            tone="violet"
+            tone="emerald"
             loading={notifications.isPending}
           />
           <StatCard
             label="Opened (page)"
             value={formatNumber(totalRead)}
-            icon={Eye}
-            tone="emerald"
-            loading={notifications.isPending}
-          />
-          <StatCard
-            label="Open rate (page)"
-            value={totalSent > 0 ? percent((totalRead / totalSent) * 100) : "—"}
             icon={Eye}
             tone="amber"
             loading={notifications.isPending}
@@ -191,53 +261,7 @@ export default function PushNotificationsPage() {
       emptyTitle="No notifications sent yet"
     />
 
-    <CreateDialog
-      open={composing}
-      onOpenChange={setComposing}
-      title="New notification"
-      description="Sent to everyone in the audience you choose."
-      submitLabel="Send"
-      initial={{ type: "PROMOTIONAL", recipient: "ALL" }}
-      fields={[
-        { name: "title", label: "Title", required: true, placeholder: "Flat 20% off today" },
-        {
-          name: "message",
-          label: "Message",
-          type: "textarea",
-          required: true,
-          placeholder: "Order before 9pm and save on every restaurant near you.",
-        },
-        {
-          name: "type",
-          label: "Type",
-          type: "select",
-          required: true,
-          options: [
-            { value: "PROMOTIONAL", label: "Promotional" },
-            { value: "ORDER_STATUS", label: "Order status" },
-            { value: "SYSTEM", label: "System" },
-            { value: "ALERT", label: "Alert" },
-          ],
-        },
-        {
-          name: "recipient",
-          label: "Audience",
-          type: "select",
-          required: true,
-          options: [
-            { value: "ALL", label: "Everyone" },
-            { value: "CUSTOMERS", label: "Customers" },
-            { value: "VENDORS", label: "Vendors" },
-            { value: "RIDERS", label: "Delivery partners" },
-          ],
-        },
-      ]}
-      /* The API takes the audience as `recipient` or `audience`; the draft
-         type names it audience, so the select's value is passed as that. */
-      onSubmit={({ title, message, type, recipient }) =>
-        createNotification.mutateAsync({ title, message, type, audience: recipient })
-      }
-    />
+    <ConfirmDialog request={confirm} onClose={() => setConfirm(null)} />
     </>
   );
 }

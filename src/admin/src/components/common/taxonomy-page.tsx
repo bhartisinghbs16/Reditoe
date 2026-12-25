@@ -52,7 +52,18 @@ export function TaxonomyPage({
   const usage = (item: Taxonomy) =>
     item.count ?? item.restaurantCount ?? item.itemCount ?? 0;
 
-  const columns: Column<Taxonomy>[] = [
+  // A cuisine has no slug, order or start date, so those columns are left out
+  // rather than drawn as a column of dashes.
+  const kept = (column: Column<Taxonomy>) =>
+    column.id === "slug"
+      ? rows.some((item) => item.slug)
+      : column.id === "order"
+        ? rows.some((item) => item.sortOrder !== undefined)
+        : column.id === "created"
+          ? rows.some((item) => item.createdAt)
+          : true;
+
+  const columns: Column<Taxonomy>[] = ([
     {
       id: "name",
       header: "Name",
@@ -109,7 +120,7 @@ export function TaxonomyPage({
       hideBelow: "xl",
       cell: (item) => formatDate(item.createdAt),
     },
-  ];
+  ] satisfies Column<Taxonomy>[]).filter(kept);
 
   return (
     <ResourceListPage
@@ -161,7 +172,11 @@ export function TaxonomyPage({
       list={list}
       rowKey={(item) => item._id}
       emptyTitle={`No ${noun}s yet`}
-      emptyDescription={`Create a ${noun} to organise the catalogue.`}
+      emptyDescription={
+        onAdd
+          ? `Create a ${noun} to organise the catalogue.`
+          : `A ${noun} appears here once a restaurant or a dish uses it.`
+      }
       emptyAction={
         onAdd ? (
           <Button size="sm" onClick={onAdd}>

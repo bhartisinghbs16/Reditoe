@@ -1,13 +1,12 @@
 "use client";
 
 import * as React from "react";
-import { Activity, Download, Fingerprint, UserRound } from "lucide-react";
+import { Activity, Fingerprint, UserRound } from "lucide-react";
 import { ResourceListPage } from "@/components/common/resource-page";
 import { StatCard, StatGrid } from "@/components/common/stat-card";
 import { IdentityCell, StackedCell } from "@/components/common/cells";
 import { FilterSelect, SearchField } from "@/components/common/filter-bar";
 import type { Column } from "@/components/common/data-table";
-import { Button } from "@/components/ui/button";
 import { ExportButton } from "@/components/common/export-button";
 import { useActivityLogs } from "@/lib/queries";
 import { useListState } from "@/lib/use-list-state";
@@ -25,9 +24,14 @@ const MODULE_OPTIONS = [
   "system",
 ].map((value) => ({ value, label: titleCase(value) }));
 
-const ACTION_OPTIONS = ["create", "update", "delete", "login", "export"].map(
-  (value) => ({ value, label: titleCase(value) })
-);
+const ACTION_OPTIONS = [
+  { value: "create", label: "Added or ran" },
+  { value: "update", label: "Changed" },
+  { value: "delete", label: "Removed" },
+  { value: "login", label: "Signed in" },
+];
+const actionLabel = (action?: string) =>
+  ACTION_OPTIONS.find((option) => option.value === action)?.label ?? titleCase(action);
 
 export default function ActivityLogPage() {
   const list = useListState({ module: "", action: "" });
@@ -52,7 +56,7 @@ export default function ActivityLogPage() {
       header: "Action",
       cell: (log) => (
         <StackedCell
-          primary={titleCase(log.action)}
+          primary={actionLabel(log.action)}
           secondary={titleCase(log.module)}
         />
       ),
@@ -111,8 +115,10 @@ export default function ActivityLogPage() {
           filename="reditoe-activity-log"
           query={list.params}
           columns={[
+              { header: "When", value: (r) => r.createdAt ?? "" },
+              { header: "Who", value: (r) => refDoc<Customer>(r.userId)?.name ?? "System" },
               { header: "IP", value: (r) => r.ipAddress ?? "" },
-              { header: "Action", value: (r) => r.action ?? "" },
+              { header: "Action", value: (r) => actionLabel(r.action) },
               { header: "Module", value: (r) => r.module ?? "" },
               { header: "Details", value: (r) => r.description ?? "" },
             ]}

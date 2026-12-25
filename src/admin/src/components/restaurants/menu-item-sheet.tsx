@@ -1,15 +1,13 @@
 "use client";
 
 import * as React from "react";
-import { Info, Plus, UploadCloud, X } from "lucide-react";
+import { Plus, Trash2, UploadCloud, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Checkbox } from "@/components/ui/checkbox";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { Switch } from "@/components/ui/switch";
 import {
   Select,
   SelectContent,
@@ -25,21 +23,23 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@/components/ui/sheet";
-import { useCreateMenuItem, useUpdateMenuItem } from "@/lib/queries";
+import { useCreateMenuItem, useUpdateMenuItem, useUploadMenuImage } from "@/lib/queries";
 import type { MenuItem } from "@/lib/types";
-import { cn } from "@/lib/utils";
 
 /**
- * Add New Menu Item — the reference's right-hand drawer: basic information,
- * pricing, availability and the image drop, with a required-field gate on
- * Save.
- *
- * Discount is computed from selling price against MRP rather than typed, so
- * the three numbers can't contradict each other.
+ * The form for one dish: what it is, its price, whether it can be ordered now
+ * and its photo. Every field here is saved and shown in the customer app.
  */
 
 const NAME_LIMIT = 100;
 const DESCRIPTION_LIMIT = 300;
+
+type FoodType = "veg" | "non-veg" | "egg";
+const FOOD_TYPES: { value: FoodType; label: string; className: string }[] = [
+  { value: "veg", label: "Veg", className: "border-emerald-600 text-emerald-600" },
+  { value: "non-veg", label: "Non-veg", className: "border-rose-600 text-rose-600" },
+  { value: "egg", label: "Egg", className: "border-amber-500 text-amber-500" },
+];
 
 function SectionTitle({ children }: { children: React.ReactNode }) {
   return (
@@ -85,41 +85,28 @@ export function AddMenuItemSheet({
   const [category, setCategory] = React.useState("");
   const [cuisine, setCuisine] = React.useState("");
   const [description, setDescription] = React.useState("");
-  const [isVeg, setIsVeg] = React.useState("veg");
+  const [foodType, setFoodType] = React.useState<FoodType>("veg");
   const [tags, setTags] = React.useState<string[]>([]);
   const [tagDraft, setTagDraft] = React.useState("");
   const [price, setPrice] = React.useState("");
-  const [mrp, setMrp] = React.useState("");
-  const [chargeCustomisation, setChargeCustomisation] = React.useState(false);
-  const [active, setActive] = React.useState(true);
+  const [image, setImage] = React.useState("");
+  const upload = useUploadMenuImage();
+  const fileRef = React.useRef<HTMLInputElement>(null);
   const [availability, setAvailability] = React.useState("available");
 
   const sellingPrice = Number(price) || 0;
-  const listPrice = Number(mrp) || 0;
-  const discount =
-    listPrice > 0 && sellingPrice > 0 && listPrice > sellingPrice
-      ? Math.round(((listPrice - sellingPrice) / listPrice) * 100)
-      : null;
-
-  const complete =
-    name.trim() !== "" &&
-    category !== "" &&
-    cuisine !== "" &&
-    description.trim() !== "" &&
-    sellingPrice > 0;
+  const complete = name.trim() !== "" && category !== "" && sellingPrice > 0;
 
   function reset() {
     setName("");
     setCategory("");
     setCuisine("");
     setDescription("");
-    setIsVeg("veg");
+    setFoodType("veg");
     setTags([]);
     setTagDraft("");
     setPrice("");
-    setMrp("");
-    setChargeCustomisation(false);
-    setActive(true);
+    setImage("");
     setAvailability("available");
   }
 
@@ -128,6 +115,17 @@ export function AddMenuItemSheet({
     if (!value || tags.includes(value)) return;
     setTags([...tags, value]);
     setTagDraft("");
+  }
+
+  async function pickImage(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      setImage(await upload.mutateAsync(file));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Couldn't upload that photo");
+    }
   }
 
   /*
@@ -140,10 +138,11 @@ export function AddMenuItemSheet({
     setCategory(item.category ?? "");
     setCuisine(item.cuisine ?? "");
     setDescription(item.description ?? "");
-    setIsVeg(item.isVeg === false ? "nonveg" : "veg");
+    setFoodType(item.foodType ?? (item.isVeg === false ? "non-veg" : "veg"));
+    setTags(item.tags ?? []);
+    setTagDraft("");
+    setImage(item.image ?? "");
     setPrice(item.price != null ? String(item.price) : "");
-    setMrp(item.originalPrice != null ? String(item.originalPrice) : "");
-    setActive(item.isActive !== false);
     setAvailability(item.isAvailable === false ? "unavailable" : "available");
   }, [open, item]);
 
@@ -154,10 +153,11 @@ export function AddMenuItemSheet({
       category,
       cuisine,
       description: description.trim(),
-      isVeg: isVeg === "veg",
+      foodType,
+      // A tag typed but not yet added with Enter still counts.
+      tags: [...new Set([...tags, tagDraft.trim()].filter(Boolean))],
+      image,
       price: sellingPrice,
-      originalPrice: listPrice > sellingPrice ? listPrice : undefined,
-      isActive: active,
       isAvailable: availability === "available",
     };
 
@@ -234,7 +234,6 @@ export function AddMenuItemSheet({
               <div className="space-y-1.5">
                 <Label htmlFor="item-cuisine">
                   Cuisine
-                  <Required />
                 </Label>
                 <Select value={cuisine} onValueChange={setCuisine}>
                   <SelectTrigger id="item-cuisine" className="w-full">
@@ -254,7 +253,6 @@ export function AddMenuItemSheet({
             <div className="space-y-1.5">
               <Label htmlFor="item-description">
                 Description
-                <Required />
               </Label>
               <Textarea
                 id="item-description"
@@ -272,30 +270,22 @@ export function AddMenuItemSheet({
             <div className="space-y-1.5">
               <Label>Item Type</Label>
               <RadioGroup
-                value={isVeg}
-                onValueChange={setIsVeg}
+                value={foodType}
+                onValueChange={(value) => setFoodType(value as FoodType)}
                 className="flex flex-wrap gap-5"
               >
-                <div className="flex items-center gap-2">
-                  <RadioGroupItem
-                    value="veg"
-                    id="item-veg"
-                    className="border-emerald-600 text-emerald-600"
-                  />
-                  <Label htmlFor="item-veg" className="font-normal">
-                    Veg
-                  </Label>
-                </div>
-                <div className="flex items-center gap-2">
-                  <RadioGroupItem
-                    value="nonveg"
-                    id="item-nonveg"
-                    className="border-rose-600 text-rose-600"
-                  />
-                  <Label htmlFor="item-nonveg" className="font-normal">
-                    Non-Veg
-                  </Label>
-                </div>
+                {FOOD_TYPES.map((option) => (
+                  <div key={option.value} className="flex items-center gap-2">
+                    <RadioGroupItem
+                      value={option.value}
+                      id={`item-${option.value}`}
+                      className={option.className}
+                    />
+                    <Label htmlFor={`item-${option.value}`} className="font-normal">
+                      {option.label}
+                    </Label>
+                  </div>
+                ))}
               </RadioGroup>
             </div>
 
@@ -338,77 +328,26 @@ export function AddMenuItemSheet({
 
           <section className="space-y-3">
             <SectionTitle>Pricing</SectionTitle>
-            <div className="grid gap-3 sm:grid-cols-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="item-price">
-                  Selling Price (₹)
-                  <Required />
-                </Label>
-                <Input
-                  id="item-price"
-                  type="number"
-                  min={0}
-                  value={price}
-                  placeholder="e.g. 199"
-                  onChange={(event) => setPrice(event.target.value)}
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="item-mrp">MRP (₹)</Label>
-                <Input
-                  id="item-mrp"
-                  type="number"
-                  min={0}
-                  value={mrp}
-                  placeholder="e.g. 249"
-                  onChange={(event) => setMrp(event.target.value)}
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="item-discount">Discount (%)</Label>
-                <Input
-                  id="item-discount"
-                  readOnly
-                  value={discount === null ? "" : `${discount}%`}
-                  placeholder="—"
-                  className="bg-muted/50"
-                />
-              </div>
-            </div>
-            {listPrice > 0 && sellingPrice > listPrice && (
-              <p className="text-[0.75rem] text-danger-foreground">
-                Selling price is above the MRP.
-              </p>
-            )}
-
-            <div className="flex items-start gap-2">
-              <Checkbox
-                id="item-customisation"
-                checked={chargeCustomisation}
-                onCheckedChange={(value) => setChargeCustomisation(value === true)}
-                className="mt-0.5"
-              />
-              <Label htmlFor="item-customisation" className="font-normal">
-                Charge Extra for Customization
-                <Info className="ml-1 inline size-3 text-muted-foreground" />
+            <div className="space-y-1.5">
+              <Label htmlFor="item-price">
+                Price (₹)
+                <Required />
               </Label>
+              <Input
+                id="item-price"
+                type="number"
+                min={0}
+                value={price}
+                placeholder="e.g. 199"
+                onChange={(event) => setPrice(event.target.value)}
+              />
             </div>
           </section>
 
           <section className="space-y-3">
             <SectionTitle>Availability</SectionTitle>
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div>
               <div className="space-y-1.5">
-                <Label htmlFor="item-active">Status</Label>
-                <div className="flex items-center gap-2">
-                  <Switch id="item-active" checked={active} onCheckedChange={setActive} />
-                  <span className="text-[0.8125rem]">
-                    {active ? "Active" : "Inactive"}
-                  </span>
-                </div>
-              </div>
-              <div className="space-y-1.5">
-                <Label>Availability</Label>
                 <RadioGroup
                   value={availability}
                   onValueChange={setAvailability}
@@ -433,24 +372,53 @@ export function AddMenuItemSheet({
 
           <section className="space-y-2">
             <SectionTitle>Item Image</SectionTitle>
-            {/*
-              No upload endpoint exists yet, so this states what it will accept
-              rather than pretending to take a file and dropping it.
-            */}
-            <div
-              className={cn(
-                "flex flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-border px-4 py-6 text-center"
-              )}
-            >
-              <UploadCloud className="size-5 text-muted-foreground" />
-              <span className="text-[0.8125rem] font-medium">Upload Image</span>
-              <span className="text-[0.6875rem] text-muted-foreground">
-                JPG, PNG (max. 2MB)
-              </span>
-              <span className="mt-1 text-[0.6875rem] text-muted-foreground">
-                Image upload isn&apos;t wired to the API yet.
-              </span>
-            </div>
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              className="hidden"
+              aria-label="Dish photo"
+              onChange={pickImage}
+            />
+            {image ? (
+              <div className="flex items-center gap-3">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={image}
+                  alt="Dish"
+                  className="size-20 rounded-xl border border-border object-cover"
+                />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={upload.isPending}
+                  onClick={() => fileRef.current?.click()}
+                >
+                  {upload.isPending ? "Uploading…" : "Change photo"}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Remove photo"
+                  onClick={() => setImage("")}
+                >
+                  <Trash2 className="size-3.5" />
+                </Button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={upload.isPending}
+                onClick={() => fileRef.current?.click()}
+                className="flex w-full flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-border px-4 py-6 text-center transition-colors hover:bg-muted/60"
+              >
+                <UploadCloud className="size-5 text-muted-foreground" />
+                <span className="text-[0.8125rem] font-medium">
+                  {upload.isPending ? "Uploading…" : "Upload a photo"}
+                </span>
+                <span className="text-[0.6875rem] text-muted-foreground">JPG, PNG or WebP</span>
+              </button>
+            )}
           </section>
         </div>
 
@@ -465,7 +433,7 @@ export function AddMenuItemSheet({
             Cancel
           </Button>
           <Button
-            disabled={!complete || create.isPending || update.isPending}
+            disabled={!complete || create.isPending || update.isPending || upload.isPending}
             onClick={save}
           >
             {create.isPending || update.isPending ? "Saving…" : "Save Item"}

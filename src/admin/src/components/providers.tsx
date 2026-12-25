@@ -129,7 +129,8 @@ export function Providers({ children }: { children: React.ReactNode }) {
       >
         <SessionProvider>
           <TooltipProvider delayDuration={200}>{children}</TooltipProvider>
-          <Toaster position="top-right" richColors closeButton />
+          {/* Bottom corner: at the top these sat over every page's own buttons. */}
+          <Toaster position="bottom-right" richColors closeButton />
         </SessionProvider>
       </ThemeProvider>
     </QueryClientProvider>

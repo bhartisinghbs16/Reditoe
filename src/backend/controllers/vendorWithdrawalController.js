@@ -23,6 +23,63 @@ const getVendorAndRestaurant = async (vendorId) => {
   return { vendor, restaurant };
 };
 
+/**
+ * What a vendor may take out right now, and what it is worked out from.
+ */
+export const withdrawalBalance = async (vendorId) => {
+  // Get total processed withdrawals
+  const processed = await VendorWithdrawal.aggregate([
+    {
+      $match: {
+        vendorId: new mongoose.Types.ObjectId(vendorId),
+        status: { $in: ['processed'] }
+      }
+    },
+    { $group: { _id: null, total: { $sum: '$amount' } } },
+  ]);
+
+  // Get pending withdrawals
+  const pending = await VendorWithdrawal.aggregate([
+    {
+      $match: {
+        vendorId: new mongoose.Types.ObjectId(vendorId),
+        status: { $in: ['pending', 'approved'] }
+      }
+    },
+    { $group: { _id: null, total: { $sum: '$amount' } } },
+  ]);
+
+  const alreadyWithdrawn = processed[0]?.total || 0;
+  const pendingWithdrawals = pending[0]?.total || 0;
+
+  // Get confirmed earnings from APPROVED (not yet paid) settlements
+  const approvedSettlements = await VendorSettlement.aggregate([
+    {
+      $match: {
+        vendorId: new mongoose.Types.ObjectId(vendorId),
+        status: 'approved'
+      }
+    },
+    {
+      $group: {
+        _id: null,
+        total: { $sum: '$summary.finalAmount' }
+      }
+    }
+  ]);
+
+  const confirmedEarnings = approvedSettlements[0]?.total || 0;
+
+  // withdrawable = confirmedEarnings minus already withdrawn minus pending withdrawals
+  // This accurately subtracts on-demand VendorWithdrawal requests from the approved VendorSettlement pool
+  const withdrawable = Math.max(
+    0,
+    confirmedEarnings - alreadyWithdrawn - pendingWithdrawals
+  );
+
+  return { withdrawable, confirmedEarnings, alreadyWithdrawn, pendingWithdrawals };
+};
+
 export const getVendorWithdrawalSummary = async (req, res) => {
   try {
     const vendorId = req.user.id;
@@ -86,8 +143,11 @@ export const getVendorWithdrawalSummary = async (req, res) => {
 
     // Calculate Unsettled Earnings
     // 1. Get all order IDs that have already been included in any settlement
-    const allSettlements = await VendorSettlement.find({ vendorId }).select('items.orderId');
-    const settledOrderIds = allSettlements.flatMap(s => s.items.map(item => item.orderId));
+    const allSettlements = await VendorSettlement.find({ vendorId }).select('items.orderId status');
+    // A rejected settlement gives its orders back to be settled again.
+    const settledOrderIds = allSettlements
+      .filter((entry) => !['failed', 'cancelled'].includes(entry.status))
+      .flatMap((entry) => entry.items.map((item) => item.orderId));
 
     // 2. Find Delivered orders not yet in any settlement
     const { default: Order } = await import('../models/Order.js');

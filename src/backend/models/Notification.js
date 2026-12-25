@@ -25,7 +25,15 @@ const notificationSchema = new mongoose.Schema({
     type: String,
     required: true,
     // ADMIN is an alert for the console itself; it is never sent to a phone.
-    enum: ['ALL', 'CUSTOMERS', 'VENDORS', 'RIDERS', 'SPECIFIC', 'ADMIN'],
+    enum: ['ALL', 'CUSTOMERS', 'NEW_CUSTOMERS', 'EXISTING_CUSTOMERS', 'VENDORS', 'RIDERS', 'SPECIFIC', 'ADMIN'],
+  },
+  /** Who a SPECIFIC message was for. */
+  recipientUser: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+  },
+  recipientName: {
+    type: String,
   },
   isSent: {
     type: Boolean,
@@ -34,6 +42,25 @@ const notificationSchema = new mongoose.Schema({
   sentAt: {
     type: Date,
     default: null,
+  },
+  /**
+   * Where a message to people stands. Absent on alerts and on records older
+   * than the field, which `isSent` alone describes.
+   */
+  status: {
+    type: String,
+    enum: ['draft', 'scheduled', 'sending', 'sent', 'failed'],
+  },
+  /** When a scheduled message should go out. */
+  scheduledFor: {
+    type: Date,
+  },
+  /** How many people it was for, and how many phones took it. */
+  targetCount: {
+    type: Number,
+  },
+  sentCount: {
+    type: Number,
   },
   /** The order an ADMIN alert is about. */
   orderId: {
@@ -49,6 +76,8 @@ const notificationSchema = new mongoose.Schema({
 }, {
   timestamps: true,
 });
+
+notificationSchema.index({ status: 1, scheduledFor: 1 });
 
 const Notification = mongoose.model('Notification', notificationSchema);
 

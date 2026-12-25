@@ -1,6 +1,6 @@
 import Coupon from '../../models/Coupon.js';
 import { couponIsForUser, visibleToClause } from '../../services/couponAssignment.js';
-import { couponIsSpent } from '../../services/couponRules.js';
+import { couponIsSpent, couponTimingProblem } from '../../services/couponRules.js';
 
 export const validateCoupon = async (req, res) => {
   try {
@@ -70,6 +70,9 @@ export const validateCoupon = async (req, res) => {
         });
       }
     }
+
+    const timing = await couponTimingProblem(coupon, userId, now);
+    if (timing) return res.status(400).json({ success: false, message: timing });
 
     if (coupon.minOrderValue && discountBase < coupon.minOrderValue) {
       return res.status(400).json({
@@ -157,11 +160,18 @@ export const getAvailableCoupons = async (req, res) => {
     }
 
     const found = await Coupon.find(query).sort({ createdAt: -1 }).lean();
-    // One whose uses have run out would only be refused at checkout. Whose
+    // One whose uses have run out, or that is not for today or this customer,
+    // would only be refused at checkout. Whose
     // coupon it is, and who has used it, stays on the server: the app is told
     // "issued to you" without seeing anyone's id.
+    const usable = await Promise.all(
+      found.map(
+        async (coupon) =>
+          !couponIsSpent(coupon, userId) && !(await couponTimingProblem(coupon, userId, now))
+      )
+    );
     const coupons = found
-      .filter((coupon) => !couponIsSpent(coupon, userId))
+      .filter((_coupon, index) => usable[index])
       .map(({ redemptionHistory: _history, assignedUsers = [], createdBy: _by, ...coupon }) => ({
         ...coupon,
         issuedToYou: Boolean(userId) && assignedUsers.some((id) => String(id) === String(userId)),

@@ -43,6 +43,17 @@ export interface Customer extends Timestamped {
   accountVerified?: boolean;
   /** Whether this customer may pay cash on delivery. Off unless an admin allows it. */
   codEnabled?: boolean;
+  alternativePhone?: string;
+  dateOfBirth?: string | null;
+  gender?: string;
+  referralCode?: string;
+  /** The code they signed up with. */
+  referredBy?: string;
+  totalReferrals?: number;
+  referralEarnings?: number;
+  lastActiveAt?: string;
+  /** Staff's own note. Only the detail endpoint sends it. */
+  adminNotes?: string;
   /** Reditoe Plus, which waives the delivery fee. Null when they hold none. */
   membership?: {
     active: boolean;
@@ -291,6 +302,12 @@ export interface Restaurant extends Timestamped {
   isFeatured?: boolean;
   foodType?: string;
   openingHours?: string;
+  /** Set by the restaurant in its app, day by day. */
+  workingHours?: {
+    day: string;
+    closed?: boolean;
+    slots?: { opensAt: string; closesAt: string; label?: string }[];
+  }[];
   foodLicenseNumber?: string;
   upiId?: string;
   gstInfo?: { gstNumber?: string; gstPercentage?: number; isRegistered?: boolean };
@@ -314,13 +331,14 @@ export interface MenuItem extends Timestamped {
   description?: string;
   image?: string;
   price?: number;
-  originalPrice?: number;
   category?: string;
   cuisine?: string;
+  restaurant?: { id?: string; name?: string };
+  foodType?: "veg" | "non-veg" | "egg";
   isVeg?: boolean;
+  tags?: string[];
+  addons?: { name?: string; price?: number }[];
   isAvailable?: boolean;
-  isActive?: boolean;
-  rating?: number;
   restaurantId?: Ref<Restaurant>;
 }
 
@@ -350,6 +368,8 @@ export interface OrderItem {
 
 export interface Order extends Timestamped {
   _id: string;
+  /** The steps this order may move to now. Sent with a single order. */
+  nextStatuses?: string[];
   /**
    * The reference every app shows - "AAA-116". The API guarantees one: it
    * derives a deterministic value from the id for older orders that lack a
@@ -422,11 +442,40 @@ export interface Payout extends Timestamped {
   netAmount?: number;
   status?: string;
   method?: string;
+  notes?: string;
   reference?: string;
+  /** Why a settlement was turned down. */
+  failureReason?: string;
+  bankDetails?: BankDetails;
   periodStart?: string;
   periodEnd?: string;
   restaurantId?: Ref<Restaurant>;
   riderId?: Ref<Rider>;
+}
+
+interface BankDetails {
+  accountHolderName?: string;
+  accountNumber?: string;
+  ifsc?: string;
+  bankName?: string;
+}
+
+/** A partner or a restaurant asking for money they have earned. */
+export interface Withdrawal extends Timestamped {
+  _id: string;
+  withdrawalId?: string;
+  amount?: number;
+  /** pending, approved, processed (paid) or rejected. */
+  status?: string;
+  rider?: { _id: string; name?: string; phone?: string; riderId?: string } | null;
+  vendorId?: Ref<Customer>;
+  restaurantId?: Ref<Restaurant>;
+  bankDetails?: BankDetails;
+  /** What a vendor's request calls the same thing. */
+  bankDetailsSnapshot?: BankDetails;
+  transactionReference?: string;
+  rejectionReason?: string;
+  processedAt?: string;
 }
 
 export interface Transaction extends Timestamped {
@@ -487,6 +536,12 @@ export interface Refund extends Timestamped {
   orderId?: Ref<Order>;
   userId?: Ref<Customer>;
   processedAt?: string;
+  /** Whether there is an online payment the money could go back to. */
+  paidOnline?: boolean;
+  priority?: string;
+  refundTimeline?: { status?: string; message?: string; timestamp?: string }[];
+  adminActionLog?: { action?: string; notes?: string; timestamp?: string; adminId?: Ref<Customer> }[];
+  evidence?: { url?: string; description?: string; text?: string }[];
   processingDetails?: {
     /** The bank's reference for the money moving — Razorpay's ARN. */
     bankRRN?: string;
@@ -506,6 +561,10 @@ export interface Coupon extends Timestamped {
   maxDiscount?: number;
   minOrderValue?: number;
   usageLimit?: number;
+  perUserLimit?: number;
+  /** 0 Sunday to 6 Saturday, in Indian time. Empty means every day. */
+  activeDays?: number[];
+  firstOrderOnly?: boolean;
   usedCount?: number;
   validFrom?: string;
   validTill?: string;
@@ -537,11 +596,19 @@ export interface Campaign extends Timestamped {
   status?: string;
   budget?: { total?: number; spent?: number; costPerSend?: number };
   content?: { title?: string; message?: string; actionText?: string };
-  targeting?: { userRoles?: string[]; cities?: string[] };
+  targeting?: {
+    userRoles?: string[];
+    cities?: string[];
+    userTypes?: string[];
+    orderHistory?: { minOrders?: number; maxOrders?: number; lastOrderDays?: number };
+    excludeCouponCode?: string;
+    excludeInactiveDays?: number;
+  };
   schedule?: { type?: string; scheduledAt?: string; timezone?: string };
   metrics?: {
     targetCount?: number;
     sentCount?: number;
+    failedCount?: number;
     deliveredCount?: number;
     openCount?: number;
     clickCount?: number;
@@ -550,6 +617,14 @@ export interface Campaign extends Timestamped {
   };
   activatedAt?: string;
   completedAt?: string;
+  /** What happened for each customer. Only on the single-campaign reply. */
+  deliveryLogs?: {
+    _id?: string;
+    userId?: Ref<Customer>;
+    status?: string;
+    sentAt?: string;
+    errorMessage?: string;
+  }[];
 }
 
 export interface Banner extends Timestamped {
@@ -577,9 +652,11 @@ export interface Banner extends Timestamped {
 export interface Review extends Timestamped {
   _id: string;
   rating?: number;
+  title?: string;
   comment?: string;
-  reply?: string;
-  isVisible?: boolean;
+  /** Only an approved review is shown in the app. */
+  status?: "pending" | "approved" | "rejected" | "flagged";
+  response?: { text?: string; respondedAt?: string };
   userId?: Ref<Customer>;
   restaurantId?: Ref<Restaurant>;
   riderId?: Ref<Rider>;
@@ -605,12 +682,23 @@ export interface SupportTicket extends Timestamped {
 export interface Dispute extends Timestamped {
   _id: string;
   disputeId?: string;
-  reason?: string;
+  title?: string;
+  description?: string;
+  disputeType?: string;
+  /** open, under_review, resolved or rejected. */
   status?: string;
-  amount?: number;
-  resolution?: string;
+  priority?: string;
+  resolution?: {
+    decision?: string;
+    description?: string;
+    actionTaken?: string;
+    refundAmount?: number;
+    resolvedAt?: string;
+  };
   orderId?: Ref<Order>;
-  raisedBy?: string;
+  initiatorId?: Ref<Customer>;
+  initiatorRole?: string;
+  timeline?: { status?: string; message?: string; timestamp?: string }[];
 }
 
 /* ── System ─────────────────────────────────────────────────────────────── */
@@ -669,22 +757,25 @@ export interface NotificationRecord extends Timestamped {
   message?: string;
   type?: string;
   audience?: string;
+  /** Who it was for, when it went to one person. */
+  recipientName?: string;
+  /** draft | scheduled | sending | sent | failed */
   status?: string;
   sentAt?: string;
-  readCount?: number;
+  scheduledFor?: string;
+  /** People it was for, phones it reached, people who opened it. */
+  targetCount?: number;
   sentCount?: number;
+  readCount?: number;
 }
 
 export interface AdminTask extends Timestamped {
   _id: string;
   title?: string;
   description?: string;
-  status?: string;
-  priority?: string;
+  status?: "pending" | "completed";
+  priority?: "low" | "medium" | "high";
   dueDate?: string;
-  module?: string;
-  assignedTo?: Ref<Customer>;
-  createdBy?: Ref<Customer>;
 }
 
 /** Shared shape for the small taxonomy lists (categories, cuisines). */

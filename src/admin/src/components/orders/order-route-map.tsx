@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 
 /**
@@ -13,6 +14,13 @@ import { api } from "@/lib/api";
  * Loads Google's script the same way the live fleet map does, and for the
  * same reason: a console that never opens either screen never fetches a map.
  */
+
+declare global {
+  interface Window {
+    /** Called by Google Maps when it refuses the key. */
+    gm_authFailure?: () => void;
+  }
+}
 
 const SCRIPT_ID = "google-maps-js";
 
@@ -29,6 +37,15 @@ interface Tracking {
   rider?: { name?: string; location?: Point | null } | null;
   routeCoordinates?: Point[];
 }
+
+/** How often a moving order is asked about again. */
+const REFRESH_MS = 10_000;
+
+/** Nothing moves after these, so there is nothing to keep asking about. */
+const FINISHED = ["Delivered", "Cancelled", "RiderRejected", "Refunded"];
+
+const KEY_REFUSED =
+  "Google Maps refused this console's key. In Google Cloud, check that the Maps JavaScript API is on, billing is active, and this website is allowed for the key.";
 
 let loader: Promise<void> | null = null;
 
@@ -69,153 +86,153 @@ const toLatLng = (p: Point) => ({ lat: p.latitude, lng: p.longitude });
 
 export function OrderRouteMap({ orderId, height = 380 }: { orderId: string; height?: number }) {
   const holder = React.useRef<HTMLDivElement | null>(null);
-  const [tracking, setTracking] = React.useState<Tracking | null>(null);
-  const [error, setError] = React.useState<string | null>(null);
+  const map = React.useRef<google.maps.Map | null>(null);
+  const drawn = React.useRef<(google.maps.Marker | google.maps.Polyline)[]>([]);
+  /** Which places the view was last fitted to, so a refresh never undoes a zoom. */
+  const fitted = React.useRef("");
+
+  const [ready, setReady] = React.useState(false);
+  const [mapError, setMapError] = React.useState<string | null>(null);
 
   const apiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY ?? "";
 
+  const tracking = useQuery<Tracking>({
+    queryKey: ["orders", "tracking", orderId],
+    queryFn: () => api.get<Tracking>(`/admin/orders/${orderId}/tracking`),
+    refetchInterval: (query) =>
+      FINISHED.includes(query.state.data?.status ?? "") ? false : REFRESH_MS,
+  });
+
+  const data = tracking.data;
+  const pickup = data?.restaurant?.location;
+  const drop = data?.delivery?.location;
+  const rider = data?.rider?.location;
+  const hasPlace = [pickup, drop, rider].some(usable);
+
+  // The map itself, made once. Refreshes only move what is drawn on it.
   React.useEffect(() => {
+    if (!apiKey || !hasPlace || map.current) return;
     let cancelled = false;
-    api
-      .get<Tracking>(`/admin/orders/${orderId}/tracking`)
-      .then((data) => !cancelled && setTracking(data))
-      .catch(() => !cancelled && setError("Could not load this order's route."));
-    return () => {
-      cancelled = true;
-    };
-  }, [orderId]);
 
-  React.useEffect(() => {
-    if (!tracking || !holder.current) return;
+    // Google reports a refused key by calling this, not by failing the script.
+    window.gm_authFailure = () => setMapError(KEY_REFUSED);
 
-    if (!apiKey) {
-      setError("No Google Maps key is configured for this console.");
-      return;
-    }
-
-    const pickup = tracking.restaurant?.location;
-    const drop = tracking.delivery?.location;
-    const rider = tracking.rider?.location;
-    const points = [pickup, drop, rider].filter(usable) as Point[];
-
-    if (points.length === 0) {
-      setError("This order has no locations recorded, so there is no route to draw.");
-      return;
-    }
-
-    let cancelled = false;
     loadMaps(apiKey)
       .then(() => {
-        if (cancelled || !holder.current || !window.google?.maps) return;
-
-        const map = new window.google.maps.Map(holder.current, {
-          center: toLatLng(points[0]),
+        if (cancelled || !holder.current || map.current || !window.google?.maps) return;
+        map.current = new window.google.maps.Map(holder.current, {
+          center: { lat: 20.5937, lng: 78.9629 },
           zoom: 14,
           mapTypeControl: false,
           streetViewControl: false,
-          fullscreenControl: false,
+          fullscreenControl: true,
         });
-
-        // Fit whatever exists, rather than guessing a zoom that suits one city.
-        const bounds = new window.google.maps.LatLngBounds();
-        points.forEach((p) => bounds.extend(toLatLng(p)));
-
-        if (usable(pickup)) {
-          new window.google.maps.Marker({
-            map,
-            position: toLatLng(pickup!),
-            label: { text: "P", color: "#ffffff", fontWeight: "600" },
-            title: `Picked up from ${tracking.restaurant?.name ?? "restaurant"}`,
-            icon: {
-              path: window.google.maps.SymbolPath.CIRCLE,
-              scale: 12,
-              fillColor: "#f97316",
-              fillOpacity: 1,
-              strokeColor: "#ffffff",
-              strokeWeight: 2,
-            },
-          });
-        }
-
-        if (usable(drop)) {
-          new window.google.maps.Marker({
-            map,
-            position: toLatLng(drop!),
-            label: { text: "D", color: "#ffffff", fontWeight: "600" },
-            title: "Delivered here",
-            icon: {
-              path: window.google.maps.SymbolPath.CIRCLE,
-              scale: 12,
-              fillColor: "#2563eb",
-              fillOpacity: 1,
-              strokeColor: "#ffffff",
-              strokeWeight: 2,
-            },
-          });
-        }
-
-        if (usable(rider)) {
-          new window.google.maps.Marker({
-            map,
-            position: toLatLng(rider!),
-            title: `${tracking.rider?.name ?? "Rider"} is here now`,
-            icon: {
-              path: window.google.maps.SymbolPath.CIRCLE,
-              scale: 8,
-              fillColor: "#16a34a",
-              fillOpacity: 1,
-              strokeColor: "#ffffff",
-              strokeWeight: 2,
-            },
-          });
-        }
-
-        /**
-         * The recorded path where there is one, and the straight line between
-         * the two ends where there is not - dashed, so it is not mistaken for
-         * a route anybody actually rode.
-         */
-        const travelled = (tracking.routeCoordinates ?? []).filter(usable);
-        if (travelled.length > 1) {
-          new window.google.maps.Polyline({
-            map,
-            path: travelled.map(toLatLng),
-            strokeColor: "#16a34a",
-            strokeWeight: 4,
-          });
-          travelled.forEach((p) => bounds.extend(toLatLng(p)));
-        } else if (usable(pickup) && usable(drop)) {
-          new window.google.maps.Polyline({
-            map,
-            path: [toLatLng(pickup!), toLatLng(drop!)],
-            strokeOpacity: 0,
-            icons: [
-              {
-                icon: { path: "M 0,-1 0,1", strokeOpacity: 0.7, scale: 3 },
-                offset: "0",
-                repeat: "14px",
-              },
-            ],
-            strokeColor: "#94a3b8",
-          });
-        }
-
-        if (points.length > 1) map.fitBounds(bounds, 48);
+        setReady(true);
       })
-      .catch((reason: Error) => !cancelled && setError(reason.message));
+      .catch((reason: Error) => !cancelled && setMapError(reason.message));
 
     return () => {
       cancelled = true;
     };
-  }, [tracking, apiKey]);
+  }, [apiKey, hasPlace]);
 
-  if (error) {
+  React.useEffect(() => {
+    if (!ready || !map.current || !window.google?.maps || !data) return;
+    const maps = window.google.maps;
+    const target = map.current;
+
+    drawn.current.forEach((item) => item.setMap(null));
+    drawn.current = [];
+
+    const pin = (at: Point, title: string, colour: string, label?: string) =>
+      drawn.current.push(
+        new maps.Marker({
+          map: target,
+          position: toLatLng(at),
+          title,
+          ...(label ? { label: { text: label, color: "#ffffff", fontWeight: "600" } } : {}),
+          icon: {
+            path: maps.SymbolPath.CIRCLE,
+            scale: label ? 12 : 9,
+            fillColor: colour,
+            fillOpacity: 1,
+            strokeColor: "#ffffff",
+            strokeWeight: 2,
+          },
+          zIndex: label ? 1 : 2,
+        })
+      );
+
+    if (usable(pickup)) pin(pickup!, `Pickup: ${data.restaurant?.name ?? "restaurant"}`, "#f97316", "P");
+    if (usable(drop)) pin(drop!, "Delivery address", "#2563eb", "D");
+    if (usable(rider)) pin(rider!, `${data.rider?.name ?? "Rider"} is here now`, "#16a34a");
+
+    /**
+     * The recorded path where there is one, and the straight line between
+     * the two ends where there is not - dashed, so it is not mistaken for
+     * a route anybody actually rode.
+     */
+    const travelled = (data.routeCoordinates ?? []).filter(usable);
+    if (travelled.length > 1) {
+      drawn.current.push(
+        new maps.Polyline({
+          map: target,
+          path: travelled.map(toLatLng),
+          strokeColor: "#16a34a",
+          strokeWeight: 4,
+        })
+      );
+    } else if (usable(pickup) && usable(drop)) {
+      drawn.current.push(
+        new maps.Polyline({
+          map: target,
+          path: [toLatLng(pickup!), toLatLng(drop!)],
+          strokeOpacity: 0,
+          icons: [
+            {
+              icon: { path: "M 0,-1 0,1", strokeOpacity: 0.7, scale: 3 },
+              offset: "0",
+              repeat: "14px",
+            },
+          ],
+          strokeColor: "#94a3b8",
+        })
+      );
+    }
+
+    // Fit whatever exists, rather than guessing a zoom that suits one city.
+    // Again only when a place appears or goes, not each time the rider moves.
+    const places = [pickup, drop, rider];
+    const shape = places.map((p) => (usable(p) ? "1" : "0")).join("");
+    if (fitted.current !== shape) {
+      fitted.current = shape;
+      const seen = [...(places.filter(usable) as Point[]), ...travelled];
+      const bounds = new maps.LatLngBounds();
+      seen.forEach((p) => bounds.extend(toLatLng(p)));
+      const spread = seen.some(
+        (p) => p.latitude !== seen[0].latitude || p.longitude !== seen[0].longitude
+      );
+      if (spread) target.fitBounds(bounds, 48);
+      else target.setCenter(toLatLng(seen[0]));
+    }
+  }, [ready, data, pickup, drop, rider]);
+
+  const problem = !apiKey
+    ? "No Google Maps key is configured for this console."
+    : (mapError ??
+      (tracking.isError && !data
+        ? "Could not load this order's route."
+        : data && !hasPlace
+          ? "This order has no locations recorded, so there is no route to draw."
+          : null));
+
+  if (problem) {
     return (
       <div
         className="flex items-center justify-center rounded-xl border border-dashed border-border bg-muted/30 p-6 text-center text-sm text-muted-foreground"
         style={{ height }}
       >
-        {error}
+        {problem}
       </div>
     );
   }
@@ -226,18 +243,29 @@ export function OrderRouteMap({ orderId, height = 380 }: { orderId: string; heig
         <div ref={holder} className="h-full w-full" />
       </div>
       <div className="flex flex-wrap gap-4 text-xs text-muted-foreground">
-        <span className="flex items-center gap-1.5">
-          <span className="inline-block size-2.5 rounded-full bg-[#f97316]" /> Picked up from{" "}
-          {tracking?.restaurant?.name ?? "restaurant"}
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span className="inline-block size-2.5 rounded-full bg-[#2563eb]" /> Delivery address
-        </span>
-        {tracking?.rider?.location && (
+        {usable(pickup) && (
+          <span className="flex items-center gap-1.5">
+            <span className="inline-block size-2.5 rounded-full bg-[#f97316]" /> Pickup:{" "}
+            {data?.restaurant?.name ?? "restaurant"}
+          </span>
+        )}
+        {usable(drop) && (
+          <span className="flex items-center gap-1.5">
+            <span className="inline-block size-2.5 rounded-full bg-[#2563eb]" /> Delivery address
+          </span>
+        )}
+        {usable(rider) ? (
           <span className="flex items-center gap-1.5">
             <span className="inline-block size-2.5 rounded-full bg-[#16a34a]" />{" "}
-            {tracking.rider.name ?? "Rider"} now
+            {data?.rider?.name ?? "Rider"} now
           </span>
+        ) : (
+          data &&
+          !FINISHED.includes(data.status ?? "") && (
+            <span>
+              {data.rider ? "Waiting for the partner's location" : "No delivery partner yet"}
+            </span>
+          )
         )}
       </div>
     </div>

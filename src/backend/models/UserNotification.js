@@ -108,6 +108,9 @@ const userNotificationSchema = new mongoose.Schema({
 userNotificationSchema.index({ userId: 1, userType: 1, createdAt: -1 });
 userNotificationSchema.index({ userId: 1, userType: 1, read: 1, createdAt: -1 });
 userNotificationSchema.index({ type: 1, createdAt: -1 });
+// How many people opened an admin's message or campaign.
+userNotificationSchema.index({ 'data.broadcastId': 1 }, { sparse: true });
+userNotificationSchema.index({ 'data.campaignId': 1 }, { sparse: true });
 userNotificationSchema.index({ deliveryStatus: 1, createdAt: -1 });
 userNotificationSchema.index({ scheduledFor: 1, deliveryStatus: 1 });
 

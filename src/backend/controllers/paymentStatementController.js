@@ -13,6 +13,7 @@ import {
   billingPeriod, isId, processPayment, renderDocument, statementView,
 } from '../services/paymentStatementService.js';
 import { signPaymentDocumentToken, verifyPaymentDocumentToken } from '../utils/jwt.js';
+import { escapeRegex } from '../utils/escapeRegex.js';
 
 const fail = (res, status, message) => res.status(status).json({ status: 'error', message });
 
@@ -75,7 +76,7 @@ export const listPaymentStatements = async (req, res) => {
     if (['vendor', 'rider'].includes(req.query.payeeType)) filter.payeeType = req.query.payeeType;
     const search = String(req.query.search || '').trim().slice(0, 80).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     if (search) {
-      const like = { $regex: search, $options: 'i' };
+      const like = { $regex: escapeRegex(search), $options: 'i' };
       filter.$or = [{ payeeName: like }, { number: like }];
     }
     const [rows, total] = await Promise.all([

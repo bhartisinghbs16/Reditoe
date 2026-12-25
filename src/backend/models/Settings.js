@@ -80,6 +80,15 @@ const settingsSchema = new mongoose.Schema({
       min: 0,
     },
   },
+  /** Read through services/platformControls.js. */
+  platformControls: {
+    ordersEnabled: { type: Boolean, default: true },
+    minimumOrderValue: { type: Number, default: 0, min: 0 },
+    codEnabled: { type: Boolean, default: true },
+    onlinePaymentsEnabled: { type: Boolean, default: true },
+    vendorSignupEnabled: { type: Boolean, default: true },
+    riderSignupEnabled: { type: Boolean, default: true },
+  },
   riderDispatch: {
     riderDispatchRadiusKm: {
       type: Number,

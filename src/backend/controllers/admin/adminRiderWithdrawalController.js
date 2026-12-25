@@ -7,6 +7,7 @@ import RiderWallet from '../../models/RiderWallet.js';
 import User from '../../models/User.js';
 import { issueForPaidRider } from '../../services/paymentStatementService.js';
 import mongoose from 'mongoose';
+import { escapeRegex } from '../../utils/escapeRegex.js';
 
 /**
  * Get all withdrawal requests - GET /api/admin/rider-withdrawals
@@ -24,6 +25,19 @@ export const getWithdrawalRequests = async (req, res) => {
     if (status && ['pending', 'approved', 'rejected', 'processed'].includes(status)) {
       filter.status = status;
     }
+    const search = String(req.query.search || '').trim();
+    if (search) {
+      const like = { $regex: escapeRegex(search), $options: 'i' };
+      const riders = await User.find({ role: 'rider', $or: [{ name: like }, { phone: like }, { riderId: like }] })
+        .select('_id')
+        .limit(500)
+        .lean();
+      filter.$or = [
+        { withdrawalId: like },
+        { transactionReference: like },
+        { riderId: { $in: riders.map((rider) => rider._id) } },
+      ];
+    }
     if (payoutMode === 'autopay') filter.isAutopay = true;
     if (payoutMode === 'manual') filter.isAutopay = { $ne: true };
     if (autopayStatus && ['queued', 'approved', 'processed', 'failed', 'manual_fallback'].includes(autopayStatus)) {
@@ -33,7 +47,7 @@ export const getWithdrawalRequests = async (req, res) => {
     const [withdrawals, total] = await Promise.all([
       RiderWithdrawal.find(filter)
         .populate('riderId', 'name email phone riderId')
-        .sort({ createdAt: -1 })
+        .sort({ createdAt: -1, _id: -1 })
         .skip(skip)
         .limit(limit),
       RiderWithdrawal.countDocuments(filter),
@@ -47,7 +61,10 @@ export const getWithdrawalRequests = async (req, res) => {
       totalPages: Math.ceil(total / limit),
       data: {
         withdrawals: withdrawals.map(withdrawal => ({
+          _id: withdrawal._id,
           id: withdrawal._id,
+          withdrawalId: withdrawal.withdrawalId,
+          withdrawalType: withdrawal.withdrawalType,
           rider: withdrawal.riderId,
           amount: withdrawal.amount,
           status: withdrawal.status,

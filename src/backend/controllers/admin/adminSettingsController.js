@@ -17,210 +17,21 @@ const sanitizePublicCmsPage = (page, fallbackTitle) => ({
 
 /**
  * GET /api/admin/settings
- * Get all system settings
+ *
+ * What is stored, with the model's own defaults filled in. A failure is
+ * reported as one: this used to answer with invented defaults, and an admin
+ * who pressed Save on that page would have written them over the real ones.
  */
 export const getSettings = async (req, res) => {
   try {
-    // Use direct database query instead of static method to avoid potential issues
-    const settings = await Settings.findOne().lean();
-    
-    // If no settings exist, return default settings without trying to save
-    if (!settings) {
-      const defaultSettings = {
-        tax: 0,
-        commission: 0,
-        deliveryFee: 0,
-        platformFee: 0,
-        currency: "PKR",
-        deliveryCharges: {
-          defaultCharge: 40,
-          chargeType: 'flat',
-          perKmCharge: 10,
-          freeDeliveryThreshold: 0,
-          vendorSpecificCharges: []
-        },
-        cancellationPolicy: {
-          freeCancellationWindow: 5,
-          lateCancellationFee: 20,
-          feeType: 'fixed',
-          feePercentage: 10,
-          vendorSpecificPolicies: []
-        },
-        taxConfiguration: {
-          gst: {
-            enabled: true,
-            percentage: 5,
-            cgstPercentage: 2.5,
-            sgstPercentage: 2.5
-          },
-          serviceTax: {
-            enabled: false,
-            percentage: 10
-          },
-          vat: {
-            enabled: false,
-            percentage: 5
-          },
-          platformFee: {
-            enabled: true,
-            type: 'fixed',
-            amount: 5,
-            percentage: 2
-          }
-        },
-        appVersionControl: {
-          currentVersions: {
-            ios: {
-              version: '1.0.0',
-              buildNumber: '1',
-              mandatory: false,
-              releaseNotes: ''
-            },
-            android: {
-              version: '1.0.0',
-              buildNumber: '1',
-              mandatory: false,
-              releaseNotes: ''
-            }
-          },
-          versionHistory: []
-        },
-        cmsPages: {
-          aboutUs: {
-            title: 'About Us',
-            content: '',
-            lastUpdated: new Date(),
-            updatedBy: null
-          },
-          termsAndConditions: {
-            title: 'Terms & Conditions',
-            content: '',
-            lastUpdated: new Date(),
-            updatedBy: null
-          },
-          privacyPolicy: {
-            title: 'Privacy Policy',
-            content: '',
-            lastUpdated: new Date(),
-            updatedBy: null
-          },
-          faq: {
-            title: 'Frequently Asked Questions',
-            content: '',
-            lastUpdated: new Date(),
-            updatedBy: null
-          }
-        },
-        auditTrail: []
-      };
-      return res.status(200).json({
-        status: 'success',
-        data: {
-          settings: defaultSettings
-        }
-      });
-    }
-
-    return res.status(200).json({
-      status: 'success',
-      data: {
-        settings: settings
-      }
-    });
+    const stored = await Settings.findOne().select('-auditTrail');
+    const settings = (stored || new Settings()).toObject();
+    delete settings.auditTrail;
+    return res.status(200).json({ status: 'success', data: { settings } });
   } catch (error) {
-    // Return default settings even on error to prevent frontend crashes
-    const defaultSettings = {
-      tax: 0,
-      commission: 0,
-      deliveryFee: 0,
-      platformFee: 0,
-      currency: "PKR",
-      deliveryCharges: {
-        defaultCharge: 40,
-        chargeType: 'flat',
-        perKmCharge: 10,
-        freeDeliveryThreshold: 0,
-        vendorSpecificCharges: []
-      },
-      cancellationPolicy: {
-        freeCancellationWindow: 5,
-        lateCancellationFee: 20,
-        feeType: 'fixed',
-        feePercentage: 10,
-        vendorSpecificPolicies: []
-      },
-      taxConfiguration: {
-        gst: {
-          enabled: true,
-          percentage: 5,
-          cgstPercentage: 2.5,
-          sgstPercentage: 2.5
-        },
-        serviceTax: {
-          enabled: false,
-          percentage: 10
-        },
-        vat: {
-          enabled: false,
-          percentage: 5
-        },
-        platformFee: {
-          enabled: true,
-          type: 'fixed',
-          amount: 5,
-          percentage: 2
-        }
-      },
-      appVersionControl: {
-        currentVersions: {
-          ios: {
-            version: '1.0.0',
-            buildNumber: '1',
-            mandatory: false,
-            releaseNotes: ''
-          },
-          android: {
-            version: '1.0.0',
-            buildNumber: '1',
-            mandatory: false,
-            releaseNotes: ''
-          }
-        },
-        versionHistory: []
-      },
-      cmsPages: {
-        aboutUs: {
-          title: 'About Us',
-          content: '',
-          lastUpdated: new Date(),
-          updatedBy: null
-        },
-        termsAndConditions: {
-          title: 'Terms & Conditions',
-          content: '',
-          lastUpdated: new Date(),
-          updatedBy: null
-        },
-        privacyPolicy: {
-          title: 'Privacy Policy',
-          content: '',
-          lastUpdated: new Date(),
-          updatedBy: null
-        },
-        faq: {
-          title: 'Frequently Asked Questions',
-          content: '',
-          lastUpdated: new Date(),
-          updatedBy: null
-        }
-      },
-      auditTrail: []
-    };
-    return res.status(200).json({
-      status: 'success',
-      data: {
-        settings: defaultSettings
-      }
+    return res.status(500).json({
+      status: 'error',
+      message: 'The settings could not be loaded. Please try again.',
     });
   }
 };
@@ -970,6 +781,7 @@ export const updateWalletReferralSettings = async (req, res) => {
  * document.
  */
 const WRITABLE_SECTIONS = [
+  'platformControls',
   'deliveryCharges',
   'distancePricing',
   'riderDispatch',

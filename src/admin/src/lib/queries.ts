@@ -25,6 +25,7 @@ import type {
   Order,
   PaymentStatement,
   ProcessPaymentResult,
+  Withdrawal,
   Payout,
   Refund,
   ReferralRecord,
@@ -147,6 +148,14 @@ export function useUpdateRole() {
   return useInvalidating<{ id: string } & Record<string, unknown>, unknown>(
     ({ id, ...body }) => api.put(`/admin/rbac/roles/${id}`, body),
     ["roles", "admin-users"]
+  );
+}
+
+/** Only a role nobody holds can be deleted; the server says who does. */
+export function useDeleteRole() {
+  return useInvalidating<{ id: string }, unknown>(
+    ({ id }) => api.delete(`/admin/rbac/roles/${id}`),
+    ["roles"]
   );
 }
 
@@ -398,12 +407,12 @@ export const useNotifications = listHook<NotificationRecord>(
   "notifications",
   "notifications"
 );
-export const useVendorWithdrawals = listHook<Payout>(
+export const useVendorWithdrawals = listHook<Withdrawal>(
   "/admin/vendor-withdrawals",
   "withdrawals",
   "vendor-withdrawals"
 );
-export const useRiderWithdrawals = listHook<Payout>(
+export const useRiderWithdrawals = listHook<Withdrawal>(
   "/admin/rider-withdrawals",
   "withdrawals",
   "rider-withdrawals"
@@ -424,7 +433,11 @@ export const useCategories = listHook<Taxonomy>(
   "categories",
   "categories"
 );
-export const useCuisines = listHook<Taxonomy>("/cuisines", "cuisines", "cuisines");
+export const useCuisines = listHook<Taxonomy>(
+  "/admin/restaurants/cuisines",
+  "cuisines",
+  "cuisines"
+);
 export const useCustomerGroups = listHook<CustomerGroup>(
   "/admin/users/groups",
   "groups",
@@ -545,6 +558,23 @@ function useInvalidating<TVariables, TData>(
   });
 }
 
+/**
+ * Deciding on something a list shows: approve, reject, mark paid, close.
+ *
+ * One hook for all of them, since each is one address, one small body and the
+ * lists to reload after it.
+ */
+export function useAdminAction(scopes: string[]) {
+  return useInvalidating<
+    { path: string; method?: "patch" | "post" | "put" | "delete"; body?: Record<string, unknown> },
+    unknown
+  >(
+    ({ path, method = "patch", body }) =>
+      method === "delete" ? api.delete(path) : api[method](path, body ?? {}),
+    scopes
+  );
+}
+
 export function useUpdateOrderStatus() {
   return useInvalidating<{ id: string; status: string }, unknown>(
     ({ id, status }) => api.patch(`/admin/orders/${id}/status`, { status }),
@@ -596,7 +626,14 @@ export function useSetCustomerBlocked() {
  */
 export function useUpdateCustomer() {
   return useInvalidating<
-    { id: string; name?: string; email?: string; phone?: string; codEnabled?: boolean },
+    {
+      id: string;
+      name?: string;
+      email?: string;
+      phone?: string;
+      codEnabled?: boolean;
+      adminNotes?: string;
+    },
     unknown
   >(({ id, ...fields }) => api.patch(`/admin/users/${id}`, fields), ["customers"]);
 }
@@ -1133,11 +1170,24 @@ export interface MenuItemDraft {
   category?: string;
   cuisine?: string;
   description?: string;
-  isVeg?: boolean;
+  foodType?: "veg" | "non-veg" | "egg";
+  tags?: string[];
+  addons?: { name?: string; price?: number }[];
+  image?: string;
   price?: number;
-  originalPrice?: number;
-  isActive?: boolean;
   isAvailable?: boolean;
+}
+
+/** Saves a photo and gives back its address, to keep with the dish. */
+export function useUploadMenuImage() {
+  return useMutation({
+    mutationFn: async (file: File) => {
+      const form = new FormData();
+      form.append("image", file);
+      const reply = await api.upload<{ imageUrl: string }>("/admin/menu-items/upload-image", form);
+      return reply.imageUrl;
+    },
+  });
 }
 
 /**
@@ -1212,6 +1262,16 @@ export type CampaignChannel =
   | "EMAIL"
   | "MULTI_CHANNEL";
 
+/** Who a campaign reaches. Everything left out means "no limit". */
+export interface CampaignTargeting {
+  userRoles?: string[];
+  cities?: string[];
+  userTypes?: ("new" | "existing" | "inactive")[];
+  orderHistory?: { minOrders?: number; maxOrders?: number; lastOrderDays?: number };
+  excludeCouponCode?: string;
+  excludeInactiveDays?: number;
+}
+
 export interface CampaignDraft {
   name: string;
   campaignType: CampaignChannel;
@@ -1224,10 +1284,7 @@ export interface CampaignDraft {
     actionUrl?: string;
     actionText?: string;
   };
-  targeting?: {
-    userRoles?: string[];
-    cities?: string[];
-  };
+  targeting?: CampaignTargeting;
   schedule?: {
     type?: "IMMEDIATE" | "SCHEDULED";
     scheduledAt?: string;
@@ -1238,24 +1295,59 @@ export interface CampaignDraft {
 }
 
 export function useCreateCampaign() {
-  return useInvalidating<CampaignDraft, unknown>(
+  return useInvalidating<CampaignDraft, { campaign: Campaign }>(
     (draft) => api.post("/admin/campaigns", draft),
     ["campaigns"]
   );
 }
 
+export type CampaignAction = "activate" | "pause" | "resume" | "cancel";
+
+/** Send, stop, carry on with or call off a campaign that exists already. */
+export function useCampaignAction() {
+  return useInvalidating<{ id: string; action: CampaignAction }, { campaign: Campaign }>(
+    ({ id, action }) => api.post(`/admin/campaigns/${id}/${action}`, {}),
+    ["campaigns"]
+  );
+}
+
+/** How many customers a set of targeting rules matches right now. */
+export function useCampaignAudienceSize(targeting: CampaignTargeting) {
+  return useQuery<{ totalUsers: number }>({
+    queryKey: ["campaign-audience", targeting],
+    queryFn: () => api.post("/admin/campaigns/preview-targeting", { targeting }),
+    staleTime: 60_000,
+  });
+}
+
 export interface NotificationDraft {
   title: string;
   message: string;
-  type?: string;
-  audience?: string;
-  status?: string;
-  sentAt?: string;
+  type: string;
+  audience: string;
+  /** Saving as "sent" sends it. */
+  status: "draft" | "scheduled" | "sent";
+  scheduledFor?: string;
 }
 
 export function useCreateNotification() {
-  return useInvalidating<NotificationDraft, unknown>(
+  return useInvalidating<NotificationDraft, { notification: NotificationRecord }>(
     (draft) => api.post("/admin/notifications", draft),
+    ["notifications"]
+  );
+}
+
+/** Sends a draft or scheduled notification straight away. */
+export function useSendNotification() {
+  return useInvalidating<{ id: string }, { notification: NotificationRecord }>(
+    ({ id }) => api.patch(`/admin/notifications/${id}/send`, {}),
+    ["notifications"]
+  );
+}
+
+export function useDeleteNotification() {
+  return useInvalidating<{ id: string }, unknown>(
+    ({ id }) => api.delete(`/admin/notifications/${id}`),
     ["notifications"]
   );
 }
@@ -1291,6 +1383,10 @@ export interface CouponDraft {
   maxDiscount?: number | null;
   minOrderValue?: number | null;
   usageLimit?: number | null;
+  perUserLimit?: number | null;
+  /** 0 Sunday to 6 Saturday, in Indian time. Empty means every day. */
+  activeDays?: number[];
+  firstOrderOnly?: boolean;
   validFrom?: string;
   validTill?: string;
   isActive?: boolean;
@@ -1452,6 +1548,47 @@ export function useUpdateRiderDocument(riderId: string | undefined) {
     api.patch(`/admin/riders/${riderId}/documents/${type}`, body),
     ["riders"]
   );
+}
+
+/** What every partner has earned, been paid and is still owed. */
+export function useRidersFinance(params: ListParams) {
+  return useQuery({
+    queryKey: ["riders", "finance", params],
+    queryFn: async () => {
+      const reply = await api.raw<{
+        total?: number;
+        data: { partners: PartnerFinance[]; totals: PartnerFinanceTotals };
+      }>("/admin/riders/finance", { query: params as Record<string, never> });
+      return { items: reply.data.partners, totals: reply.data.totals, total: reply.total ?? 0 };
+    },
+    placeholderData: (previous) => previous,
+  });
+}
+
+export interface PartnerFinanceTotals {
+  earned: number;
+  paidOut: number;
+  inWallet: number;
+  awaiting: number;
+}
+
+export interface PartnerFinance extends PartnerFinanceTotals {
+  _id: string;
+  name: string;
+  phone: string;
+  riderId: string | null;
+  image: string | null;
+  city: string | null;
+  isBlocked: boolean;
+  isOnline: boolean;
+  createdAt?: string;
+  deliveries: number;
+  deliveryFees: number;
+  incentives: number;
+  penalties: number;
+  lastPaidAt: string | null;
+  /** requested: asked for money. balance: has some to ask for. */
+  payoutStatus: "requested" | "balance" | "settled" | "blocked";
 }
 
 /** Where one partner stands: earnings, withdrawals and the account paid into. */

@@ -222,11 +222,12 @@ export const getUserById = async (req, res) => {
 
     const totals = orderStats[0] || {};
     const rating = ratingStats[0] || {};
+    const notes = await User.findById(id).select('adminNotes').lean();
 
     res.status(200).json({
       status: 'success',
       data: {
-        user: withDeletedProfile(user),
+        user: { ...withDeletedProfile(user), adminNotes: notes?.adminNotes ?? '' },
         stats: {
           totalOrders: totals.totalOrders || 0,
           totalSpent: Number((totals.totalSpent || 0).toFixed(2)),
@@ -341,6 +342,11 @@ export const updateUser = async (req, res) => {
     // after the food has already gone.
     if (req.body.codEnabled !== undefined) {
       updates.codEnabled = Boolean(req.body.codEnabled);
+    }
+
+    // Staff's own note about the customer; empty clears it.
+    if (req.body.adminNotes !== undefined) {
+      updates.adminNotes = String(req.body.adminNotes).trim();
     }
 
     if (Object.keys(updates).length === 0) {

@@ -5,7 +5,6 @@ import Link from "next/link";
 import {
   CircleCheck,
   Clock,
-  Download,
   Eye,
   IndianRupee,
   RotateCcw,
@@ -24,6 +23,7 @@ import {
   SearchField,
   SegmentedTabs,
 } from "@/components/common/filter-bar";
+import { RefundActions } from "@/components/orders/refund-actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ExportButton } from "@/components/common/export-button";
@@ -62,8 +62,6 @@ import type { Customer, Order, Refund } from "@/lib/types";
 const STATUS_OPTIONS = [
   { value: "pending", label: "Pending" },
   { value: "approved", label: "Approved" },
-  { value: "processing", label: "Processing" },
-  { value: "refunded", label: "Refunded" },
   { value: "rejected", label: "Rejected" },
 ];
 
@@ -109,7 +107,7 @@ export default function RefundsPage() {
   const countOf = (status: string) =>
     rows.filter((refund) => statusIs(refund, status)).length;
   const refundedTotal = rows
-    .filter((refund) => statusIs(refund, "refunded"))
+    .filter((refund) => statusIs(refund, "approved"))
     .reduce((sum, refund) => sum + (refund.amount ?? 0), 0);
 
   /** Refund value per day across the loaded requests. */
@@ -181,7 +179,9 @@ export default function RefundsPage() {
             <div className="min-w-0">
               <div className="truncate font-medium">
                 {rrn || (
-                  <span className="text-muted-foreground">Awaiting bank reference</span>
+                  <span className="text-muted-foreground">
+                    {refund.method === "wallet" ? "Paid to wallet" : "Awaiting bank reference"}
+                  </span>
                 )}
               </div>
               <div className="truncate text-xs text-muted-foreground">
@@ -235,7 +235,7 @@ export default function RefundsPage() {
           secondary={
             refund.method ? (
               <span className="rounded bg-muted px-1.5 py-0.5 text-[0.6875rem] font-medium">
-                {refund.method}
+                {titleCase(refund.method)}
               </span>
             ) : undefined
           }
@@ -277,30 +277,17 @@ export default function RefundsPage() {
       id: "actions",
       header: "Action",
       align: "right",
-      cell: (refund) => {
-        const id = refId<Order>(refund.orderId);
-        return (
-          <Button
-            asChild={Boolean(id)}
-            variant="outline"
-            size="sm"
-            disabled={!id}
-            onClick={(event) => event.stopPropagation()}
-          >
-            {id ? (
-              <Link href={`/orders/${id}`}>
-                <Eye className="size-3.5" />
-                View Details
-              </Link>
-            ) : (
-              <span>
-                <Eye className="size-3.5" />
-                View Details
-              </span>
-            )}
+      cell: (refund) => (
+        <div className="flex flex-wrap justify-end gap-2">
+          <RefundActions refund={refund} />
+          <Button asChild variant="outline" size="sm">
+            <Link href={`/orders/refunds/${refund._id}`}>
+              <Eye className="size-3.5" />
+              View Details
+            </Link>
           </Button>
-        );
-      },
+        </div>
+      ),
     },
   ];
 
@@ -407,8 +394,8 @@ export default function RefundsPage() {
           loading={refunds.isPending}
         />
         <MetricCard
-          label="Total Refunds"
-          value={currencyCompact(totals.data?.overview?.totalAmount ?? refundedTotal)}
+          label="Money Refunded"
+          value={currencyCompact(byStatus("approved")?.totalAmount ?? refundedTotal)}
           icon={IndianRupee}
           tone="blue"
           compare="In this date range"
@@ -497,7 +484,7 @@ export default function RefundsPage() {
               <SearchField
                 value={list.search}
                 onChange={list.setSearch}
-                placeholder="Search by Order ID, Customer, Restaurant…"
+                placeholder="Search request, order or customer…"
               />
               <FilterSelect
                 value={list.filters.status ?? ""}

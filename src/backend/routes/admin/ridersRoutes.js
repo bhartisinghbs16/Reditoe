@@ -7,6 +7,7 @@ import {
   getRiderDocuments,
   updateRiderDocument,
   getRiderPayouts,
+  getRidersFinance,
   getRiderActivity,
   getRiderPayoutStatement,
 } from '../../controllers/admin/adminRiderFinanceController.js';
@@ -37,6 +38,7 @@ router.use('/analytics', analyticsRoutes);
 
 // Main rider management routes
 router.get('/', getRiders);
+router.get('/finance', getRidersFinance);
 router.post('/', createRider);
 
 // A rider an admin created stays blocked until both codes are confirmed.

@@ -132,6 +132,10 @@ export const getOrders = async (req, res) => {
     if (riderId && typeof riderId === 'string' && mongoose.Types.ObjectId.isValid(riderId)) {
       filter.riderId = new mongoose.Types.ObjectId(riderId);
     }
+    const { userId } = req.query;
+    if (typeof userId === 'string' && mongoose.Types.ObjectId.isValid(userId)) {
+      filter.userId = new mongoose.Types.ObjectId(userId);
+    }
     const paymentMethod = String(req.query.paymentMethod || '').trim().toLowerCase();
     if (paymentMethod && PAYMENT_METHOD_FILTER[paymentMethod]) {
       filter.paymentMethod = { $in: PAYMENT_METHOD_FILTER[paymentMethod] };
@@ -320,6 +324,8 @@ export const getOrderById = async (req, res) => {
     if (!orderObj.orderNumber && orderObj._id) {
       orderObj.orderNumber = deriveOrderNumberFromId(orderObj._id);
     }
+    // What the "Advance to" list may offer.
+    orderObj.nextStatuses = ALLOWED_TRANSITIONS[orderObj.status] ?? VALID_STATUSES;
 
     res.status(200).json({
       status: 'success',

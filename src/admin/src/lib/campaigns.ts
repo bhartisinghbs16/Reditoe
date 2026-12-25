@@ -1,43 +1,62 @@
 import type { Campaign } from "@/lib/types";
+import { titleCase } from "@/lib/format";
 
 /**
- * A campaign flattened for display.
- *
- * The API stores budget, metrics and dates nested, and the status upper-cased.
- * The screens want plain numbers and a lower-cased status to compare against.
- * Mapping once here keeps that translation in a single place rather than at
- * every field on every screen — and makes it obvious which figures the API
- * actually supplies and which it does not.
+ * A campaign flattened for display: its figures out of `metrics`, its status
+ * in lower case, and its targeting rules as words.
  */
 export interface CampaignView {
   _id: string;
   name?: string;
   description?: string;
-  /** Delivery channel, as stored — PUSH_NOTIFICATION, BANNER, EMAIL… */
+  /** Delivery channel, as stored: PUSH_NOTIFICATION, EMAIL, MULTI_CHANNEL, BANNER. */
   type?: string;
-  /** Lower-cased so the screens' comparisons and filters line up. */
-  status?: string;
-  objective?: string;
-  budget?: number;
-  spent?: number;
-  startDate?: string;
-  endDate?: string;
-  impressions?: number;
-  clicks?: number;
-  conversions?: number;
+  status: string;
+  title?: string;
+  message?: string;
+  /** Who it is for, in words. */
+  audience: string;
+  /** When it went out, or will. */
+  sendAt?: string;
+  finishedAt?: string;
+  /** People it was for, people it reached, people it could not reach, people who opened it. */
+  people: number;
+  reached: number;
+  missed: number;
+  opened: number;
   createdAt?: string;
-  updatedAt?: string;
 }
 
-/**
- * The create wizard writes the campaign's purpose into the description as
- * "Objective: …", because the model has no field for it. Read back here so the
- * screen can show what was entered instead of an em-dash.
- */
-function readObjective(description?: string) {
-  if (!description) return undefined;
-  const match = description.match(/^Objective:\s*(.+)$/m);
-  return match?.[1]?.trim() || undefined;
+export const CHANNEL_LABELS: Record<string, string> = {
+  PUSH_NOTIFICATION: "Push notification",
+  EMAIL: "Email",
+  MULTI_CHANNEL: "Push and email",
+  BANNER: "Banner",
+};
+
+export const channelLabel = (type?: string) =>
+  CHANNEL_LABELS[type ?? ""] ?? titleCase(type ?? "");
+
+/** "New customers in Delhi · Never ordered", or "All customers". */
+export function audienceInWords(targeting: Campaign["targeting"]) {
+  const { cities, userTypes, orderHistory, excludeCouponCode, excludeInactiveDays } =
+    targeting ?? {};
+  const names: Record<string, string> = {
+    new: "New customers",
+    existing: "Existing customers",
+    inactive: "Customers away for 90 days",
+  };
+  const who = userTypes?.map((type) => names[type]).filter(Boolean).join(", ");
+  const parts = [
+    `${who || "All customers"}${cities?.length ? ` in ${cities.join(", ")}` : ""}`,
+    orderHistory?.maxOrders === 0 && "Never ordered",
+    orderHistory?.minOrders &&
+      `At least ${orderHistory.minOrders} ${orderHistory.minOrders === 1 ? "order" : "orders"}`,
+    orderHistory?.lastOrderDays && `Ordered in the last ${orderHistory.lastOrderDays} days`,
+    excludeCouponCode && `Not used ${excludeCouponCode}`,
+    excludeInactiveDays && `Opened the app in the last ${excludeInactiveDays} days`,
+  ];
+  return parts.filter(Boolean).join(" · ");
 }
 
 export function campaignView(campaign: Campaign): CampaignView {
@@ -47,19 +66,20 @@ export function campaignView(campaign: Campaign): CampaignView {
     name: campaign.name,
     description: campaign.description,
     type: campaign.type ?? campaign.campaignType,
-    status: campaign.status ? String(campaign.status).toLowerCase() : undefined,
-    objective: readObjective(campaign.description),
-    budget: campaign.budget?.total,
-    spent: campaign.budget?.spent,
-    // A scheduled campaign has a date; one sent immediately is dated from when
-    // it went live. Neither is a "start date" the API stores as such.
-    startDate: campaign.schedule?.scheduledAt ?? campaign.activatedAt,
-    endDate: campaign.completedAt,
-    // Reach is what actually arrived, not what was aimed at.
-    impressions: metrics.deliveredCount ?? metrics.sentCount,
-    clicks: metrics.clickCount,
-    conversions: metrics.conversionCount,
+    status: String(campaign.status ?? "draft").toLowerCase(),
+    title: campaign.content?.title,
+    message: campaign.content?.message,
+    audience: audienceInWords(campaign.targeting),
+    sendAt: campaign.activatedAt ?? campaign.schedule?.scheduledAt,
+    finishedAt: campaign.completedAt,
+    people: metrics.targetCount ?? 0,
+    reached: metrics.sentCount ?? 0,
+    missed: metrics.failedCount ?? 0,
+    opened: metrics.openCount ?? 0,
     createdAt: campaign.createdAt,
-    updatedAt: campaign.updatedAt,
   };
 }
+
+/** Share of the people reached who opened it, or null before anyone was. */
+export const openRate = (campaign: CampaignView) =>
+  campaign.reached > 0 ? Math.min((campaign.opened / campaign.reached) * 100, 100) : null;

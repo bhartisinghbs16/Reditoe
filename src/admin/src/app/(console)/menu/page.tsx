@@ -13,8 +13,7 @@ import { Button } from "@/components/ui/button";
 import { useMenuItems, useRestaurants } from "@/lib/queries";
 import { useListState } from "@/lib/use-list-state";
 import { currency, number as formatNumber } from "@/lib/format";
-import { refDoc } from "@/lib/types";
-import type { MenuItem, Restaurant } from "@/lib/types";
+import type { MenuItem } from "@/lib/types";
 
 const AVAILABILITY_OPTIONS = [
   { value: "available", label: "Available" },
@@ -24,6 +23,7 @@ const AVAILABILITY_OPTIONS = [
 const DIET_OPTIONS = [
   { value: "veg", label: "Vegetarian" },
   { value: "nonveg", label: "Non-vegetarian" },
+  { value: "egg", label: "Egg" },
 ];
 
 export default function MenuPage() {
@@ -57,7 +57,7 @@ export default function MenuPage() {
       id: "restaurant",
       header: "Restaurant",
       hideBelow: "md",
-      cell: (item) => refDoc<Restaurant>(item.restaurantId)?.name ?? "—",
+      cell: (item) => item.restaurant?.name || "—",
     },
     {
       id: "category",
@@ -72,12 +72,12 @@ export default function MenuPage() {
       header: "Diet",
       hideBelow: "xl",
       cell: (item) =>
-        item.isVeg === undefined ? (
-          <span className="text-muted-foreground">—</span>
+        item.foodType === "egg" ? (
+          <StatusBadge tone="warning" label="Egg" />
         ) : (
           <StatusBadge
-            tone={item.isVeg ? "success" : "danger"}
-            label={item.isVeg ? "Veg" : "Non-veg"}
+            tone={item.foodType === "non-veg" ? "danger" : "success"}
+            label={item.foodType === "non-veg" ? "Non-veg" : "Veg"}
           />
         ),
     },
@@ -85,18 +85,7 @@ export default function MenuPage() {
       id: "price",
       header: "Price",
       align: "right",
-      cell: (item) => (
-        <StackedCell
-          numeric
-          className="text-right"
-          primary={currency(item.price)}
-          secondary={
-            item.originalPrice && item.originalPrice > (item.price ?? 0)
-              ? `MRP ${currency(item.originalPrice)}`
-              : undefined
-          }
-        />
-      ),
+      cell: (item) => <span className="tabular-nums">{currency(item.price)}</span>,
     },
     {
       id: "availability",

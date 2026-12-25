@@ -5,7 +5,32 @@
 import Campaign from '../../models/Campaign.js';
 import CampaignAnalytics from '../../models/CampaignAnalytics.js';
 import User from '../../models/User.js';
-import NotificationDeliveryService from '../../services/NotificationDeliveryService.js';
+import UserNotification from '../../models/UserNotification.js';
+import {
+  campaignAudience,
+  isSendable,
+  sendDueBroadcasts,
+  startCampaign,
+} from '../../services/broadcastService.js';
+import { escapeRegex } from '../../utils/escapeRegex.js';
+
+/** Opens are read from the customers' own lists, where the campaign is kept. */
+const openCounts = async (ids) => {
+  const rows = await UserNotification.aggregate([
+    { $match: { 'data.campaignId': { $in: ids.map(String) }, read: true } },
+    { $group: { _id: '$data.campaignId', count: { $sum: 1 } } },
+  ]);
+  return new Map(rows.map((row) => [String(row._id), row.count]));
+};
+
+const withOpens = (campaign, opens) => ({
+  ...campaign,
+  type: campaign.campaignType,
+  metrics: {
+    ...campaign.metrics,
+    openCount: opens.get(String(campaign._id)) ?? campaign.metrics?.openCount ?? 0,
+  },
+});
 
 /**
  * GET /api/admin/campaigns
@@ -30,14 +55,15 @@ export const getCampaigns = async (req, res) => {
 
     if (search) {
       query.$or = [
-        { name: { $regex: search, $options: 'i' } },
-        { description: { $regex: search, $options: 'i' } },
-        { 'content.title': { $regex: search, $options: 'i' } },
+        { name: { $regex: escapeRegex(search), $options: 'i' } },
+        { description: { $regex: escapeRegex(search), $options: 'i' } },
+        { 'content.title': { $regex: escapeRegex(search), $options: 'i' } },
       ];
     }
     
     if (campaignType || type) query.campaignType = campaignType || type;
-    if (status) query.status = status;
+    // The console's filter is in lower case; the stored value is not.
+    if (status) query.status = String(status).toUpperCase();
     
     if (startDate || endDate) {
       query.createdAt = {};
@@ -45,7 +71,9 @@ export const getCampaigns = async (req, res) => {
       if (endDate) query.createdAt.$lte = new Date(endDate);
     }
 
+    // One row per customer is kept on each campaign; the list only needs totals.
     const campaigns = await Campaign.find(query)
+      .select('-deliveryLogs')
       .populate('createdBy', 'name email')
       .populate('updatedBy', 'name email')
       .populate('activatedBy', 'name email')
@@ -55,15 +83,13 @@ export const getCampaigns = async (req, res) => {
       .lean();
 
     const total = await Campaign.countDocuments(query);
+    const opens = await openCounts(campaigns.map((campaign) => campaign._id));
 
     res.status(200).json({
       status: 'success',
       data: {
         // `type` mirrors campaignType so a client can read either name.
-        campaigns: campaigns.map((campaign) => ({
-          ...campaign,
-          type: campaign.campaignType,
-        })),
+        campaigns: campaigns.map((campaign) => withOpens(campaign, opens)),
         pagination: {
           page: parseInt(page),
           limit: parseInt(limit),
@@ -110,7 +136,7 @@ export const getCampaignById = async (req, res) => {
 
     res.status(200).json({
       status: 'success',
-      data: { campaign },
+      data: { campaign: withOpens(campaign.toObject(), await openCounts([campaign._id])) },
     });
   } catch (error) {
     res.status(500).json({
@@ -118,6 +144,24 @@ export const getCampaignById = async (req, res) => {
       message: error.message || 'Failed to fetch campaign',
     });
   }
+};
+
+const NOT_SENDABLE =
+  'Only push and email campaigns with a headline and a message can be sent. Banners are scheduled on the Banners page.';
+
+/** Starts sending and gives a small audience a few seconds to finish. */
+const startAndWait = async (id, options) => {
+  const started = await startCampaign(id, options);
+  if (!started) return null;
+  let timer;
+  await Promise.race([
+    started.sending,
+    new Promise((resolve) => {
+      timer = setTimeout(resolve, 8000);
+    }),
+  ]);
+  clearTimeout(timer);
+  return Campaign.findById(id).select('-deliveryLogs').lean();
 };
 
 /**
@@ -164,8 +208,14 @@ export const createCampaign = async (req, res) => {
       });
     }
 
-    const campaign = new Campaign(campaignData);
+    // "Publish" has to send. It used to save the campaign as active and stop.
+    const publish = campaignData.status === 'ACTIVE';
+    const campaign = new Campaign({ ...campaignData, status: publish ? 'DRAFT' : campaignData.status });
+    if (publish && !isSendable(campaign)) {
+      return res.status(400).json({ status: 'error', message: NOT_SENDABLE });
+    }
     await campaign.save();
+    if (publish) await startAndWait(campaign._id, { by: req.user?.id });
 
     const populatedCampaign = await Campaign.findById(campaign._id)
       .populate('createdBy', 'name email');
@@ -198,7 +248,7 @@ export const updateCampaign = async (req, res) => {
     };
 
     const campaign = await Campaign.findById(id)
-      .populate('deliveryLogs.userId', 'name email address.city address.area role userTypes');
+      .populate('deliveryLogs.userId', 'name email city role');
     if (!campaign) {
       return res.status(404).json({
         status: 'error',
@@ -258,7 +308,7 @@ export const deleteCampaign = async (req, res) => {
     const { id } = req.params;
 
     const campaign = await Campaign.findById(id)
-      .populate('deliveryLogs.userId', 'name email address.city address.area role userTypes');
+      .populate('deliveryLogs.userId', 'name email city role');
     if (!campaign) {
       return res.status(404).json({
         status: 'error',
@@ -295,37 +345,16 @@ export const deleteCampaign = async (req, res) => {
 export const activateCampaign = async (req, res) => {
   try {
     const { id } = req.params;
+    const existing = await Campaign.findById(id);
+    if (!existing) return res.status(404).json({ status: 'error', message: 'Campaign not found' });
+    if (!isSendable(existing)) return res.status(400).json({ status: 'error', message: NOT_SENDABLE });
 
-    const campaign = await Campaign.findById(id)
-      .populate('deliveryLogs.userId', 'name email address.city address.area role userTypes');
-    if (!campaign) {
-      return res.status(404).json({
-        status: 'error',
-        message: 'Campaign not found',
-      });
-    }
+    const campaign = await startAndWait(id, { from: ['DRAFT', 'SCHEDULED'], by: req.user?.id });
+    if (!campaign) return res.status(400).json({ status: 'error', message: 'Only draft or scheduled campaigns can be sent' });
 
-    if (campaign.status !== 'DRAFT' && campaign.status !== 'SCHEDULED') {
-      return res.status(400).json({
-        status: 'error',
-        message: 'Only draft or scheduled campaigns can be activated',
-      });
-    }
-
-    const activatedCampaign = await NotificationDeliveryService.activateCampaign(campaign);
-
-    res.status(200).json({
-      status: 'success',
-      message: 'Campaign activated successfully',
-      data: {
-        campaign: activatedCampaign,
-      },
-    });
+    res.status(200).json({ status: 'success', message: 'Campaign sent', data: { campaign } });
   } catch (error) {
-    res.status(500).json({
-      status: 'error',
-      message: error.message || 'Failed to activate campaign',
-    });
+    res.status(500).json({ status: 'error', message: error.message || 'Failed to activate campaign' });
   }
 };
 
@@ -336,21 +365,16 @@ export const activateCampaign = async (req, res) => {
 export const pauseCampaign = async (req, res) => {
   try {
     const { id } = req.params;
+    const campaign = await Campaign.findOneAndUpdate(
+      { _id: id, status: { $in: ['ACTIVE', 'SCHEDULED'] } },
+      { $set: { status: 'PAUSED' } },
+      { new: true }
+    ).select('-deliveryLogs');
+    if (!campaign) return res.status(400).json({ status: 'error', message: 'Only active or scheduled campaigns can be paused' });
 
-    const campaign = await NotificationDeliveryService.pauseCampaign(id);
-
-    res.status(200).json({
-      status: 'success',
-      message: 'Campaign paused successfully',
-      data: {
-        campaign,
-      },
-    });
+    res.status(200).json({ status: 'success', message: 'Campaign paused', data: { campaign } });
   } catch (error) {
-    res.status(500).json({
-      status: 'error',
-      message: error.message || 'Failed to pause campaign',
-    });
+    res.status(500).json({ status: 'error', message: error.message || 'Failed to pause campaign' });
   }
 };
 
@@ -361,21 +385,23 @@ export const pauseCampaign = async (req, res) => {
 export const resumeCampaign = async (req, res) => {
   try {
     const { id } = req.params;
+    const paused = await Campaign.findById(id);
+    if (!paused) return res.status(404).json({ status: 'error', message: 'Campaign not found' });
 
-    const campaign = await NotificationDeliveryService.resumeCampaign(id);
+    // Paused before its time came: it goes back to waiting for that time.
+    if (paused.status === 'PAUSED' && paused.schedule?.type === 'SCHEDULED' && paused.schedule.scheduledAt > new Date()) {
+      paused.status = 'SCHEDULED';
+      await paused.save();
+      return res.status(200).json({ status: 'success', message: 'Campaign scheduled again', data: { campaign: paused } });
+    }
+    if (!isSendable(paused)) return res.status(400).json({ status: 'error', message: NOT_SENDABLE });
 
-    res.status(200).json({
-      status: 'success',
-      message: 'Campaign resumed successfully',
-      data: {
-        campaign,
-      },
-    });
+    const campaign = await startAndWait(id, { from: ['PAUSED'], by: req.user?.id });
+    if (!campaign) return res.status(400).json({ status: 'error', message: 'Only paused campaigns can be resumed' });
+
+    res.status(200).json({ status: 'success', message: 'Campaign resumed', data: { campaign } });
   } catch (error) {
-    res.status(500).json({
-      status: 'error',
-      message: error.message || 'Failed to resume campaign',
-    });
+    res.status(500).json({ status: 'error', message: error.message || 'Failed to resume campaign' });
   }
 };
 
@@ -386,21 +412,16 @@ export const resumeCampaign = async (req, res) => {
 export const cancelCampaign = async (req, res) => {
   try {
     const { id } = req.params;
+    const campaign = await Campaign.findOneAndUpdate(
+      { _id: id, status: { $in: ['DRAFT', 'SCHEDULED', 'ACTIVE', 'PAUSED'] } },
+      { $set: { status: 'CANCELLED' } },
+      { new: true }
+    ).select('-deliveryLogs');
+    if (!campaign) return res.status(400).json({ status: 'error', message: 'A finished campaign cannot be cancelled' });
 
-    const campaign = await NotificationDeliveryService.cancelCampaign(id);
-
-    res.status(200).json({
-      status: 'success',
-      message: 'Campaign cancelled successfully',
-      data: {
-        campaign,
-      },
-    });
+    res.status(200).json({ status: 'success', message: 'Campaign cancelled', data: { campaign } });
   } catch (error) {
-    res.status(500).json({
-      status: 'error',
-      message: error.message || 'Failed to cancel campaign',
-    });
+    res.status(500).json({ status: 'error', message: error.message || 'Failed to cancel campaign' });
   }
 };
 
@@ -413,7 +434,7 @@ export const setCampaignStatus = async (req, res) => {
     const { status } = req.body;
 
     const campaign = await Campaign.findById(id)
-      .populate('deliveryLogs.userId', 'name email address.city address.area role userTypes');
+      .populate('deliveryLogs.userId', 'name email city role');
     
     if (!campaign) {
       return res.status(404).json({
@@ -457,7 +478,7 @@ export const getCampaignAnalytics = async (req, res) => {
     const { startDate, endDate } = req.query;
 
     const campaign = await Campaign.findById(id)
-      .populate('deliveryLogs.userId', 'name email address.city address.area role userTypes');
+      .populate('deliveryLogs.userId', 'name email city role');
     if (!campaign) {
       return res.status(404).json({
         status: 'error',
@@ -480,7 +501,7 @@ export const getCampaignAnalytics = async (req, res) => {
     // Geographic breakdown - get real user location data
     const geographicBreakdown = {};
     campaign.deliveryLogs.forEach(log => {
-      const city = log.userId?.address?.city || 'Unknown';
+      const city = log.userId?.city || 'Unknown';
       
       if (!geographicBreakdown[city]) {
         geographicBreakdown[city] = { sent: 0, delivered: 0, opened: 0, clicked: 0 };
@@ -626,9 +647,7 @@ export const previewTargeting = async (req, res) => {
   try {
     const { targeting } = req.body;
 
-    // Create a temporary campaign instance to use the targeting logic
-    const tempCampaign = new Campaign({ targeting });
-    const targetUsers = await tempCampaign.calculateTargetUsers();
+    const targetUsers = await campaignAudience(targeting);
 
     // Get breakdown of target users
     const breakdown = await User.aggregate([
@@ -645,7 +664,7 @@ export const previewTargeting = async (req, res) => {
       { $match: { _id: { $in: targetUsers.map(u => u._id) } } },
       {
         $group: {
-          _id: '$address.city',
+          _id: '$city',
           count: { $sum: 1 },
         },
       },
@@ -673,7 +692,7 @@ export const previewTargeting = async (req, res) => {
  */
 export const processScheduledCampaigns = async (req, res) => {
   try {
-    const result = await NotificationDeliveryService.processScheduledCampaigns();
+    const result = await sendDueBroadcasts();
 
     res.status(200).json({
       status: 'success',

@@ -74,12 +74,13 @@ import deliveryBoysRoutes from './vendor/deliveryBoysRoutes.js';
 import vendorCouponRoutes from './vendor/vendorCouponRoutes.js';
 import { getVendorWithdrawalSummary, createVendorWithdrawalRequest, getVendorWithdrawals, processVendorPayout } from '../controllers/vendorWithdrawalController.js';
 import verification from '../controllers/verificationController.js';
+import { signupOpen } from '../services/platformControls.js';
 
 const upload = uploadToS3('vendor-documents');
 
 const router = express.Router();
 
-router.post('/register', registerVendor);
+router.post('/register', signupOpen('vendor'), registerVendor);
 
 router.post('/send-otp', sendVendorOTP);
 

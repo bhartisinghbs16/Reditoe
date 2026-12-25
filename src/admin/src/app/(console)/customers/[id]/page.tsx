@@ -12,7 +12,6 @@ import {
   MapPin,
   Pencil,
   Phone,
-  Plus,
   ShoppingBag,
   Star,
   Tag,
@@ -22,6 +21,7 @@ import {
 import { toast } from "sonner";
 import { PageHeader } from "@/components/common/page-header";
 import { Panel } from "@/components/common/panel";
+import { CustomerNotes } from "@/components/customers/customer-notes";
 import { StatusBadge } from "@/components/common/status-badge";
 import { EmptyState, ErrorState } from "@/components/common/empty-state";
 import { DataTable, type Column } from "@/components/common/data-table";
@@ -701,20 +701,7 @@ export default function CustomerDetailPage() {
               </ul>
             </Panel>
 
-            <Panel title="Customer Notes">
-              {/*
-                These read "Prefers less spicy food", "Usually orders on
-                weekends", "Good customer, no major issues" - on every
-                customer alike, for accounts nobody had ever spoken to. It
-                was a mock-up caption left in place, and staff had no way to
-                tell it from something a colleague had actually written.
-                Nothing stores notes yet, so the panel says so.
-              */}
-              <p className="text-[0.8125rem] text-muted-foreground text-pretty">
-                No notes. Notes about a customer are not recorded yet - use
-                the support ticket for anything that needs keeping.
-              </p>
-            </Panel>
+            <CustomerNotes customerId={data._id} saved={data.adminNotes} />
           </div>
         </div>
 

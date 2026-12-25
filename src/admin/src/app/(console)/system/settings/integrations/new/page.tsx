@@ -16,7 +16,6 @@ import { Panel } from "@/components/common/panel";
 import { StatusBadge } from "@/components/common/status-badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import {
   Select,
   SelectContent,
@@ -25,35 +24,27 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { API_BASE_URL } from "@/lib/api";
-import { useSettings } from "@/lib/queries";
+import { useIntegrationStatus, type IntegrationStatus } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 
 /**
- * Add Integration.
+ * How to connect a service.
  *
- * The reference draws this as a form with API Key ID, API Key Secret and
- * Webhook Secret fields that save from the browser. There is nowhere safe to
- * put those: the only writable configuration store is the settings document,
- * which the console fetches over the network and holds in browser memory.
- * Writing a live payment secret into it would hand every admin session a copy
- * of the key.
- *
- * So this screen does the job the form was for — telling you exactly what to
- * set, and giving you the webhook URL to paste into the provider — without
- * ever accepting a secret. The env var names and the webhook path are real and
- * copyable; the connection itself is made on the API.
+ * Keys are never typed here: anything saved from the console is readable by
+ * every admin session. This names the exact variables to set on the hosting,
+ * gives the webhook address, and shows whether the server found the keys.
  */
 
 interface Provider {
-  value: string;
+  value: keyof IntegrationStatus;
   label: string;
   category: string;
-  /** Environment variables the API reads for this provider. */
+  /** Environment variables read for this service, and which app reads them. */
   env: string[];
-  /** Path the provider should call back on, appended to the API base. */
+  /** Set when the key goes on the admin site as well as the server. */
+  note?: string;
+  /** Path the provider calls back on, appended to the API base. */
   webhook?: string;
-  /** The settings flag that switches the feature on once keys are in place. */
-  settingKey?: string;
   docs: string;
 }
 
@@ -64,38 +55,36 @@ const PROVIDERS: Provider[] = [
     category: "Payment gateway",
     env: ["RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "RAZORPAY_WEBHOOK_SECRET"],
     webhook: "/webhooks/razorpay",
-    settingKey: "onlinePaymentsEnabled",
     docs: "https://razorpay.com/docs/webhooks/",
   },
   {
     value: "maps",
     label: "Google Maps",
     category: "Maps & location",
-    env: ["NEXT_PUBLIC_GOOGLE_MAPS_API_KEY"],
+    env: ["GOOGLE_MAPS_API_KEY", "NEXT_PUBLIC_GOOGLE_MAPS_API_KEY"],
+    note: "The first goes on the server, for distances and addresses. The second goes on this admin site, for the maps here, and the admin site must be built again after it is added.",
     docs: "https://developers.google.com/maps/documentation",
   },
   {
     value: "sms",
-    label: "SMS gateway",
+    label: "SMS (MSG91)",
     category: "Messaging",
-    env: ["SMS_PROVIDER_KEY", "SMS_SENDER_ID"],
-    settingKey: "smsEnabled",
-    docs: "",
+    env: ["SMS_PROVIDER", "MSG91_AUTH_KEY", "MSG91_TEMPLATE_ID", "MSG91_SENDER_ID"],
+    note: "Set SMS_PROVIDER to msg91.",
+    docs: "https://docs.msg91.com/",
   },
   {
     value: "email",
-    label: "Transactional email",
+    label: "Email (Brevo)",
     category: "Messaging",
-    env: ["SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD"],
-    settingKey: "emailEnabled",
-    docs: "",
+    env: ["BREVO_API_KEY", "EMAIL_FROM"],
+    docs: "https://developers.brevo.com/",
   },
   {
     value: "push",
-    label: "Push notifications",
+    label: "Push notifications (Firebase)",
     category: "Messaging",
-    env: ["FCM_SERVER_KEY"],
-    settingKey: "pushEnabled",
+    env: ["FIREBASE_PROJECT_ID", "FIREBASE_CLIENT_EMAIL", "FIREBASE_PRIVATE_KEY"],
     docs: "https://firebase.google.com/docs/cloud-messaging",
   },
 ];
@@ -103,22 +92,10 @@ const PROVIDERS: Provider[] = [
 const CATEGORIES = [...new Set(PROVIDERS.map((entry) => entry.category))];
 
 const STEPS = [
-  {
-    title: "Select the integration",
-    hint: "Pick the service and see exactly what it needs.",
-  },
-  {
-    title: "Set the environment variables",
-    hint: "On the API, not here. Secrets never enter the browser.",
-  },
-  {
-    title: "Point the provider at the webhook",
-    hint: "Copy the URL below into the provider's dashboard.",
-  },
-  {
-    title: "Switch the feature on",
-    hint: "Restart the API, then enable it on the Integrations tab.",
-  },
+  { title: "Pick the service", hint: "This page then lists what it needs." },
+  { title: "Add the variables on the hosting", hint: "In Railway, under Variables." },
+  { title: "Add the webhook address", hint: "Only for services that call back." },
+  { title: "Check it connected", hint: "The state below turns to Connected." },
 ];
 
 function CopyRow({ value, label }: { value: string; label: string }) {
@@ -145,32 +122,30 @@ function CopyRow({ value, label }: { value: string; label: string }) {
 }
 
 export default function AddIntegrationPage() {
-  const settings = useSettings<Record<string, unknown>>();
+  const status = useIntegrationStatus();
   const [category, setCategory] = React.useState(CATEGORIES[0]);
-  const [providerValue, setProviderValue] = React.useState(PROVIDERS[0].value);
-  const [environment, setEnvironment] = React.useState("test");
+  const [providerValue, setProviderValue] = React.useState<string>(PROVIDERS[0].value);
 
   const inCategory = PROVIDERS.filter((entry) => entry.category === category);
   const provider =
     inCategory.find((entry) => entry.value === providerValue) ?? inCategory[0];
 
-  // The webhook the provider calls is the API's origin, not the console's.
-  const apiOrigin = API_BASE_URL.replace(/\/api\/?$/, "");
-  const webhookUrl = provider?.webhook ? `${apiOrigin}${provider.webhook}` : null;
+  const webhookUrl = provider?.webhook ? `${API_BASE_URL}${provider.webhook}` : null;
 
-  const enabled = provider?.settingKey
-    ? Boolean(settings.data?.[provider.settingKey])
-    : null;
+  const connected = (key: keyof IntegrationStatus) =>
+    key === "maps"
+      ? Boolean(process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY)
+      : Boolean(status.data?.[key]?.configured);
 
   return (
     <>
       <PageHeader
-        title="Add Integration"
+        title="Connect a service"
         breadcrumbs={[
           { label: "Dashboard", href: "/dashboard" },
           { label: "Settings", href: "/system/settings" },
           { label: "Integrations", href: "/system/settings" },
-          { label: "Add Integration" },
+          { label: "Connect a service" },
         ]}
         actions={
           <Button asChild variant="outline" size="lg">
@@ -187,14 +162,8 @@ export default function AddIntegrationPage() {
           <p className="flex items-start gap-2 rounded-xl bg-warning-muted px-3.5 py-3 text-[0.8125rem] text-warning-foreground">
             <ShieldAlert className="mt-0.5 size-4 shrink-0" />
             <span>
-              <span className="block font-semibold">
-                This screen never asks for a secret
-              </span>
-              The reference has API key and secret fields that save from the browser.
-              The only writable store here is the settings document, which the console
-              fetches over the network — a payment secret written into it would be
-              handed to every admin session. Keys go in the API&apos;s environment
-              instead, and this page tells you exactly which ones.
+              Never paste a key into this console or into a chat. Keys go into the
+              variables on your hosting.
             </span>
           </p>
 
@@ -243,16 +212,21 @@ export default function AddIntegrationPage() {
               </div>
             </div>
 
-            {enabled !== null && (
+            {provider && (
               <p className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-3 text-[0.8125rem]">
-                <span className="text-muted-foreground">Current state:</span>
+                <span className="text-muted-foreground">Now:</span>
                 <StatusBadge
-                  status={enabled ? "active" : "inactive"}
-                  label={enabled ? "Switched on" : "Switched off"}
+                  status={connected(provider.value) ? "active" : "inactive"}
+                  label={
+                    status.isPending
+                      ? "Checking…"
+                      : status.isError
+                        ? "Couldn't check"
+                        : connected(provider.value)
+                          ? "Connected"
+                          : "Not connected"
+                  }
                 />
-                <span className="text-[0.75rem] text-muted-foreground">
-                  Toggled on the Integrations tab once the keys are in place.
-                </span>
               </p>
             )}
           </Panel>
@@ -261,37 +235,12 @@ export default function AddIntegrationPage() {
             title="2. Connection Details"
             description="What to set, and where."
           >
-            <div className="space-y-1.5">
-              <Label>Environment</Label>
-              <RadioGroup
-                value={environment}
-                onValueChange={setEnvironment}
-                className="flex flex-wrap gap-4 pt-1"
-              >
-                {[
-                  { value: "test", label: "Test (sandbox)" },
-                  { value: "live", label: "Live (production)" },
-                ].map((option) => (
-                  <div key={option.value} className="flex items-center gap-2">
-                    <RadioGroupItem value={option.value} id={`env-${option.value}`} />
-                    <Label htmlFor={`env-${option.value}`} className="font-normal">
-                      {option.label}
-                    </Label>
-                  </div>
-                ))}
-              </RadioGroup>
-              <p className="text-[0.75rem] text-muted-foreground">
-                Most providers issue a separate key pair per environment. Use the
-                sandbox pair until the flow is proven end to end.
-              </p>
-            </div>
-
-            <div className="mt-4 border-t border-border pt-3">
+            <div>
               <p className="text-[0.8125rem] font-medium">
-                Environment variables the API reads
+                Variables to add on the hosting
               </p>
               <p className="mt-0.5 text-[0.75rem] text-muted-foreground">
-                Set these on the API host, then restart it.
+                {provider?.note ?? "They go on the server, which restarts by itself."}
               </p>
               <div className="mt-2 space-y-2">
                 {provider?.env.map((name) => (
@@ -304,8 +253,7 @@ export default function AddIntegrationPage() {
               <div className="mt-4 border-t border-border pt-3">
                 <p className="text-[0.8125rem] font-medium">Webhook URL</p>
                 <p className="mt-0.5 text-[0.75rem] text-muted-foreground">
-                  Paste this into {provider.label}&apos;s dashboard. It points at the
-                  API, not this console.
+                  Paste this into {provider.label}&apos;s dashboard.
                 </p>
                 <div className="mt-2">
                   <CopyRow value={webhookUrl} label="Webhook URL" />
@@ -321,21 +269,11 @@ export default function AddIntegrationPage() {
             )}
           </Panel>
 
-          <Panel title="3. Once the keys are in place">
-            <ol className="space-y-2.5">
-              {[
-                "Restart the API so it reads the new environment variables.",
-                "Reload this console.",
-                "Switch the feature on from the Integrations tab and save.",
-              ].map((step, index) => (
-                <li key={step} className="flex items-start gap-2.5 text-[0.8125rem]">
-                  <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-muted text-[0.625rem] font-semibold tabular-nums">
-                    {index + 1}
-                  </span>
-                  <span className="min-w-0 flex-1">{step}</span>
-                </li>
-              ))}
-            </ol>
+          <Panel title="3. Check it">
+            <p className="text-[0.8125rem] text-muted-foreground">
+              Once the server is back up, reload this page. The state above should say
+              Connected.
+            </p>
             <div className="mt-4 flex flex-wrap gap-2 border-t border-border pt-3">
               <Button asChild variant="outline" size="sm">
                 <Link href="/system/settings">
@@ -356,7 +294,7 @@ export default function AddIntegrationPage() {
         </div>
 
         <div className="flex flex-col gap-3">
-          <Panel title="About Integrations">
+          <Panel title="Steps">
             <ol className="space-y-3">
               {STEPS.map((step, index) => (
                 <li key={step.title} className="flex items-start gap-2.5">
@@ -396,15 +334,14 @@ export default function AddIntegrationPage() {
                       {entry.category}
                     </span>
                   </span>
-                  {entry.settingKey && settings.data?.[entry.settingKey] ? (
+                  {connected(entry.value) ? (
                     <Check className="size-3.5 shrink-0 text-emerald-600" />
                   ) : null}
                 </li>
               ))}
             </ul>
             <p className="mt-3 border-t border-border pt-2.5 text-[0.75rem] text-muted-foreground">
-              A tick means the feature is switched on in settings — not that the keys
-              behind it are valid. Only the API can confirm that.
+              A tick means keys are in place.
             </p>
           </Panel>
         </div>

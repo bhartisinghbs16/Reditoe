@@ -1,16 +1,42 @@
 import VendorWithdrawal from '../../models/VendorWithdrawal.js';
 import mongoose from 'mongoose';
+import { escapeRegex } from '../../utils/escapeRegex.js';
+import Restaurant from '../../models/Restaurant.js';
 
 export const getVendorWithdrawalRequests = async (req, res) => {
   try {
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 25));
     const status = req.query.status;
+    const search = String(req.query.search || '').trim();
     const filter = {};
-    if (status) filter.status = status;
-    const withdrawals = await VendorWithdrawal.find(filter)
-      .populate('vendorId', 'name email phone')
-      .populate('restaurantId', 'name')
-      .sort({ createdAt: -1 });
-    return res.status(200).json({ status: 'success', data: { withdrawals } });
+    if (status) filter.status = String(status);
+    if (search) {
+      const like = { $regex: escapeRegex(search), $options: 'i' };
+      const restaurants = await Restaurant.find({ name: like }).select('_id').limit(500).lean();
+      filter.$or = [
+        { withdrawalId: like },
+        { transactionReference: like },
+        { restaurantId: { $in: restaurants.map((restaurant) => restaurant._id) } },
+      ];
+    }
+    const [withdrawals, total] = await Promise.all([
+      VendorWithdrawal.find(filter)
+        .populate('vendorId', 'name email phone')
+        .populate('restaurantId', 'name image')
+        .sort({ createdAt: -1, _id: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .lean(),
+      VendorWithdrawal.countDocuments(filter),
+    ]);
+    return res.status(200).json({
+      status: 'success',
+      total,
+      page,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+      data: { withdrawals },
+    });
   } catch (error) {
     return res.status(500).json({ status: 'error', message: error.message });
   }

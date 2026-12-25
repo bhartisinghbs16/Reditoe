@@ -54,7 +54,8 @@ function clientIp(req) {
 }
 
 export function recordAdminActivity(req, res, next) {
-  if (!WRITE_METHODS.has(req.method)) return next();
+  // Counting who a message would reach is asked for by POST, but changes nothing.
+  if (!WRITE_METHODS.has(req.method) || /\/preview-targeting/.test(req.originalUrl)) return next();
 
   res.on('finish', () => {
     // Only what actually happened.

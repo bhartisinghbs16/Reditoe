@@ -4,8 +4,16 @@
 import VendorSettlement from '../../models/VendorSettlement.js';
 import User from '../../models/User.js';
 import Restaurant from '../../models/Restaurant.js';
-import Order from '../../models/Order.js';
-import { deriveOrderNumberFromId } from '../../models/Order.js';
+import Payout from '../../models/Payout.js';
+import settlementService from '../../services/settlementService.js';
+import { withdrawalBalance } from '../vendorWithdrawalController.js';
+import { escapeRegex } from '../../utils/escapeRegex.js';
+
+/** A day picked in the console, from its first or to its last moment in India. */
+const dayEdge = (value, edge) =>
+  /^\d{4}-\d{2}-\d{2}$/.test(value)
+    ? new Date(`${value}T${edge === 'end' ? '23:59:59.999' : '00:00:00.000'}+05:30`)
+    : new Date(value);
 
 // GET /api/admin/vendor-settlements - Get all settlements
 export const getSettlements = async (req, res) => {
@@ -28,7 +36,7 @@ export const getSettlements = async (req, res) => {
     // The console's filter says "settled"; the document says "paid".
     if (status && status !== 'all') filter.status = status === 'settled' ? 'paid' : status;
     if (search) {
-      const term = String(search).trim();
+      const term = escapeRegex(String(search).trim());
       const restaurants = await Restaurant.find({ name: { $regex: term, $options: 'i' } }).select('_id').lean();
       filter.$or = [
         { settlementNumber: { $regex: term, $options: 'i' } },
@@ -167,28 +175,32 @@ export const getSettlementById = async (req, res) => {
 };
 
 // POST /api/admin/vendor-settlements/generate - Generate new settlement
+//
+// The sums come from the settlement service, which uses the terms agreed with
+// this restaurant and leaves out orders an earlier settlement already covers.
+// This used its own sums before: a flat commission, and no check for orders
+// already settled, so two overlapping periods paid the same orders twice.
 export const generateSettlement = async (req, res) => {
   try {
-    const { vendorId, restaurantId, startDate, endDate } = req.body;
+    const { restaurantId, startDate, endDate } = req.body;
 
-    if (!vendorId || !restaurantId || !startDate || !endDate) {
+    if (!restaurantId || !startDate || !endDate) {
       return res.status(400).json({
         success: false,
-        message: 'Vendor ID, restaurant ID, start date, and end date are required'
+        message: 'Choose a restaurant, a start date and an end date'
       });
     }
 
-    // Validate vendor and restaurant
-    const vendor = await User.findById(vendorId);
+    const from = dayEdge(startDate, 'start');
+    const to = dayEdge(endDate, 'end');
+    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || from > to) {
+      return res.status(400).json({
+        success: false,
+        message: 'The start date must be before the end date'
+      });
+    }
+
     const restaurant = await Restaurant.findById(restaurantId);
-
-    if (!vendor || vendor.role !== 'vendor') {
-      return res.status(400).json({
-        success: false,
-        message: 'Invalid vendor'
-      });
-    }
-
     if (!restaurant) {
       return res.status(400).json({
         success: false,
@@ -196,73 +208,33 @@ export const generateSettlement = async (req, res) => {
       });
     }
 
-    // Get orders within the period
-    const orders = await Order.find({
-      restaurantId,
-      createdAt: {
-        $gte: new Date(startDate),
-        $lte: new Date(endDate)
-      },
-      status: { $in: ['Delivered', 'Cancelled'] }
-    });
-
-    if (orders.length === 0) {
+    const vendor = await User.findById(restaurant.owner);
+    if (!vendor) {
       return res.status(400).json({
         success: false,
-        message: 'No orders found in the specified period'
+        message: 'This restaurant has no owner account to settle with'
+      });
+    }
+    const vendorId = vendor._id;
+
+    const { items: settlementItems, summary } = await settlementService.calculateVendorPayable(
+      restaurant._id,
+      from,
+      to
+    );
+
+    if (settlementItems.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'No delivered orders in these dates are still waiting to be settled'
       });
     }
 
-    // Calculate settlement items
-    const commissionPercent = restaurant.commissionPercent || 10;
-    const gstPercent = restaurant.gstInfo?.gstPercentage || 5;
-    // NOTE: platformFeePercent removed — platform fee is not deducted from vendor earning
-
-    const settlementItems = orders.map(order => {
-      // grossAmount = vendor's food revenue only (subtotal), NOT order.total
-      // order.total includes delivery fee, tip, platform fee — money that never belonged to vendor
-      const grossAmount = order.subtotal || 0;
-      const commissionAmount = Math.round(grossAmount * (commissionPercent / 100));
-      const gstAmount = Math.round(grossAmount * (gstPercent / 100));
-      // platformFee stays with the platform — not deducted from vendor earning
-      const netAmount = grossAmount - commissionAmount - gstAmount;
-      
-      const cancellationPenalty = order.status === 'Cancelled' ? 
-        Math.round(grossAmount * 0.1) : 0;
-
-      return {
-        orderId: order._id,
-        orderNumber: order.orderNumber || deriveOrderNumberFromId(order._id),
-        orderDate: order.createdAt,
-        grossAmount,
-        commissionAmount,
-        gstAmount,
-        platformFee: 0, // platform fee stays with platform
-        netAmount: netAmount - cancellationPenalty,
-        cancellationPenalty,
-        adjustmentAmount: 0,
-        adjustmentReason: cancellationPenalty > 0 ? 'Order cancellation penalty' : undefined,
-      };
-    });
-
-    // Calculate summary
-    const summary = {
-      totalOrders: settlementItems.length,
-      grossRevenue: settlementItems.reduce((sum, item) => sum + item.grossAmount, 0),
-      totalCommission: settlementItems.reduce((sum, item) => sum + item.commissionAmount, 0),
-      totalGST: settlementItems.reduce((sum, item) => sum + item.gstAmount, 0),
-      totalPlatformFee: settlementItems.reduce((sum, item) => sum + item.platformFee, 0),
-      totalPenalties: settlementItems.reduce((sum, item) => sum + item.cancellationPenalty, 0),
-      totalAdjustments: 0,
-      netPayable: 0,
-      tdsDeducted: 0,
-      finalAmount: 0,
-    };
-
-    summary.netPayable = summary.grossRevenue - summary.totalCommission - summary.totalGST - 
-      summary.totalPlatformFee - summary.totalPenalties;
-    summary.tdsDeducted = Math.round((summary.totalCommission + summary.totalPlatformFee) * 0.02);
-    summary.finalAmount = Math.max(0, summary.netPayable - summary.tdsDeducted);
+    const bank = [
+      restaurant.bankDetails,
+      restaurant.settlementInfo?.bankDetails,
+      vendor.bankDetails,
+    ].find((entry) => entry?.accountNumber);
 
     const count = await VendorSettlement.countDocuments();
     const settlementNumber = `SET-${Date.now()}-${count + 1}`;
@@ -272,25 +244,21 @@ export const generateSettlement = async (req, res) => {
       vendorId,
       restaurantId,
       settlementPeriod: {
-        startDate: new Date(startDate),
-        endDate: new Date(endDate),
+        startDate: from,
+        endDate: to,
       },
       status: 'pending',
       items: settlementItems,
       summary,
       bankDetails: {
-        accountHolderName: vendor.bankDetails?.accountHolderName ||
-          vendor.name || 'Vendor',
-        accountNumber: vendor.bankDetails?.accountNumber ||
-          'Not provided',
-        bankName: vendor.bankDetails?.bankName ||
-          'Not provided',
-        ifsc: vendor.bankDetails?.ifsc ||
-          'XXXX0000000',
-        branch: vendor.bankDetails?.branch || '',
+        accountHolderName: bank?.accountHolderName || vendor.name || 'Not provided',
+        accountNumber: bank?.accountNumber || 'Not provided',
+        bankName: bank?.bankName || 'Not provided',
+        ifsc: bank?.ifsc || bank?.ifscCode || 'Not provided',
+        branchName: bank?.branchName || bank?.branch || '',
       },
-      autoGenerated: true,
-      dueDate: new Date(new Date(endDate).getTime() + 3 * 24 * 60 * 60 * 1000),
+      autoGenerated: false,
+      dueDate: new Date(to.getTime() + 3 * 24 * 60 * 60 * 1000),
     });
 
     await settlement.save();
@@ -381,6 +349,20 @@ export const processSettlement = async (req, res) => {
       });
     }
 
+    /*
+     * An approved settlement is also what the restaurant withdraws from in its
+     * app. Once they have asked for that money, sending it here as well would
+     * pay them twice.
+     */
+    const { withdrawable } = await withdrawalBalance(settlement.vendorId);
+    if ((settlement.summary?.finalAmount || 0) > withdrawable) {
+      return res.status(400).json({
+        success: false,
+        message:
+          'The restaurant has already asked for this money in its app. Pay it from Vendor Withdrawals instead.'
+      });
+    }
+
     const paymentInfo = {
       transactionId,
       paymentMethod,
@@ -389,6 +371,19 @@ export const processSettlement = async (req, res) => {
     };
 
     await settlement.process(req.user.id, paymentInfo, processingNotes);
+
+    // So it shows under Vendor Payouts, which lists what was sent.
+    await Payout.create({
+      restaurantId: settlement.restaurantId,
+      orderIds: settlement.items.map((item) => item.orderId),
+      grossAmount: settlement.summary.grossRevenue,
+      commissionAmount: settlement.summary.totalCommission,
+      netAmount: settlement.summary.finalAmount,
+      status: 'completed',
+      payoutMethod: 'bank',
+      transactionId: transactionId || utrNumber,
+      notes: `Settlement ${settlement.settlementNumber}`,
+    });
 
     const updatedSettlement = await VendorSettlement.findById(id)
       .populate('vendorId', 'name email phone')
@@ -426,6 +421,13 @@ export const rejectSettlement = async (req, res) => {
       return res.status(404).json({
         success: false,
         message: 'Settlement not found'
+      });
+    }
+
+    if (settlement.status !== 'pending') {
+      return res.status(400).json({
+        success: false,
+        message: 'Only a settlement still waiting for approval can be rejected'
       });
     }
 

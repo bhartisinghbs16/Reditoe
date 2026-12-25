@@ -413,9 +413,24 @@ export const getRiders = async (req, res) => {
       }))
       .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
 
-    const visibleRiders = onboarding
-      ? allRiders.filter((rider) => rider.onboardingStatus === onboarding)
-      : allRiders;
+    /*
+     * Applied to the combined list, like onboarding. The console used to
+     * narrow only the page it had loaded, so "On duty" could show nobody
+     * while the partners on duty were on page two.
+     */
+    const { duty, vehicleType, status } = req.query;
+    const rating = Number(req.query.rating) || 0;
+    const stateOf = (rider) =>
+      rider.isBlocked ? 'blocked' : rider.currentOrderId ? 'busy' : 'active';
+    const visibleRiders = allRiders.filter(
+      (rider) =>
+        (!onboarding || rider.onboardingStatus === onboarding) &&
+        (!duty || Boolean(rider.isOnline) === (duty === 'on')) &&
+        (!vehicleType ||
+          String(rider.vehicleType || '').toLowerCase() === String(vehicleType).toLowerCase()) &&
+        (!rating || (Number(rider.currentRating) || 0) >= rating) &&
+        (!status || stateOf(rider) === status)
+    );
 
     /*
      * Counted from the list actually being shown. The old total added the two

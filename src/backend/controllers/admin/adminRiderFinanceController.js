@@ -27,6 +27,8 @@ import {
   deriveRiderKycStatus,
 } from '../../utils/riderDocuments.js';
 
+import { escapeRegex } from '../../utils/escapeRegex.js';
+
 const round = (value) => Number(Number(value || 0).toFixed(2));
 
 /**
@@ -330,9 +332,10 @@ export const getRiderPayouts = async (req, res) => {
           walletBalance: round(wallet?.balance),
           bonusBalance: round(wallet?.bonusBalance),
           totalEarned: round(wallet?.totalEarnings ?? totals.total),
-          totalWithdrawn: round(wallet?.totalWithdrawn ?? byStatus.completed?.amount),
+          totalWithdrawn: round(wallet?.totalWithdrawn ?? byStatus.processed?.amount),
           awaitingApproval: byStatus.pending ?? { count: 0, amount: 0 },
-          paid: byStatus.completed ?? { count: 0, amount: 0 },
+          // A withdrawal that has been paid is stored as "processed".
+          paid: byStatus.processed ?? { count: 0, amount: 0 },
           rejected: byStatus.rejected ?? { count: 0, amount: 0 },
           deliveries: totals.deliveries ?? 0,
           deliveryFees: round(totals.deliveryFee),
@@ -372,6 +375,133 @@ export const getRiderPayouts = async (req, res) => {
     return res.status(500).json({
       status: 'error',
       message: error.message || 'Could not read the payout details',
+    });
+  }
+};
+
+/**
+ * GET /admin/riders/finance?search=&payoutStatus=&page=&limit=
+ *
+ * What every partner has earned, been paid and is still owed, from the wallet
+ * and earning records. The console used to work this out from one lifetime
+ * total: it took 5% tax off that nobody deducts and called anyone who had
+ * ever earned "Paid".
+ */
+export const getRidersFinance = async (req, res) => {
+  try {
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 25));
+    const search = String(req.query.search || '').trim();
+
+    const fields = 'name phone riderId profilePhoto avatar image city isBlocked isOnline createdAt';
+    const like = { $regex: escapeRegex(search), $options: 'i' };
+    const match = search ? { $or: [{ name: like }, { phone: like }, { riderId: like }] } : {};
+    const [asUsers, asDeliveryBoys] = await Promise.all([
+      User.find({ role: 'rider', ...match }).select(fields).sort({ createdAt: -1 }).lean(),
+      DeliveryBoy.find(match).select(fields).sort({ createdAt: -1 }).lean(),
+    ]);
+    const riders = [...asUsers, ...asDeliveryBoys];
+    const ids = riders.map((rider) => rider._id);
+
+    const [wallets, earnings, withdrawals] = await Promise.all([
+      RiderWallet.find({ riderId: { $in: ids } })
+        .select('riderId balance bonusBalance totalEarnings totalWithdrawn')
+        .lean(),
+      RiderEarning.aggregate([
+        { $match: { riderId: { $in: ids } } },
+        {
+          $group: {
+            _id: '$riderId',
+            deliveries: { $sum: { $cond: [{ $ifNull: ['$orderId', false] }, 1, 0] } },
+            deliveryFees: { $sum: { $ifNull: ['$deliveryFee', 0] } },
+            incentives: { $sum: { $ifNull: ['$incentive', 0] } },
+            penalties: { $sum: { $ifNull: ['$penalty', 0] } },
+            total: { $sum: { $ifNull: ['$totalEarning', 0] } },
+          },
+        },
+      ]),
+      RiderWithdrawal.aggregate([
+        { $match: { riderId: { $in: ids } } },
+        {
+          $group: {
+            _id: { rider: '$riderId', status: '$status' },
+            amount: { $sum: { $ifNull: ['$amount', 0] } },
+            last: { $max: { $ifNull: ['$processedAt', '$createdAt'] } },
+          },
+        },
+      ]),
+    ]);
+
+    const walletOf = new Map(wallets.map((row) => [String(row.riderId), row]));
+    const earningOf = new Map(earnings.map((row) => [String(row._id), row]));
+    const withdrawalOf = new Map(
+      withdrawals.map((row) => [`${row._id.rider}:${row._id.status}`, row])
+    );
+
+    const rows = riders.map((rider) => {
+      const id = String(rider._id);
+      const wallet = walletOf.get(id);
+      const earned = earningOf.get(id);
+      const paid = withdrawalOf.get(`${id}:processed`);
+      // Approved is still owed until it is marked paid.
+      const waiting = ['pending', 'processing', 'approved'].reduce(
+        (sum, state) => sum + (withdrawalOf.get(`${id}:${state}`)?.amount || 0),
+        0
+      );
+      const inWallet = round(wallet?.balance);
+      const awaiting = round(waiting);
+      return {
+        _id: rider._id,
+        name: rider.name || '',
+        phone: rider.phone || '',
+        riderId: rider.riderId || null,
+        image: rider.profilePhoto || rider.avatar || rider.image || null,
+        city: rider.city || null,
+        isBlocked: Boolean(rider.isBlocked),
+        isOnline: Boolean(rider.isOnline),
+        createdAt: rider.createdAt,
+        deliveries: earned?.deliveries ?? 0,
+        deliveryFees: round(earned?.deliveryFees),
+        incentives: round(earned?.incentives),
+        penalties: round(earned?.penalties),
+        earned: round(wallet?.totalEarnings ?? earned?.total),
+        paidOut: round(wallet?.totalWithdrawn ?? paid?.amount),
+        inWallet,
+        awaiting,
+        lastPaidAt: paid?.last || null,
+        payoutStatus: rider.isBlocked
+          ? 'blocked'
+          : awaiting > 0
+            ? 'requested'
+            : inWallet > 0
+              ? 'balance'
+              : 'settled',
+      };
+    });
+
+    const wanted = String(req.query.payoutStatus || '');
+    const shown = wanted ? rows.filter((row) => row.payoutStatus === wanted) : rows;
+    const sum = (key) => round(shown.reduce((total, row) => total + row[key], 0));
+
+    return res.json({
+      status: 'success',
+      total: shown.length,
+      page,
+      totalPages: Math.max(1, Math.ceil(shown.length / limit)),
+      data: {
+        partners: shown.slice((page - 1) * limit, page * limit),
+        totals: {
+          earned: sum('earned'),
+          paidOut: sum('paidOut'),
+          inWallet: sum('inWallet'),
+          awaiting: sum('awaiting'),
+        },
+      },
+    });
+  } catch (error) {
+    return res.status(500).json({
+      status: 'error',
+      message: error.message || 'Could not read the payouts',
     });
   }
 };

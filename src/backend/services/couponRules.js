@@ -7,6 +7,7 @@
  * was refused with a database message.
  */
 import Coupon from '../models/Coupon.js';
+import Order from '../models/Order.js';
 
 /** India has one time zone and no daylight saving. */
 const IST_OFFSET = '+05:30';
@@ -120,6 +121,32 @@ export const couponIsSpent = (coupon, userId) => {
     (entry) => String(entry.userId) === String(userId)
   ).length;
   return mine >= coupon.perUserLimit;
+};
+
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+/** Which day it is in India, 0 for Sunday. */
+const indianDay = (now) => new Date(now.getTime() + 330 * 60_000).getUTCDay();
+
+export const hasOrderedBefore = async (userId) =>
+  Boolean(
+    await Order.exists({ userId, status: { $nin: ['Cancelled', 'Payment Pending'] } })
+  );
+
+/**
+ * Why this customer cannot use the coupon today, or null when they can: the
+ * days it is limited to, and whether it is only for a first order.
+ */
+export const couponTimingProblem = async (coupon, userId, now = new Date()) => {
+  const days = coupon.activeDays ?? [];
+  if (days.length > 0 && !days.includes(indianDay(now))) {
+    const names = [...days].sort().map((day) => DAY_NAMES[day]);
+    return `This coupon works only on ${names.join(', ')}`;
+  }
+  if (coupon.firstOrderOnly && userId && (await hasOrderedBefore(userId))) {
+    return 'This coupon is only for your first order';
+  }
+  return null;
 };
 
 export const couponCodeTaken = async (code) =>

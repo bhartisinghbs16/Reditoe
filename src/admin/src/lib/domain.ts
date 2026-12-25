@@ -101,14 +101,13 @@ export function kycLabel(status: string | null | undefined) {
 export const RESTAURANT_STATUS_OPTIONS = [
   { value: "active", label: "Active" },
   { value: "pending", label: "Pending" },
-  { value: "suspended", label: "Suspended" },
-  { value: "inactive", label: "Inactive" },
+  { value: "suspended", label: "Switched off" },
+  { value: "rejected", label: "Rejected" },
 ];
 
 export const RIDER_STATUS_OPTIONS = [
   { value: "active", label: "Active" },
-  { value: "inactive", label: "Inactive" },
-  { value: "busy", label: "Busy" },
+  { value: "busy", label: "On a delivery" },
   { value: "blocked", label: "Blocked" },
 ];
 
@@ -127,13 +126,13 @@ export const ONBOARDING_STATUS_OPTIONS = [
 export const VEHICLE_TYPE_OPTIONS = [
   { value: "bike", label: "Bike" },
   { value: "scooter", label: "Scooter" },
-  { value: "bicycle", label: "Bicycle" },
+  { value: "cycle", label: "Bicycle" },
   { value: "car", label: "Car" },
 ];
 
 export const TICKET_STATUS_OPTIONS = [
   { value: "open", label: "Open" },
-  { value: "in_progress", label: "In progress" },
+  { value: "in-progress", label: "Being looked at" },
   { value: "resolved", label: "Resolved" },
   { value: "closed", label: "Closed" },
 ];

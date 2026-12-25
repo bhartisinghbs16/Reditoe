@@ -22,10 +22,12 @@ import {
   Wallet,
 } from "lucide-react";
 import { toast } from "sonner";
+import { useMessagePerson } from "@/components/common/message-person";
 import { PageHeader } from "@/components/common/page-header";
 import { Panel } from "@/components/common/panel";
 import { StatusBadge } from "@/components/common/status-badge";
 import { EmptyState, ErrorState } from "@/components/common/empty-state";
+import { OrderRouteMap } from "@/components/orders/order-route-map";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -49,11 +51,8 @@ import type { Customer, Order, Restaurant, Rider } from "@/lib/types";
  * the order's facts and the three parties down the left, the tracking panel
  * and a horizontal status stepper on the right.
  *
- * The map itself needs a Google Maps key, which isn't configured — and no
- * coordinates are stored on an order, restaurant or rider either, so even with
- * a key there would be nothing to plot. The panel shows the route as the three
- * places it runs between and says exactly what is missing, rather than
- * rendering a decorative map of nowhere.
+ * The map is the one the order page draws: pickup, drop-off and, while the
+ * order is moving, the partner's own position, refreshed every few seconds.
  */
 
 function CopyButton({ value, label }: { value: string; label: string }) {
@@ -190,6 +189,7 @@ export default function OrderTrackPage() {
 }
 
 function OrderTrack({ order }: { order: Order }) {
+  const messages = useMessagePerson();
   const customer = refDoc<Customer>(order.userId);
   const restaurant = refDoc<Restaurant>(order.restaurantId);
   const rider = refDoc<Rider>(order.riderId);
@@ -209,6 +209,7 @@ function OrderTrack({ order }: { order: Order }) {
 
   return (
     <>
+      {messages.dialog}
       <PageHeader
         title={`Order Summary - ${reference}`}
         badge={
@@ -354,11 +355,14 @@ function OrderTrack({ order }: { order: Order }) {
                       Call
                     </a>
                   </Button>
-                  <Button asChild variant="outline" size="sm" className="flex-1">
-                    <Link href={`/support?riderId=${rider._id}`}>
-                      <MessageSquare className="size-3.5" />
-                      Chat
-                    </Link>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="flex-1"
+                    onClick={() => messages.message({ name: rider.name ?? "the partner", userId: rider._id })}
+                  >
+                    <MessageSquare className="size-3.5" />
+                    Message
                   </Button>
                 </div>
                 <div className="mt-3 grid grid-cols-2 gap-3 border-t border-border pt-2.5">
@@ -431,6 +435,9 @@ function OrderTrack({ order }: { order: Order }) {
         {/* Where it is, and how far along. */}
         <div className="flex flex-col gap-3">
           <Panel title="Live Order Tracking">
+            <div className="mb-4">
+              <OrderRouteMap orderId={order._id} />
+            </div>
             <ol className="relative">
               <Stop
                 icon={UtensilsCrossed}
@@ -473,19 +480,6 @@ function OrderTrack({ order }: { order: Order }) {
                 detail={addressLine ?? undefined}
               />
             </ol>
-
-            {/*
-              No latitude or longitude is stored on an order, restaurant or
-              rider, and no Maps key is configured — so a map here would plot
-              nothing. The route reads as its three stops instead, and the
-              note says exactly what is needed to draw it.
-            */}
-            <p className="mt-3 rounded-lg bg-info-muted px-3 py-2.5 text-[0.75rem] text-info-foreground">
-              A live map needs two things this build doesn&apos;t have: coordinates on
-              the order, restaurant and rider records, and a Google Maps key in
-              NEXT_PUBLIC_GOOGLE_MAPS_API_KEY. The stops above are the route the
-              order actually takes.
-            </p>
           </Panel>
 
           <Panel title="Order Status">

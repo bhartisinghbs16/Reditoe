@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import * as otp from 'otplib';
 import QRCode from 'qrcode';
 import User from '../../models/User.js';
+import { logActivity } from '../../middleware/activityLogger.js';
 
 /**
  * Two-step sign-in for the admin console.
@@ -212,6 +213,12 @@ export const verifyTwoFactor = async (req, res) => {
       });
     }
 
+    void logActivity({
+      userId: user._id,
+      actionType: 'admin_login',
+      description: 'Signed in with two-step sign-in',
+      req,
+    });
     const session = jwt.sign({ id: String(user._id) }, process.env.JWT_SECRET, {
       expiresIn: process.env.JWT_EXPIRES_IN || '7d',
     });

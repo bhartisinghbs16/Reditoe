@@ -3,6 +3,7 @@
 import * as React from "react";
 import { Building2, Download, MapPin, Power, Store, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { ConfirmDialog, type ConfirmRequest } from "@/components/common/confirm-dialog";
 import { PageHeader } from "@/components/common/page-header";
 import { MiniMetricCard } from "@/components/dashboard/metric-card";
 import { Panel } from "@/components/common/panel";
@@ -67,6 +68,7 @@ export default function ServiceabilityPage() {
   const summary = data?.summary;
 
   const [form, setForm] = React.useState(EMPTY);
+  const [confirm, setConfirm] = React.useState<ConfirmRequest | null>(null);
 
   const ready =
     form.state.trim() !== "" &&
@@ -119,6 +121,7 @@ export default function ServiceabilityPage() {
 
   return (
     <div className="space-y-4">
+      <ConfirmDialog request={confirm} onClose={() => setConfirm(null)} />
       <PageHeader
         title="Serviceability Management"
         description="Which states and cities Reditoe operates in. Separate from each restaurant's own delivery radius — both must allow an order."
@@ -215,11 +218,18 @@ export default function ServiceabilityPage() {
                               <Button
                                 size="sm"
                                 variant="ghost"
+                                aria-label={`Remove ${city.city}`}
                                 onClick={() =>
-                                  toast.promise(remove.mutateAsync({ id: city._id }), {
-                                    loading: "Removing…",
-                                    success: `${city.city} removed`,
-                                    error: "Could not remove",
+                                  setConfirm({
+                                    title: `Remove ${city.city}?`,
+                                    description:
+                                      "It is taken off this list for good. To stop orders there for a while, use Close instead.",
+                                    confirmLabel: "Remove city",
+                                    destructive: true,
+                                    run: async () => {
+                                      await remove.mutateAsync({ id: city._id });
+                                      toast.success(`${city.city} removed`);
+                                    },
                                   })
                                 }
                               >

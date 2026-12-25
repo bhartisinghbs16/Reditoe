@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { KeyRound, Pencil, Plus, ShieldCheck, UserPlus, UsersRound } from "lucide-react";
+import { KeyRound, Pencil, Plus, ShieldCheck, Trash2, UserPlus, UsersRound } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/common/page-header";
 import { StatCard, StatGrid } from "@/components/common/stat-card";
@@ -22,11 +22,13 @@ import {
   useAdminUsers,
   useCreateAdminUser,
   useCreateRole,
+  useDeleteRole,
   useRoles,
   useUpdateAdminUser,
   useUpdateRole,
 } from "@/lib/queries";
 import { useListState } from "@/lib/use-list-state";
+import { ConfirmDialog, type ConfirmRequest } from "@/components/common/confirm-dialog";
 import { CreateDialog } from "@/components/common/create-dialog";
 import { date as formatDate, number as formatNumber } from "@/lib/format";
 import type { AdminUser, Role } from "@/lib/types";
@@ -190,6 +192,8 @@ export default function RolesPage() {
   const createUser = useCreateAdminUser();
   const updateUser = useUpdateAdminUser();
 
+  const deleteRole = useDeleteRole();
+  const [confirming, setConfirming] = React.useState<ConfirmRequest | null>(null);
   const [creatingRole, setCreatingRole] = React.useState(false);
   const [creatingUser, setCreatingUser] = React.useState(false);
   const [editingRole, setEditingRole] = React.useState<Role | null>(null);
@@ -244,17 +248,41 @@ export default function RolesPage() {
       header: "",
       align: "right",
       cell: (role) => (
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={(event) => {
-            event.stopPropagation();
-            setEditingRole(role);
-          }}
-        >
-          <KeyRound className="size-3.5" />
-          Permissions
-        </Button>
+        <div className="flex justify-end gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={(event) => {
+              event.stopPropagation();
+              setEditingRole(role);
+            }}
+          >
+            <KeyRound className="size-3.5" />
+            Permissions
+          </Button>
+          {!role.isSystem && (
+            <Button
+              size="icon-sm"
+              variant="outline"
+              aria-label={`Delete ${role.displayName || role.name || "role"}`}
+              onClick={(event) => {
+                event.stopPropagation();
+                setConfirming({
+                  title: "Delete this role?",
+                  description: `"${role.displayName || role.name}" is removed for good. This only works if nobody has it.`,
+                  confirmLabel: "Delete role",
+                  destructive: true,
+                  run: async () => {
+                    await deleteRole.mutateAsync({ id: role._id });
+                    toast.success("Role deleted");
+                  },
+                });
+              }}
+            >
+              <Trash2 className="size-3.5" />
+            </Button>
+          )}
+        </div>
       ),
     },
   ];
@@ -385,6 +413,8 @@ export default function RolesPage() {
         </Panel>
       </div>
 
+      <ConfirmDialog request={confirming} onClose={() => setConfirming(null)} />
+
       <PermissionEditor role={editingRole} onClose={() => setEditingRole(null)} />
 
       <CreateDialog
@@ -442,7 +472,7 @@ export default function RolesPage() {
             label: "Temporary password",
             type: "password",
             required: true,
-            hint: "They can change it after signing in.",
+            hint: "At least 12 characters, with a capital letter, a small letter, a number and a symbol. They can change it after signing in.",
           },
           {
             name: "roleId",

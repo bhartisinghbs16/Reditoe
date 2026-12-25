@@ -14,7 +14,6 @@ import {
   Flag,
   Mail,
   MapPin,
-  Paperclip,
   Phone,
   Printer,
   Receipt,
@@ -32,7 +31,10 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import { useOrder, useRefund } from "@/lib/queries";
+import { RefundActions } from "@/components/orders/refund-actions";
+import { OrderConversation } from "@/components/orders/order-conversation";
+import { api } from "@/lib/api";
+import { useOrder, useRefund, useUpdateOrderNotes } from "@/lib/queries";
 import { orderAmountLines } from "@/lib/domain";
 import {
   currency,
@@ -51,10 +53,8 @@ import type { Customer, Order, Refund, Restaurant, Rider } from "@/lib/types";
  * summary beside the order it belongs to and its timeline, with the customer,
  * refund figures and actions in a rail on the right.
  *
- * The refund record is thin — id, amount, status, reason, method, order and
- * customer. Everything about the order itself comes from fetching the order
- * behind it, so the items and breakdown here are the real ones rather than a
- * copy stored on the refund.
+ * Everything about the order itself comes from fetching the order behind the
+ * refund, so the items and breakdown here are the real ones rather than a copy.
  */
 
 const TABS = [
@@ -65,10 +65,8 @@ const TABS = [
 
 /** The stages a refund moves through, as the reference draws the timeline. */
 const STAGES = [
-  { key: "requested", label: "Return / Refund Requested", hint: "Raised by the customer" },
-  { key: "review", label: "Under Review", hint: "Request is being reviewed" },
-  { key: "approved", label: "Approved", hint: "Refund approved by admin" },
-  { key: "refunded", label: "Refunded", hint: "Amount refunded to the customer" },
+  { key: "requested", label: "Refund requested", hint: "Waiting for a decision" },
+  { key: "approved", label: "Approved and sent", hint: "The money was sent to the customer" },
 ];
 
 function CopyButton({ value, label }: { value: string; label: string }) {
@@ -127,11 +125,8 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
 /** How far through the ladder this refund has got. */
 function reachedIndex(status?: string) {
   const value = (status ?? "").toLowerCase();
-  if (value === "refunded") return 3;
-  if (value === "approved") return 2;
-  if (value === "processing") return 1;
-  if (value === "rejected") return 2;
-  return 0;
+  // Approving a refund is what sends the money, so the two are one step.
+  return value === "approved" || value === "rejected" ? 2 : 0;
 }
 
 export default function RefundDetailPage() {
@@ -183,10 +178,14 @@ export default function RefundDetailPage() {
 
 function RefundDetail({ refund }: { refund: Refund }) {
   const [tab, setTab] = React.useState("customer");
-  const [note, setNote] = React.useState("");
+  const [typed, setTyped] = React.useState<string | null>(null);
+  const [downloading, setDownloading] = React.useState(false);
+  const saveNotes = useUpdateOrderNotes();
 
   const orderId = refId<Order>(refund.orderId);
   const order = useOrder(orderId ?? undefined);
+  const savedNote = order.data?.adminNotes ?? "";
+  const note = typed ?? savedNote;
 
   const customer =
     refDoc<Customer>(refund.userId) ?? refDoc<Customer>(order.data?.userId);
@@ -201,6 +200,7 @@ function RefundDetail({ refund }: { refund: Refund }) {
 
   const reached = reachedIndex(refund.status);
   const rejected = (refund.status ?? "").toLowerCase() === "rejected";
+  const photos = (refund.evidence ?? []).filter((entry) => entry.url);
   const amountLines = order.data ? orderAmountLines(order.data) : [];
 
   return (
@@ -215,10 +215,13 @@ function RefundDetail({ refund }: { refund: Refund }) {
           { label: "Request Details" },
         ]}
         actions={
+          <>
+          <RefundActions refund={refund} />
           <Button variant="outline" size="lg" onClick={() => window.print()}>
             <Printer className="size-4" />
             Print Details
           </Button>
+          </>
         }
       />
 
@@ -294,20 +297,28 @@ function RefundDetail({ refund }: { refund: Refund }) {
               ) : undefined
             }
           />
-          <Row label="Payment Method" value={refund.method} />
+          <Row label="Refund Method" value={titleCase(refund.method)} />
           <Row label="Request Type" value="Refund" />
           <Row label="Reason" value={titleCase(refund.reason)} />
 
           <div className="mt-3 border-t border-border pt-3">
-            <p className="text-[0.6875rem] text-muted-foreground">Attachments</p>
-            {/*
-              A refund record carries no attachments, so rather than draw an
-              empty file card the panel says what would appear here.
-            */}
-            <p className="mt-1 flex items-center gap-2 text-[0.8125rem] text-muted-foreground">
-              <Paperclip className="size-3.5 shrink-0" />
-              None — the refund record doesn&apos;t carry uploads yet.
-            </p>
+            <p className="text-[0.6875rem] text-muted-foreground">Photos from the customer</p>
+            {photos.length === 0 ? (
+              <p className="mt-1 text-[0.8125rem] text-muted-foreground">None sent.</p>
+            ) : (
+              <div className="mt-1.5 flex flex-wrap gap-2">
+                {photos.map((entry, index) => (
+                  <a key={index} href={entry.url} target="_blank" rel="noreferrer">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={entry.url}
+                      alt={entry.description || `Photo ${index + 1}`}
+                      className="size-16 rounded-lg border border-border object-cover"
+                    />
+                  </a>
+                ))}
+              </div>
+            )}
           </div>
         </Panel>
 
@@ -474,7 +485,7 @@ function RefundDetail({ refund }: { refund: Refund }) {
               {STAGES.map((stage, index) => {
                 const done = index < reached;
                 const current = index === reached;
-                const failed = rejected && index === 2;
+                const failed = rejected && index === 1;
                 return (
                   <li key={stage.key} className="relative">
                     <span
@@ -509,18 +520,14 @@ function RefundDetail({ refund }: { refund: Refund }) {
                     <div className="text-[0.6875rem] text-muted-foreground">
                       {index === 0
                         ? dateTime(refund.createdAt)
-                        : index === reached && refund.processedAt
-                          ? dateTime(refund.processedAt)
+                        : reached > 0
+                          ? dateTime(refund.processedAt ?? refund.updatedAt)
                           : "—"}
                     </div>
                   </li>
                 );
               })}
             </ol>
-            <p className="mt-3 border-t border-border pt-2.5 text-[0.75rem] text-muted-foreground">
-              A refund record carries a created and a processed time, so the middle
-              stages show a dash rather than an invented timestamp.
-            </p>
           </Panel>
         </div>
 
@@ -591,11 +598,15 @@ function RefundDetail({ refund }: { refund: Refund }) {
             )}
 
             {tab === "communication" && (
-              <p className="mt-3 text-[0.8125rem] text-muted-foreground">
-                Message history between the customer and support needs the
-                order-communication endpoint, which isn&apos;t surfaced yet. Support
-                tickets for this customer are on the Support screen.
-              </p>
+              <div className="mt-3">
+                {orderId ? (
+                  <OrderConversation orderId={orderId} />
+                ) : (
+                  <p className="text-[0.8125rem] text-muted-foreground">
+                    No order is linked to this request.
+                  </p>
+                )}
+              </div>
             )}
 
             {tab === "notes" && (
@@ -604,36 +615,71 @@ function RefundDetail({ refund }: { refund: Refund }) {
                   rows={4}
                   value={note}
                   placeholder="Add a note for whoever picks this up next…"
-                  onChange={(event) => setNote(event.target.value)}
+                  onChange={(event) => setTyped(event.target.value)}
                 />
-                <p className="text-[0.75rem] text-muted-foreground">
-                  A refund record has no notes field yet, so this isn&apos;t saved.
-                  Order-level notes live on the order screen.
-                </p>
+                <div className="flex items-center justify-between gap-3">
+                  <p className="text-[0.75rem] text-muted-foreground">
+                    Saved on the order. Only your team sees it.
+                  </p>
+                  <Button
+                    size="sm"
+                    disabled={!orderId || note === savedNote || saveNotes.isPending}
+                    onClick={() =>
+                      saveNotes
+                        .mutateAsync({ id: orderId!, adminNotes: note })
+                        .then(() => {
+                          setTyped(null);
+                          toast.success("Note saved");
+                        })
+                        .catch((error: unknown) =>
+                          toast.error(error instanceof Error ? error.message : "Couldn't save the note")
+                        )
+                    }
+                  >
+                    {saveNotes.isPending ? "Saving…" : "Save note"}
+                  </Button>
+                </div>
+                {(refund.adminActionLog?.length ?? 0) > 0 && (
+                  <ul className="space-y-2 border-t border-border pt-2 text-[0.8125rem]">
+                    {refund.adminActionLog!.map((entry, index) => (
+                      <li key={index}>
+                        <p>
+                          {titleCase(entry.action)}
+                          {entry.notes ? `: ${entry.notes}` : ""}
+                        </p>
+                        <p className="text-[0.6875rem] text-muted-foreground">
+                          {dateTime(entry.timestamp)}
+                        </p>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
             )}
           </Panel>
 
           <Panel title="Refund Details">
             <Row label="Refund Amount" tone="money" value={currency(refund.amount, true)} />
-            <Row label="Processing Fee" value={currency(0, true)} />
             <Row
-              label="Net Refund Amount"
-              tone="money"
-              value={currency(refund.amount, true)}
+              label="Sent to"
+              value={refund.method === "wallet" ? "Reditoe wallet" : "Card or UPI they paid with"}
             />
-            <Row label="Refund Method" value={refund.method} />
             <Row label="Refund To" value={customer?.email ?? customer?.name} />
-            <Row label="UTR / Reference ID" value={undefined} />
-            <Row label="Refunded On" value={dateTime(refund.processedAt)} />
+            <Row label="Bank reference (RRN)" value={refund.processingDetails?.bankRRN} />
+            <Row
+              label="Refunded On"
+              value={refund.processedAt && !rejected ? dateTime(refund.processedAt) : undefined}
+            />
           </Panel>
 
-          {(refund.status ?? "").toLowerCase() === "refunded" && (
+          {(refund.status ?? "").toLowerCase() === "approved" && (
             <p className="flex items-start gap-2 rounded-xl bg-success-muted px-3.5 py-3 text-[0.75rem] text-success-foreground">
               <ShieldCheck className="mt-0.5 size-4 shrink-0" />
               <span>
-                <span className="block font-semibold">Important</span>
-                The refund has been processed and credited to the customer.
+                <span className="block font-semibold">Refund sent</span>
+                {refund.method === "wallet"
+                  ? "The money is in the customer's Reditoe wallet."
+                  : "Banks usually take 5 to 7 working days to show it."}
               </span>
             </p>
           )}
@@ -649,17 +695,26 @@ function RefundDetail({ refund }: { refund: Refund }) {
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() =>
-                  toast.info("Invoice export isn't wired to the API yet.")
-                }
+                disabled={!orderId || downloading}
+                onClick={() => {
+                  setDownloading(true);
+                  api
+                    .download(`/admin/orders/${orderId}/invoice`, `invoice-${orderReference}.pdf`)
+                    .catch((error: unknown) =>
+                      toast.error(
+                        error instanceof Error ? error.message : "Couldn't download the invoice"
+                      )
+                    )
+                    .finally(() => setDownloading(false));
+                }}
               >
                 <Download className="size-3.5" />
-                Download Invoice
+                {downloading ? "Preparing…" : "Download Invoice"}
               </Button>
               <Button asChild variant="outline" size="sm">
                 <Link href="/support/disputes">
                   <Flag className="size-3.5" />
-                  Raise Dispute
+                  Disputes
                 </Link>
               </Button>
               {rider && (

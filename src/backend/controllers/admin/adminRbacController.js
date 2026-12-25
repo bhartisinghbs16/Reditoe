@@ -5,6 +5,7 @@
 import Role from '../../models/Role.js';
 import User from '../../models/User.js';
 import Organization from '../../models/Organization.js';
+import { escapeRegex } from '../../utils/escapeRegex.js';
 
 /**
  * Answers a failed write with the reason for it.
@@ -109,7 +110,7 @@ export const createRole = async (req, res) => {
     }
 
     // Check if role already exists
-    const existingRole = await Role.findOne({ name: { $regex: new RegExp(`^${name}$`, 'i') } });
+    const existingRole = await Role.findOne({ name: { $regex: new RegExp(`^${escapeRegex(name)}$`, 'i') } });
     if (existingRole) {
       return res.status(400).json({
         status: 'error',
@@ -183,23 +184,18 @@ export const deleteRole = async (req, res) => {
     const { id } = req.params;
 
     // Check if role is assigned to any users
-    const usersWithRole = await User.countDocuments({ 
-      rbacRole: id,
-      isActive: true 
-    });
+    const usersWithRole = await User.countDocuments({ rbacRole: id });
 
     if (usersWithRole > 0) {
       return res.status(400).json({
         status: 'error',
-        message: 'Cannot delete role. It is assigned to active users.'
+        message: `${usersWithRole} ${usersWithRole === 1 ? 'person has' : 'people have'} this role. Give them another role first.`
       });
     }
 
-    const role = await Role.findByIdAndUpdate(
-      id,
-      { isActive: false },
-      { new: true }
-    );
+    // Nobody holds it, so it goes completely: only switched off, its name
+    // stayed taken and a new role could not use it.
+    const role = await Role.findByIdAndDelete(id);
 
     if (!role) {
       return res.status(404).json({
@@ -210,7 +206,7 @@ export const deleteRole = async (req, res) => {
 
     res.status(200).json({
       status: 'success',
-      message: 'Role deactivated successfully'
+      message: 'Role deleted'
     });
   } catch (error) {
     res.status(500).json({

@@ -4,6 +4,8 @@ import Review from '../../models/Review.js';
 import Order from '../../models/Order.js';
 import { deriveOrderNumberFromId } from '../../models/Order.js';
 import User from '../../models/User.js';
+import { escapeRegex } from '../../utils/escapeRegex.js';
+import Restaurant from '../../models/Restaurant.js';
 
 const router = express.Router();
 
@@ -40,7 +42,21 @@ router.get('/', async (req, res) => {
     let query = {};
     
     if (status) query.status = status;
-    if (rating) query.rating = parseInt(rating);
+    if (Number(rating)) query.rating = Number(rating);
+    const search = String(req.query.search || '').trim();
+    if (search) {
+      const like = { $regex: escapeRegex(search), $options: 'i' };
+      const [restaurants, customers] = await Promise.all([
+        Restaurant.find({ name: like }).select('_id').limit(500).lean(),
+        User.find({ name: like }).select('_id').limit(500).lean(),
+      ]);
+      query.$or = [
+        { title: like },
+        { comment: like },
+        { restaurantId: { $in: restaurants.map((row) => row._id) } },
+        { userId: { $in: customers.map((row) => row._id) } },
+      ];
+    }
     if (restaurantId) query.restaurantId = restaurantId;
     if (userId) query.userId = userId;
     if (isVerified !== undefined) query.isVerified = isVerified === 'true';
@@ -160,8 +176,14 @@ router.get('/:id', async (req, res) => {
 // Update review status (moderation)
 router.patch('/:id/status', async (req, res) => {
   try {
-    const { status, moderatedBy, flaggedReason } = req.body;
-    
+    const { status, flaggedReason } = req.body;
+    if (!['pending', 'approved', 'rejected', 'flagged'].includes(status)) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Status must be pending, approved, rejected or flagged',
+      });
+    }
+
     const review = await Review.findById(req.params.id);
     if (!review) {
       return res.status(404).json({
@@ -171,7 +193,8 @@ router.patch('/:id/status', async (req, res) => {
     }
 
     review.status = status;
-    review.moderatedBy = moderatedBy;
+    review.isPublic = status === 'approved';
+    review.moderatedBy = req.user?._id;
     review.moderatedAt = new Date();
     
     if (status === 'flagged' && flaggedReason) {
@@ -195,8 +218,11 @@ router.patch('/:id/status', async (req, res) => {
 // Add response to review
 router.post('/:id/response', async (req, res) => {
   try {
-    const { text, respondedBy } = req.body;
-    
+    const text = String(req.body.text || '').trim();
+    if (!text) {
+      return res.status(400).json({ status: 'error', message: 'Write a reply first' });
+    }
+
     const review = await Review.findById(req.params.id);
     if (!review) {
       return res.status(404).json({
@@ -207,7 +233,7 @@ router.post('/:id/response', async (req, res) => {
 
     review.response = {
       text,
-      respondedBy,
+      respondedBy: req.user?._id,
       respondedAt: new Date()
     };
 

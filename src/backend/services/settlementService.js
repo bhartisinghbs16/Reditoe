@@ -55,8 +55,11 @@ class SettlementService {
       const orders = await Order.find({
         restaurantId,
         createdAt: { $gte: startDate, $lte: endDate },
-        status: { $in: ['Delivered', 'Cancelled'] }
-      }).populate('foodItems.foodItemId');
+        // Only food that reached the customer is owed to the restaurant. A
+        // cancelled order was counted here too, and earned the restaurant 90%
+        // of a bill the customer had been refunded.
+        status: 'Delivered'
+      });
 
       if (orders.length === 0) {
         return {
@@ -79,13 +82,20 @@ class SettlementService {
       }
 
       // Check for already settled orders
-      const settledOrderIds = await FinancialTransaction.find({
-        'settlementInfo.isSettlement': true,
-        restaurantId
-      }).distinct('orderId');
+      // Read off the settlements themselves, and compared as text: an id object
+      // never equals a string, so an order in two overlapping periods used to
+      // be paid for twice. A rejected settlement gives its orders back.
+      const settledOrderIds = new Set(
+        (
+          await VendorSettlement.distinct('items.orderId', {
+            restaurantId,
+            status: { $nin: ['failed', 'cancelled'] },
+          })
+        ).map(String)
+      );
 
-      const unsettledOrders = orders.filter(order => 
-        !settledOrderIds.includes(order._id.toString())
+      const unsettledOrders = orders.filter(
+        (order) => !settledOrderIds.has(order._id.toString())
       );
 
       // Calculate settlement items

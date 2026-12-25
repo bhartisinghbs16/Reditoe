@@ -2,14 +2,17 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { MessageSquare, Star, ThumbsUp, TrendingDown } from "lucide-react";
+import { Clock, MessageSquare, Star, TrendingDown } from "lucide-react";
+import { toast } from "sonner";
 import { ResourceListPage } from "@/components/common/resource-page";
 import { StatCard, StatGrid } from "@/components/common/stat-card";
 import { IdentityCell } from "@/components/common/cells";
 import { StatusBadge } from "@/components/common/status-badge";
 import { FilterSelect, SearchField } from "@/components/common/filter-bar";
+import { CreateDialog } from "@/components/common/create-dialog";
+import { Button } from "@/components/ui/button";
 import type { Column } from "@/components/common/data-table";
-import { useReviews } from "@/lib/queries";
+import { useAdminAction, useReviews } from "@/lib/queries";
 import { useListState } from "@/lib/use-list-state";
 import { date as formatDate, number as formatNumber } from "@/lib/format";
 import { refDoc } from "@/lib/types";
@@ -20,6 +23,14 @@ const RATING_OPTIONS = [5, 4, 3, 2, 1].map((value) => ({
   value: String(value),
   label: `${value} star${value === 1 ? "" : "s"}`,
 }));
+
+/** A review reaches the app only once somebody here has approved it. */
+const STATUS_OPTIONS = [
+  { value: "pending", label: "Waiting for approval" },
+  { value: "approved", label: "Shown in the app" },
+  { value: "rejected", label: "Hidden" },
+  { value: "flagged", label: "Reported" },
+];
 
 function Stars({ rating }: { rating?: number }) {
   const value = Math.round(rating ?? 0);
@@ -42,8 +53,20 @@ function Stars({ rating }: { rating?: number }) {
 }
 
 export default function ReviewsPage() {
-  const list = useListState({ rating: "", target: "" });
+  const list = useListState({ status: "", rating: "" });
   const reviews = useReviews(list.params);
+  const act = useAdminAction(["reviews", "restaurants"]);
+  const [replying, setReplying] = React.useState<Review | null>(null);
+
+  const setStatus = (review: Review, status: "approved" | "rejected") =>
+    act
+      .mutateAsync({ path: `/admin/reviews/${review._id}/status`, body: { status } })
+      .then(() =>
+        toast.success(status === "approved" ? "Now shown in the app" : "Hidden from the app")
+      )
+      .catch((error: unknown) =>
+        toast.error(error instanceof Error ? error.message : "Couldn't change that review")
+      );
 
   const columns: Column<Review>[] = [
     {
@@ -97,21 +120,49 @@ export default function ReviewsPage() {
       id: "reply",
       header: "Reply",
       hideBelow: "xl",
+      className: "max-w-xs",
       cell: (review) =>
-        review.reply ? (
-          <StatusBadge tone="success" label="Replied" />
+        review.response?.text ? (
+          <p className="line-clamp-2 text-sm text-pretty">{review.response.text}</p>
         ) : (
-          <StatusBadge tone="neutral" label="Awaiting" />
+          <span className="text-muted-foreground">No reply</span>
         ),
     },
     {
-      id: "visibility",
-      header: "Visibility",
+      id: "status",
+      header: "Status",
       cell: (review) => (
         <StatusBadge
-          status={review.isVisible === false ? "inactive" : "active"}
-          label={review.isVisible === false ? "Hidden" : "Public"}
+          status={review.status ?? "pending"}
+          label={STATUS_OPTIONS.find((option) => option.value === (review.status ?? "pending"))?.label}
         />
+      ),
+    },
+    {
+      id: "actions",
+      header: "Action",
+      align: "right",
+      cell: (review) => (
+        <div className="flex justify-end gap-2">
+          {review.status !== "approved" && (
+            <Button size="sm" disabled={act.isPending} onClick={() => setStatus(review, "approved")}>
+              Approve
+            </Button>
+          )}
+          {review.status !== "rejected" && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={act.isPending}
+              onClick={() => setStatus(review, "rejected")}
+            >
+              Hide
+            </Button>
+          )}
+          <Button variant="outline" size="sm" onClick={() => setReplying(review)}>
+            {review.response?.text ? "Edit reply" : "Reply"}
+          </Button>
+        </div>
       ),
     },
   ];
@@ -123,9 +174,10 @@ export default function ReviewsPage() {
       : 0;
 
   return (
+    <>
     <ResourceListPage
       title="Reviews & ratings"
-      description="What customers say about restaurants and delivery partners."
+      description="What customers say about restaurants. A review shows in the app once you approve it."
       breadcrumbs={[{ label: "Dashboard", href: "/dashboard" }, { label: "Reviews" }]}
       stats={
         <StatGrid columns={4}>
@@ -144,10 +196,12 @@ export default function ReviewsPage() {
             loading={reviews.isPending}
           />
           <StatCard
-            label="5-star (page)"
-            value={formatNumber(rows.filter((review) => review.rating === 5).length)}
-            icon={ThumbsUp}
-            tone="emerald"
+            label="Waiting for approval (page)"
+            value={formatNumber(
+              rows.filter((review) => (review.status ?? "pending") === "pending").length
+            )}
+            icon={Clock}
+            tone="violet"
             loading={reviews.isPending}
           />
           <StatCard
@@ -166,7 +220,14 @@ export default function ReviewsPage() {
           <SearchField
             value={list.search}
             onChange={list.setSearch}
-            placeholder="Search review text…"
+            placeholder="Search review, customer or restaurant…"
+          />
+          <FilterSelect
+            value={list.filters.status ?? ""}
+            onChange={(value) => list.setFilter("status", value)}
+            options={STATUS_OPTIONS}
+            placeholder="All statuses"
+            allLabel="All statuses"
           />
           <FilterSelect
             value={list.filters.rating ?? ""}
@@ -181,7 +242,34 @@ export default function ReviewsPage() {
       query={reviews}
       list={list}
       rowKey={(review) => review._id}
-      emptyTitle="No reviews yet"
+      emptyTitle="No reviews found"
     />
+
+    <CreateDialog
+      open={replying !== null}
+      onOpenChange={(open) => !open && setReplying(null)}
+      title="Reply to this review"
+      description={replying?.comment ? `"${replying.comment}"` : undefined}
+      initial={{ text: replying?.response?.text ?? "" }}
+      submitLabel="Save reply"
+      fields={[
+        {
+          name: "text",
+          label: "Reply",
+          type: "textarea",
+          required: true,
+          placeholder: "Thank you for telling us. We have spoken to the restaurant.",
+        },
+      ]}
+      onSubmit={async (values) => {
+        await act.mutateAsync({
+          path: `/admin/reviews/${replying!._id}/response`,
+          method: "post",
+          body: { text: values.text.trim() },
+        });
+        toast.success("Reply saved");
+      }}
+    />
+    </>
   );
 }

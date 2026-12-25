@@ -388,19 +388,6 @@ export const validateCampaignActivation = async (req, res, next) => {
       });
     }
 
-    // Check if scheduled campaign is ready
-    if (campaign.status === 'SCHEDULED' && campaign.schedule.type === 'SCHEDULED') {
-      const scheduledDate = new Date(campaign.schedule.scheduledAt);
-      const now = new Date();
-
-      if (scheduledDate <= now) {
-        return res.status(400).json({
-          status: 'error',
-          message: 'Scheduled date must be in the future',
-        });
-      }
-    }
-
     // Check if user has permission to activate campaigns
     if (!['admin', 'marketing'].includes(req.user?.role)) {
       return res.status(403).json({
@@ -439,32 +426,21 @@ export const validateCampaignControl = async (req, res, next) => {
     // Validate campaign status for the requested action
     switch (action) {
       case 'pause':
-        console.log('=== PAUSE VALIDATION ===');
-        console.log('Campaign status:', campaign.status);
-        console.log('Required status: ACTIVE');
-        if (campaign.status !== 'ACTIVE') {
-          console.log('PAUSE VALIDATION FAILED - Campaign not active');
+        if (!['ACTIVE', 'SCHEDULED'].includes(campaign.status)) {
           return res.status(400).json({
             status: 'error',
-            message: 'Can only pause active campaigns',
+            message: 'Only active or scheduled campaigns can be paused',
           });
         }
-        console.log('PAUSE VALIDATION PASSED');
         break;
 
       case 'resume':
-        console.log('=== RESUME VALIDATION ===');
-        console.log('Campaign status:', campaign.status);
-        console.log('Required status: PAUSED');
-        console.log('Campaign ID:', campaign._id);
         if (campaign.status !== 'PAUSED') {
-          console.log('RESUME VALIDATION FAILED - Campaign not paused');
           return res.status(400).json({
             status: 'error',
             message: 'Can only resume paused campaigns',
           });
         }
-        console.log('RESUME VALIDATION PASSED');
         break;
 
       case 'cancel':
@@ -586,7 +562,7 @@ const isValidUrl = (string) => {
 /**
  * Rate limiting for campaign operations
  */
-export const campaignRateLimit = (maxOperations = 5, windowMs = 60 * 60 * 1000) => {
+export const campaignRateLimit = (maxOperations = 30, windowMs = 60 * 60 * 1000) => {
   const operations = new Map();
 
   return (req, res, next) => {
@@ -619,7 +595,7 @@ export const campaignRateLimit = (maxOperations = 5, windowMs = 60 * 60 * 1000) 
       } else {
         operations.set(userId, updatedOps);
       }
-    }, windowMs);
+    }, windowMs).unref();
 
     next();
   };

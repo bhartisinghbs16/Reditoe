@@ -84,7 +84,8 @@ const disputeSchema = new mongoose.Schema({
   },
   initiatorRole: {
     type: String,
-    enum: ['customer', 'vendor', 'rider'],
+    // An admin can open one on somebody's behalf.
+    enum: ['customer', 'vendor', 'rider', 'admin'],
     required: true,
   },
   disputeType: {
@@ -223,13 +224,17 @@ disputeSchema.index({ createdAt: -1 });
 disputeSchema.index({ assignedTo: 1 });
 disputeSchema.index({ organizationId: 1 });
 
-// Auto-generate disputeId before saving
-disputeSchema.pre('save', async function(next) {
+// Before validation, not before save: the id is required, so a dispute without
+// one was refused before a save hook could give it one.
+disputeSchema.pre('validate', async function(next) {
   if (this.isNew && !this.disputeId) {
     const count = await this.constructor.countDocuments();
     this.disputeId = `DSP${String(count + 1).padStart(6, '0')}`;
   }
-  
+  next();
+});
+
+disputeSchema.pre('save', function(next) {
   // Add initial timeline entry
   if (this.isNew && this.timeline.length === 0) {
     this.timeline.push({

@@ -194,6 +194,11 @@ const foodItemSchema = new mongoose.Schema({
     enum: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
     default: [],
   },
+  /** Labels on a dish, such as Bestseller or Jain Friendly. */
+  tags: {
+    type: [String],
+    default: [],
+  },
   discountType: {
     type: String,
     enum: ['none', 'percent', 'flat'],

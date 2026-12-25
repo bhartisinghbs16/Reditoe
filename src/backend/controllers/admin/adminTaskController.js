@@ -1,15 +1,38 @@
 import AdminTask from '../../models/AdminTask.js';
+import { escapeRegex } from '../../utils/escapeRegex.js';
 
 // Get all tasks for the logged-in admin
 export const getTasks = async (req, res) => {
   try {
     const adminId = req.user._id;
     
-    const tasks = await AdminTask.find({ assignedAdminId: adminId })
-      .sort({ createdAt: -1 });
-    
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 100));
+    const { status, priority } = req.query;
+    const search = String(req.query.search || '').trim();
+
+    const filter = { assignedAdminId: adminId };
+    if (['pending', 'completed'].includes(status)) filter.status = status;
+    if (['low', 'medium', 'high'].includes(priority)) filter.priority = priority;
+    if (search) {
+      const like = { $regex: escapeRegex(search), $options: 'i' };
+      filter.$or = [{ title: like }, { description: like }];
+    }
+
+    // Still to do first, and the soonest due first among them.
+    const [tasks, total] = await Promise.all([
+      AdminTask.find(filter)
+        .sort({ status: -1, dueDate: 1, _id: 1 })
+        .skip((page - 1) * limit)
+        .limit(limit),
+      AdminTask.countDocuments(filter),
+    ]);
+
     res.json({
       success: true,
+      total,
+      page,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
       data: tasks,
       message: 'Tasks retrieved successfully'
     });

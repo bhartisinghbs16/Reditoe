@@ -6,26 +6,15 @@ import { useParams } from "next/navigation";
 import {
   ArrowLeft,
   Ban,
-  BellRing,
   CalendarDays,
   Copy,
   CreditCard,
-  Download,
-  FileClock,
-  GitMerge,
   Home,
-  KeyRound,
   Mail,
   MapPin,
-  MessageSquare,
   Pencil,
   Phone,
   ScrollText,
-  Settings2,
-  Shield,
-  ShieldCheck,
-  Star,
-  Trash2,
   UserRound,
   Wallet,
   WalletMinimal,
@@ -53,30 +42,22 @@ import {
   dateTime,
   initials,
   phone as formatPhone,
+  titleCase,
 } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { Customer } from "@/lib/types";
 
 /**
  * Profile Information, built to the client's reference screen: an identity
- * rail with the section list, wallet and loyalty cards, and the personal /
- * address / account panels beside it.
- *
- * The reference shows a richer customer record than the API returns — gender,
- * blood group, date of birth, referral chain, PAN and Aadhaar are all drawn
- * but none exist on the user document. Those fields render as em-dashes
- * rather than being dropped, so the screen doubles as the list of what the
- * backend still has to expose.
+ * rail with the section list and wallet, and the personal / address / account
+ * panels beside it. Only what is really kept about a customer is shown.
  */
 
 const SECTIONS = [
   { value: "profile", label: "Profile Information", icon: UserRound },
   { value: "addresses", label: "Saved Addresses", icon: Home },
   { value: "payment", label: "Payment Methods", icon: CreditCard },
-  { value: "preferences", label: "Preferences", icon: Settings2 },
-  { value: "security", label: "Security", icon: Shield },
-  { value: "notifications", label: "Notifications", icon: BellRing },
-  { value: "activity", label: "Activity Log", icon: ScrollText },
+  { value: "activity", label: "Wallet Activity", icon: ScrollText },
 ];
 
 /** Label above value — the reference's three-across field grid. */
@@ -385,7 +366,7 @@ export default function CustomerProfilePage() {
               <div className="mt-2 flex items-end justify-between gap-3">
                 <div>
                   <p data-numeric className="text-xl font-semibold tracking-tight">
-                    {currency(data.walletBalance ?? 0, true)}
+                    {currency(data.wallet?.balance ?? data.walletBalance ?? 0, true)}
                   </p>
                   <p className="text-[0.6875rem] text-muted-foreground">
                     Available Balance
@@ -399,37 +380,19 @@ export default function CustomerProfilePage() {
             <div className="grid grid-cols-2 divide-x divide-border border-t border-border">
               <div className="px-4 py-2.5">
                 <p className="text-[0.6875rem] text-muted-foreground">Total Added</p>
-                <p className="text-[0.8125rem] font-medium tabular-nums">—</p>
+                <p className="text-[0.8125rem] font-medium tabular-nums">
+                  {currency(data.wallet?.totalAdded ?? 0, true)}
+                </p>
               </div>
               <div className="px-4 py-2.5">
                 <p className="text-[0.6875rem] text-muted-foreground">Total Used</p>
                 <p className="text-[0.8125rem] font-medium tabular-nums">
-                  {currency(data.totalSpent, true)}
+                  {currency(data.wallet?.totalSpent ?? 0, true)}
                 </p>
               </div>
             </div>
           </div>
 
-          {/* Loyalty */}
-          <div className="surface bg-warning-muted/40 p-4">
-            <p className="flex items-center gap-2 text-[0.8125rem] font-medium">
-              <Star className="size-4 text-amber-500" />
-              Loyalty Points
-            </p>
-            <div className="mt-2 flex items-end justify-between gap-3">
-              <div>
-                <p data-numeric className="text-xl font-semibold tracking-tight">
-                  —
-                </p>
-                <p className="text-[0.6875rem] text-muted-foreground">
-                  Not tracked by the API yet
-                </p>
-              </div>
-              <Button variant="outline" size="sm" disabled>
-                View Rewards
-              </Button>
-            </div>
-          </div>
         </div>
 
         {/* Sections */}
@@ -439,12 +402,16 @@ export default function CustomerProfilePage() {
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 <Field label="Full Name" value={data.name} />
                 <Field label="Phone Number" value={formatPhone(data.phone)} />
-                <Field label="Alternate Phone" />
+                <Field
+                  label="Alternate Phone"
+                  value={data.alternativePhone ? formatPhone(data.alternativePhone) : undefined}
+                />
                 <Field label="Email Address" value={data.email} />
-                <Field label="Gender" />
-                <Field label="Blood Group" />
-                <Field label="Date of Birth" />
-                <Field label="Anniversary" />
+                <Field label="Gender" value={data.gender || undefined} />
+                <Field
+                  label="Date of Birth"
+                  value={data.dateOfBirth ? formatDate(data.dateOfBirth) : undefined}
+                />
                 <Field label="Customer Since" value={formatDate(data.createdAt)} />
               </div>
             </Panel>
@@ -460,7 +427,6 @@ export default function CustomerProfilePage() {
                   </p>
                   <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                     <Field label="Address Type" value={address.label} />
-                    <Field label="Landmark" />
                     <Field label="Pincode" value={address.zipCode} />
                   </div>
                 </>
@@ -477,26 +443,23 @@ export default function CustomerProfilePage() {
                   label="Account Status"
                   value={<StatusBadge status={blocked ? "blocked" : "active"} />}
                 />
-                <Field label="Account Type" value="Individual" />
-                <Field label="Refer Code" />
-                <Field label="Referred By" />
-                <Field label="Referral Date" />
-                <Field label="Total Referrals" />
+                <Field
+                  label="Reditoe Plus"
+                  value={
+                    data.membership?.active
+                      ? `Until ${formatDate(data.membership.validTill)}`
+                      : "Not a member"
+                  }
+                />
+                <Field
+                  label="Last Active"
+                  value={data.lastActiveAt ? dateTime(data.lastActiveAt) : undefined}
+                />
+                <Field label="Referral Code" value={data.referralCode} copy={data.referralCode} />
+                <Field label="Signed Up With Code" value={data.referredBy || undefined} />
+                <Field label="Friends Referred" value={String(data.totalReferrals ?? 0)} />
+                <Field label="Earned From Referrals" value={currency(data.referralEarnings ?? 0)} />
               </div>
-            </Panel>
-
-            <Panel
-              title={
-                <span className="flex items-center gap-2">
-                  <ShieldCheck className="size-4 text-muted-foreground" />
-                  KYC Information
-                </span>
-              }
-            >
-              <p className="text-[0.8125rem] text-muted-foreground">
-                No KYC record is held against a customer account. PAN and Aadhaar
-                verification apply to restaurants and delivery partners.
-              </p>
             </Panel>
 
             <p className="text-[0.6875rem] text-muted-foreground">
@@ -538,13 +501,69 @@ export default function CustomerProfilePage() {
               </ul>
             )}
           </Panel>
+        ) : section === "payment" ? (
+          <Panel title="Payment Methods" flush>
+            {(data.paymentMethods?.length ?? 0) === 0 ? (
+              <EmptyState
+                icon={CreditCard}
+                title="No payments yet"
+                description="What this customer pays with appears here after their first paid order."
+              />
+            ) : (
+              <ul className="divide-y divide-border">
+                {data.paymentMethods!.map((entry) => (
+                  <li key={entry.method} className="flex items-center gap-3 px-4 py-3">
+                    <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted">
+                      <CreditCard className="size-4 text-muted-foreground" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[0.8125rem] font-medium">{titleCase(entry.method)}</p>
+                      <p className="text-[0.75rem] text-muted-foreground">
+                        Last used {formatDate(entry.lastUsedAt)}
+                      </p>
+                    </div>
+                    <span className="text-[0.8125rem] tabular-nums">
+                      {entry.timesUsed} {entry.timesUsed === 1 ? "order" : "orders"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Panel>
         ) : (
-          <Panel title={SECTIONS.find((entry) => entry.value === section)?.label}>
-            <EmptyState
-              icon={SECTIONS.find((entry) => entry.value === section)?.icon}
-              title="Not available yet"
-              description="The API doesn't expose this for a customer account. It is listed here because the reference screen calls for it."
-            />
+          <Panel title="Wallet Activity" flush>
+            {(data.walletActivity?.length ?? 0) === 0 ? (
+              <EmptyState
+                icon={ScrollText}
+                title="No wallet activity"
+                description="Money added to or taken from this wallet appears here."
+              />
+            ) : (
+              <ul className="divide-y divide-border">
+                {data.walletActivity!.map((entry) => (
+                  <li key={entry.id} className="flex items-start justify-between gap-3 px-4 py-3">
+                    <div className="min-w-0">
+                      <p className="text-[0.8125rem] font-medium">
+                        {entry.comment || (entry.type === "credit" ? "Money added" : "Money taken out")}
+                      </p>
+                      <p className="text-[0.75rem] text-muted-foreground">
+                        {dateTime(entry.at)}
+                        {entry.by ? ` · by ${entry.by}` : ""}
+                      </p>
+                    </div>
+                    <span
+                      className={cn(
+                        "shrink-0 text-[0.8125rem] font-medium tabular-nums",
+                        entry.type === "credit" ? "text-success-foreground" : "text-danger-foreground"
+                      )}
+                    >
+                      {entry.type === "credit" ? "+" : "−"}
+                      {currency(entry.amount, true)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </Panel>
         )}
       </div>

@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import User from '../../models/User.js';
 import Restaurant from '../../models/Restaurant.js';
 import Order from '../../models/Order.js';
+import { escapeRegex } from '../../utils/escapeRegex.js';
 
 // Global search for Vendors, Riders, and Users
 export const globalSearch = async (req, res) => {
@@ -12,7 +13,7 @@ export const globalSearch = async (req, res) => {
     const query = q ? q.trim() : '';
     
     // Only create regex if query is not empty to avoid invalid regex errors
-    const searchRegex = query ? new RegExp(query, 'i') : new RegExp('.*', 'i');
+    const searchRegex = query ? new RegExp(escapeRegex(query), 'i') : new RegExp('.*', 'i');
 
     // Enhanced search for Vendors (Restaurant owners with role 'vendor')
     let vendorSearchConditions = [

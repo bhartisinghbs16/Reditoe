@@ -9,6 +9,8 @@ import FinancialTransaction from '../../models/FinancialTransaction.js';
 import Wallet from '../../models/Wallet.js';
 import RiderWallet from '../../models/RiderWallet.js';
 import User from '../../models/User.js';
+import { escapeRegex } from '../../utils/escapeRegex.js';
+import Order from '../../models/Order.js';
 
 const DEFAULT_LIMIT = 25;
 
@@ -104,8 +106,13 @@ export const getTransactions = async (req, res) => {
     }
 
     if (search) {
-      const term = String(search).trim();
+      const term = escapeRegex(String(search).trim());
+      const orders = await Order.find({ orderNumber: { $regex: term, $options: 'i' } })
+        .select('_id')
+        .limit(200)
+        .lean();
       query.$or = [
+        { orderId: { $in: orders.map((order) => order._id) } },
         { transactionId: { $regex: term, $options: 'i' } },
         { gatewayTransactionId: { $regex: term, $options: 'i' } },
       ];

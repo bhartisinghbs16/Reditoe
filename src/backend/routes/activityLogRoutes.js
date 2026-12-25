@@ -1,10 +1,65 @@
 import express from 'express';
 import ActivityLog from '../models/ActivityLog.js';
 import User from '../models/User.js';
+import { escapeRegex } from '../utils/escapeRegex.js';
 import { adminProtect } from '../middleware/adminAuth.js';
 import { requireSection } from '../middleware/rbac.js';
 
 const router = express.Router();
+
+/** Which part of the console each admin address belongs to. */
+const MODULES = {
+  orders: ['orders', 'refunds', 'disputes'],
+  customers: ['users', 'user-support', 'vendor-support'],
+  restaurants: ['restaurants', 'menu-items', 'reviews', 'vendor-analytics', 'service-areas'],
+  riders: ['riders', 'delivery-boys', 'incentives'],
+  finance: ['payments', 'payouts', 'invoices', 'gst', 'vendor-settlements', 'rider-withdrawals', 'vendor-withdrawals'],
+  marketing: ['marketing', 'campaigns', 'coupons', 'notifications', 'emails'],
+  system: ['settings', 'rbac', 'auth', 'tasks', 'backups', 'files', 'cache', 'organizations', 'bulk-operations'],
+};
+const MODULE_OF = new Map(
+  Object.entries(MODULES).flatMap(([module, sections]) => sections.map((section) => [section, module]))
+);
+const METHODS = { create: 'POST', update: '(PUT|PATCH)', delete: 'DELETE' };
+const DID = { POST: 'create', PUT: 'update', PATCH: 'update', DELETE: 'delete' };
+const VERB = { create: 'Added or ran', update: 'Changed', delete: 'Removed' };
+
+/**
+ * An entry as a person would say it.
+ *
+ * It is stored as "PATCH /api/admin/orders/6b2e.../status", which carries the
+ * method, the section and what was touched, but is not something to read down a
+ * page. Entries written any other way keep the words they were saved with.
+ */
+function readable(log) {
+  const row = log.toObject();
+  const match = /^(POST|PUT|PATCH|DELETE) \/api\/admin\/([^/]+)(.*)$/.exec(row.description || '');
+  if (!match) {
+    const login = /login/.test(row.actionType || '');
+    return {
+      ...row,
+      action: login ? 'login' : row.actionType,
+      module: login ? 'system' : undefined,
+      createdAt: row.createdAt ?? row.timestamp,
+    };
+  }
+  const [, method, section, rest] = match;
+  const action = DID[method];
+  const words = rest
+    .split('/')
+    .filter((part) => part && !/^[0-9a-f]{24}$/i.test(part))
+    .map((part) => part.replace(/-/g, ' '));
+  const id = /[0-9a-f]{24}/i.exec(rest)?.[0];
+  return {
+    ...row,
+    action,
+    module: MODULE_OF.get(section) ?? 'system',
+    description:
+      `${VERB[action]} ${[section.replace(/-/g, ' '), ...words].join(' · ')}` +
+      (id ? ` (ref ${id.slice(-6).toUpperCase()})` : ''),
+    createdAt: row.createdAt ?? row.timestamp,
+  };
+}
 router.use(adminProtect, requireSection('settings'));
 
 // Get all activity logs with pagination and filtering
@@ -21,6 +76,27 @@ router.get('/', async (req, res) => {
     if (actionType) {
       query.actionType = actionType;
     }
+
+    const { module, action } = req.query;
+    const must = [];
+    if (action === 'login') query.actionType = 'admin_login';
+    if (METHODS[action]) must.push({ description: { $regex: `^${METHODS[action]} ` } });
+    if (MODULES[module]) {
+      const sections = { description: { $regex: `^[A-Z]+ /api/admin/(${MODULES[module].join('|')})(/|$)` } };
+      must.push(module === 'system' ? { $or: [sections, { actionType: 'admin_login' }] } : sections);
+    }
+    const search = String(req.query.search || '').trim();
+    if (search) {
+      const like = { $regex: escapeRegex(search), $options: 'i' };
+      const actors = await User.find({ $or: [{ name: like }, { email: like }] })
+        .select('_id')
+        .limit(200)
+        .lean();
+      must.push({
+        $or: [{ description: like }, { ipAddress: like }, { userId: { $in: actors.map((row) => row._id) } }],
+      });
+    }
+    if (must.length) query.$and = must;
     
     if (userId) {
       query.userId = userId;
@@ -54,7 +130,10 @@ router.get('/', async (req, res) => {
 
     res.json({
       status: 'success',
-      data: logs,
+      total,
+      page,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+      data: logs.map(readable),
       pagination: {
         page,
         limit,

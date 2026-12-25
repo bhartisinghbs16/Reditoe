@@ -8,6 +8,7 @@ import Restaurant from '../../models/Restaurant.js';
 import FinancialTransaction from '../../models/FinancialTransaction.js';
 import { generateInvoicePDF } from '../../utils/pdfGenerator.js';
 import { calculateTax } from '../../utils/taxCalculator.js';
+import { escapeRegex } from '../../utils/escapeRegex.js';
 
 // Generate invoice from completed order
 export const generateInvoiceFromOrder = async (req, res) => {
@@ -167,9 +168,9 @@ export const getInvoices = async (req, res) => {
     // Search functionality
     if (search) {
       query.$or = [
-        { invoiceNumber: { $regex: search, $options: 'i' } },
-        { 'billingAddress.street': { $regex: search, $options: 'i' } },
-        { 'billingAddress.city': { $regex: search, $options: 'i' } }
+        { invoiceNumber: { $regex: escapeRegex(search), $options: 'i' } },
+        { 'billingAddress.street': { $regex: escapeRegex(search), $options: 'i' } },
+        { 'billingAddress.city': { $regex: escapeRegex(search), $options: 'i' } }
       ];
     }
     

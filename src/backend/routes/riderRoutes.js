@@ -60,10 +60,12 @@ import {
 
 const upload = uploadToS3('rider-documents');
 
+import { signupOpen } from '../services/platformControls.js';
+
 const router = express.Router();
 
 // Public rider registration routes (no authentication required)
-router.post('/register', registerRider);
+router.post('/register', signupOpen('rider'), registerRider);
 router.post('/register/upload-document', upload.single('document'), uploadRiderRegistrationDocument);
 router.post('/register/finalize', finalizeRiderRegistration);
 

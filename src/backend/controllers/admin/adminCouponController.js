@@ -62,6 +62,15 @@ const buildCouponPayload = (body, userId, existing = {}) => {
   if (body.minOrderValue === null) payload.minOrderValue = 0;
   if (body.maxDiscount === null) payload.maxDiscount = undefined;
   if (body.usageLimit === null) payload.usageLimit = undefined;
+  const perUserLimit = toNumberOrUndefined(body.perUserLimit);
+  if (perUserLimit !== undefined) payload.perUserLimit = perUserLimit;
+  if (body.perUserLimit === null) payload.perUserLimit = undefined;
+  if (Array.isArray(body.activeDays)) {
+    const days = [...new Set(body.activeDays.map(Number))].filter((day) => day >= 0 && day <= 6);
+    // All seven is the same as no rule.
+    payload.activeDays = days.length === 7 ? [] : days;
+  }
+  if (body.firstOrderOnly !== undefined) payload.firstOrderOnly = Boolean(body.firstOrderOnly);
   if (body.isActive !== undefined) payload.isActive = body.isActive;
   if (applicableRestaurants !== undefined) {
     payload.applicableRestaurants = applicableRestaurants || [];
@@ -199,6 +208,21 @@ export const searchCouponRecipients = async (req, res) => {
   }
 };
 
+/** Coupons for one audience, reading older ones the way couponAudience does. */
+const audienceClause = (audience) => {
+  const picked = {
+    $or: [
+      { 'assignedUsers.0': { $exists: true } },
+      { isGlobal: false, 'applicableRestaurants.0': { $exists: true } },
+    ],
+  };
+  if (audience === 'others') return { $or: [{ audience: 'others' }, { audience: null, ...picked }] };
+  if (['everyone', 'all'].includes(audience)) {
+    return { $or: [{ audience: 'all' }, { audience: null, $nor: [picked] }] };
+  }
+  return { audience };
+};
+
 // GET /api/admin/coupons
 export const getCoupons = async (req, res) => {
   try {
@@ -209,28 +233,32 @@ export const getCoupons = async (req, res) => {
       search,
     } = req.query;
 
-    const query = {};
+    const and = [];
 
     if (search) {
       const text = { $regex: literal(String(search)), $options: 'i' };
-      query.$or = [{ code: text }, { name: text }];
+      and.push({ $or: [{ code: text }, { name: text }] });
     }
 
-    if (status === 'active') {
-      query.isActive = true;
-      query.endDate = { $gte: new Date() };
-    } else if (status === 'expired') {
-      query.endDate = { $lt: new Date() };
-    } else if (status === 'inactive') {
-      query.isActive = false;
-    }
+    // The same order the console decides in: not started, over, then on or off.
+    const now = new Date();
+    const running = { startDate: { $not: { $gt: now } }, endDate: { $gte: now } };
+    if (status === 'scheduled') and.push({ startDate: { $gt: now } });
+    else if (status === 'expired') and.push({ endDate: { $lt: now } });
+    else if (status === 'active') and.push({ ...running, isActive: true });
+    else if (status === 'inactive') and.push({ ...running, isActive: false });
+
+    if (req.query.discountType) and.push({ type: normaliseCouponType(req.query.discountType) });
+    if (req.query.applicableFor) and.push(audienceClause(req.query.applicableFor));
+
+    const query = and.length ? { $and: and } : {};
 
     const pageNumber = Number(page);
     const limitNumber = Number(limit);
     const total = await Coupon.countDocuments(query);
     const coupons = await Coupon.find(query)
       .select('-redemptionHistory')
-      .sort({ createdAt: -1 })
+      .sort({ createdAt: -1, _id: -1 })
       .skip((pageNumber - 1) * limitNumber)
       .limit(limitNumber)
       .lean();

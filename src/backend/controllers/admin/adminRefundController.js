@@ -6,6 +6,19 @@ import Wallet from '../../models/Wallet.js';
 import WalletTransaction from '../../models/WalletTransaction.js';
 import { refundPayment } from '../../services/refundGatewayService.js';
 import websocketService from '../../services/websocketService.js';
+import { escapeRegex } from '../../utils/escapeRegex.js';
+
+/** The console reads plain names; the model prefixes each with "refund". */
+const present = (refund) => ({
+  ...refund,
+  amount: refund.refundAmount,
+  status: refund.refundStatus,
+  reason: refund.refundReason,
+  method: refund.refundMethod,
+  processedAt: refund.processingDetails?.processedAt,
+  // Whether there is an online payment the money could go back to.
+  paidOnline: Boolean(refund.orderId?.razorpayPaymentId),
+});
 
 /**
  * GET /admin/refunds - List all refunds with filtering and pagination
@@ -58,10 +71,25 @@ export const getRefunds = async (req, res) => {
       if (Object.keys(dateFilter).length > 0) filter.createdAt = dateFilter;
     }
 
+    const search = String(req.query.search || '').trim().replace(/^#/, '');
+    if (search) {
+      const like = { $regex: escapeRegex(search), $options: 'i' };
+      const [orders, users] = await Promise.all([
+        Order.find({ orderNumber: like }).select('_id').limit(500).lean(),
+        User.find({ $or: [{ name: like }, { phone: like }, { email: like }] }).select('_id').limit(500).lean(),
+      ]);
+      filter.$or = [
+        { refundId: like },
+        { refundReason: like },
+        { orderId: { $in: orders.map((order) => order._id) } },
+        { userId: { $in: users.map((user) => user._id) } },
+      ];
+    }
+
     const [refunds, total] = await Promise.all([
       Refund.find(filter)
         .populate('userId', 'name email phone')
-        .populate('orderId', 'total status createdAt paymentMethod items')
+        .populate('orderId', 'orderNumber total status createdAt paymentMethod razorpayPaymentId items')
         .populate('adminActionLog.adminId', 'name email')
         .sort({ createdAt: -1 })
         .skip(skip)
@@ -77,7 +105,7 @@ export const getRefunds = async (req, res) => {
       page,
       totalPages: Math.ceil(total / limit),
       data: {
-        refunds,
+        refunds: refunds.map(present),
       },
     });
   } catch (error) {
@@ -103,11 +131,14 @@ export const getRefundById = async (req, res) => {
 
     const refund = await Refund.findById(id)
       .populate('userId', 'name email phone')
-      .populate('orderId', 'total status createdAt paymentMethod items deliveryAddress restaurantId')
-      .populate('orderId.restaurantId', 'name phone')
+      .populate({
+        path: 'orderId',
+        select: 'orderNumber total status createdAt paymentMethod razorpayPaymentId items deliveryAddress restaurantId',
+        populate: { path: 'restaurantId', select: 'name phone' },
+      })
       .populate('adminActionLog.adminId', 'name email')
       .populate('refundTimeline.updatedBy', 'name email')
-      .populate('evidence.uploadedBy', 'name email');
+      .lean();
 
     if (!refund) {
       return res.status(404).json({
@@ -119,7 +150,7 @@ export const getRefundById = async (req, res) => {
     res.status(200).json({
       status: 'success',
       data: {
-        refund,
+        refund: present(refund),
       },
     });
   } catch (error) {
@@ -307,6 +338,13 @@ export const approveRefund = async (req, res) => {
      * than claiming to have paid.
      */
     const order = await Order.findById(refund.orderId);
+    /*
+     * An order paid in cash has no payment to send back, so its refund could
+     * never be approved. The admin can choose the wallet for it instead.
+     */
+    if (['wallet', 'original_payment'].includes(req.body.refundMethod)) {
+      refund.refundMethod = req.body.refundMethod;
+    }
     const settleTo =
       refund.refundMethod === 'wallet' ? 'wallet' : 'original_payment';
 

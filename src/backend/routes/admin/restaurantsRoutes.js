@@ -34,6 +34,7 @@ import {
 } from '../../controllers/admin/adminRestaurantController.js';
 import {
   getCategories,
+  getCuisines,
   createCategory,
   updateCategory,
   deleteCategory,
@@ -82,6 +83,7 @@ router.get('/import-template', downloadRestaurantTemplate);
 router.post('/import', uploadSheet.single('file'), importRestaurants);
 
 router.get('/categories', getCategories);
+router.get('/cuisines', getCuisines);
 router.post('/categories', createCategory);
 router.patch('/categories/:categoryId', updateCategory);
 router.delete('/categories/:categoryId', deleteCategory);

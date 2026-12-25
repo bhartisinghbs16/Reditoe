@@ -1,27 +1,17 @@
 "use client";
 
 import * as React from "react";
-import { Layers, Plus } from "lucide-react";
+import { Layers } from "lucide-react";
 import { ResourceListPage } from "@/components/common/resource-page";
 import { StatCard, StatGrid } from "@/components/common/stat-card";
-import { IdentityCell, StackedCell } from "@/components/common/cells";
+import { IdentityCell } from "@/components/common/cells";
 import { StatusBadge } from "@/components/common/status-badge";
 import { FilterSelect, SearchField } from "@/components/common/filter-bar";
 import type { Column } from "@/components/common/data-table";
-import { Button } from "@/components/ui/button";
 import { useMenuItems, useRestaurants } from "@/lib/queries";
 import { useListState } from "@/lib/use-list-state";
-import { currency, number as formatNumber, percent } from "@/lib/format";
-import { refDoc } from "@/lib/types";
-import type { MenuItem, Restaurant } from "@/lib/types";
-
-/** Saving vs. the un-discounted price, when both are present. */
-function savingPercent(item: MenuItem) {
-  const price = item.price ?? 0;
-  const original = item.originalPrice ?? 0;
-  if (!original || original <= price) return null;
-  return ((original - price) / original) * 100;
-}
+import { currency, number as formatNumber } from "@/lib/format";
+import type { MenuItem } from "@/lib/types";
 
 export default function CombosPage() {
   const list = useListState({ restaurantId: "", type: "combo" });
@@ -54,7 +44,7 @@ export default function CombosPage() {
       id: "restaurant",
       header: "Restaurant",
       hideBelow: "md",
-      cell: (item) => refDoc<Restaurant>(item.restaurantId)?.name ?? "—",
+      cell: (item) => item.restaurant?.name || "—",
     },
     {
       id: "category",
@@ -66,34 +56,14 @@ export default function CombosPage() {
       id: "price",
       header: "Price",
       align: "right",
-      cell: (item) => (
-        <StackedCell
-          numeric
-          className="text-right"
-          primary={currency(item.price)}
-          secondary={
-            item.originalPrice && item.originalPrice > (item.price ?? 0)
-              ? currency(item.originalPrice)
-              : undefined
-          }
-        />
-      ),
+      cell: (item) => <span className="tabular-nums">{currency(item.price)}</span>,
     },
     {
-      id: "saving",
-      header: "Saving",
+      id: "addons",
+      header: "Add-ons",
       align: "right",
       hideBelow: "lg",
-      cell: (item) => {
-        const saving = savingPercent(item);
-        return saving === null ? (
-          <span className="text-muted-foreground">—</span>
-        ) : (
-          <span className="tabular-nums text-success-foreground">
-            {percent(saving, 0)}
-          </span>
-        );
-      },
+      cell: (item) => <span className="tabular-nums">{formatNumber(item.addons?.length ?? 0)}</span>,
     },
     {
       id: "availability",
@@ -108,47 +78,36 @@ export default function CombosPage() {
   ];
 
   const rows = items.data?.items ?? [];
-  const discounted = rows.filter((item) => savingPercent(item) !== null);
+  const available = rows.filter((item) => item.isAvailable !== false).length;
 
   return (
     <ResourceListPage
-      title="Combos & add-ons"
-      description="Bundled meals and paid extras offered alongside the main menu."
+      title="Combos"
+      description="Dishes with “combo” in their name, category or tags. Add one from the restaurant's own menu."
       breadcrumbs={[
         { label: "Dashboard", href: "/dashboard" },
         { label: "Menu", href: "/menu" },
-        { label: "Combos & add-ons" },
+        { label: "Combos" },
       ]}
-      /* "Add combo" had no handler and the API has no way to create one. */
       stats={
         <StatGrid columns={3}>
           <StatCard
-            label="Combos & add-ons"
+            label="Combos"
             value={formatNumber(items.data?.total)}
             icon={Layers}
             tone="indigo"
             loading={items.isPending}
           />
           <StatCard
-            label="Discounted (page)"
-            value={formatNumber(discounted.length)}
+            label="Can be ordered now (page)"
+            value={formatNumber(available)}
             icon={Layers}
             tone="emerald"
             loading={items.isPending}
           />
           <StatCard
-            label="Avg. saving (page)"
-            value={
-              discounted.length
-                ? percent(
-                    discounted.reduce(
-                      (sum, item) => sum + (savingPercent(item) ?? 0),
-                      0
-                    ) / discounted.length,
-                    0
-                  )
-                : "—"
-            }
+            label="Out of stock (page)"
+            value={formatNumber(rows.length - available)}
             icon={Layers}
             tone="violet"
             loading={items.isPending}
@@ -176,7 +135,7 @@ export default function CombosPage() {
       list={list}
       rowKey={(item) => item._id}
       emptyTitle="No combos yet"
-      emptyDescription="Bundle popular items together to raise average order value."
+      emptyDescription="Tag a dish “combo” on its restaurant's menu and it shows here."
     />
   );
 }

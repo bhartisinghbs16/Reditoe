@@ -43,12 +43,14 @@ export default function ProfilePage() {
     event.preventDefault();
     setSavingProfile(true);
     try {
-      const updated = await api.patch<{ user?: typeof user }>("/admin/auth/me", {
+      const updated = await api.put<{ user?: typeof user }>("/admin/auth/profile", {
         name: name.trim(),
+        // The server saves the whole profile, so it needs the email too.
+        email: user?.email,
         phone: phone.trim(),
       });
-      if (updated?.user) setUser(updated.user);
-      else if (user) setUser({ ...user, name: name.trim(), phone: phone.trim() });
+      // The answer leaves out what this admin may open, so keep that.
+      if (user) setUser({ ...user, name: name.trim(), phone: phone.trim(), ...updated?.user });
       toast.success("Profile updated");
     } catch (error) {
       toast.error(
@@ -61,8 +63,8 @@ export default function ProfilePage() {
 
   async function onChangePassword(event: React.FormEvent) {
     event.preventDefault();
-    if (newPassword.length < 8) {
-      toast.error("Use at least 8 characters.");
+    if (newPassword.length < 12) {
+      toast.error("Use at least 12 characters.");
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -72,7 +74,7 @@ export default function ProfilePage() {
 
     setSavingPassword(true);
     try {
-      await api.patch("/admin/auth/change-password", {
+      await api.post("/admin/auth/change-password", {
         currentPassword,
         newPassword,
       });
@@ -176,7 +178,7 @@ export default function ProfilePage() {
 
           <Panel
             title="Password"
-            description="Use at least 8 characters. You stay signed in on this device."
+            description="Use at least 12 characters, with a capital letter, a small letter, a number and a symbol. You stay signed in on this device."
           >
             <form onSubmit={onChangePassword} className="space-y-4">
               <div className="space-y-1.5">

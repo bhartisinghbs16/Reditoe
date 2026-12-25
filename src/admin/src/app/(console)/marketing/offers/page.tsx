@@ -9,7 +9,6 @@ import {
   CalendarClock,
   CircleCheck,
   Copy,
-  Download,
   Eye,
   IndianRupee,
   Megaphone,
@@ -18,7 +17,6 @@ import {
   Plus,
   Tag,
   Trash2,
-  Upload,
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -171,20 +169,8 @@ export default function OffersPage() {
 
   const rows = React.useMemo(() => coupons.data?.items ?? [], [coupons.data]);
 
-  // Status and audience aren't query params the API accepts, so they narrow
-  // the loaded page rather than pretending to filter the whole result set.
-  const visible = React.useMemo(() => {
-    const status = list.filters.status ?? "";
-    const audience = list.filters.applicableFor ?? "";
-    return rows.filter((coupon) => {
-      if (status && couponStatus(coupon) !== status) return false;
-      if (audience && audienceKey(coupon) !== audience) return false;
-      return true;
-    });
-  }, [rows, list.filters]);
-
   const selected =
-    visible.find((coupon) => coupon._id === selectedId) ?? visible[0] ?? null;
+    rows.find((coupon) => coupon._id === selectedId) ?? rows[0] ?? null;
 
   const countOf = (status: string) =>
     rows.filter((coupon) => couponStatus(coupon) === status).length;
@@ -379,7 +365,7 @@ export default function OffersPage() {
                 Copy code
               </DropdownMenuItem>
               <DropdownMenuItem asChild>
-                <Link href="/marketing/campaigns">
+                <Link href="/marketing/campaigns/new">
                   <Megaphone className="size-4" />
                   Use in a campaign
                 </Link>
@@ -489,7 +475,7 @@ export default function OffersPage() {
         <div>
           <DataTable
             columns={columns}
-            rows={visible}
+            rows={rows}
             rowKey={(coupon) => coupon._id}
             loading={coupons.isPending}
             error={coupons.error}

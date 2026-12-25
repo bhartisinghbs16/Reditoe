@@ -6,6 +6,7 @@ import Organization from '../../models/Organization.js';
 import User from '../../models/User.js';
 import Restaurant from '../../models/Restaurant.js';
 import { requireOrganizationAccess } from '../../middleware/rbac.js';
+import { escapeRegex } from '../../utils/escapeRegex.js';
 
 /**
  * Get all organizations
@@ -17,9 +18,9 @@ export const getOrganizations = async (req, res) => {
     let filter = {};
     if (search) {
       filter.$or = [
-        { name: { $regex: search, $options: 'i' } },
-        { slug: { $regex: search, $options: 'i' } },
-        { domain: { $regex: search, $options: 'i' } }
+        { name: { $regex: escapeRegex(search), $options: 'i' } },
+        { slug: { $regex: escapeRegex(search), $options: 'i' } },
+        { domain: { $regex: escapeRegex(search), $options: 'i' } }
       ];
     }
     if (isActive !== undefined) {
@@ -341,8 +342,8 @@ export const getOrganizationUsers = async (req, res) => {
     }
     if (search) {
       filter.$or = [
-        { name: { $regex: search, $options: 'i' } },
-        { email: { $regex: search, $options: 'i' } }
+        { name: { $regex: escapeRegex(search), $options: 'i' } },
+        { email: { $regex: escapeRegex(search), $options: 'i' } }
       ];
     }
     

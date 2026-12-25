@@ -1,4 +1,5 @@
 import StateGst from '../../models/StateGst.js';
+import { escapeRegex } from '../../utils/escapeRegex.js';
 
 /**
  * The platform's GST registrations, one per state.
@@ -124,7 +125,7 @@ export const deleteStateGst = async (req, res) => {
 export const gstForState = async (stateName) => {
   if (!stateName) return null;
   return StateGst.findOne({
-    stateName: new RegExp(`^${String(stateName).trim()}$`, 'i'),
+    stateName: new RegExp(`^${escapeRegex(String(stateName).trim())}$`, 'i'),
     isActive: true,
   }).lean();
 };

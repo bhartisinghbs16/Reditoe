@@ -178,10 +178,18 @@ export const getCustomerGroups = async (req, res) => {
       },
     ];
 
+    const search = String(req.query.search || '').trim().toLowerCase();
+    const { status } = req.query;
+    const visible = groups.filter(
+      (group) =>
+        (!search || `${group.name} ${group.description}`.toLowerCase().includes(search)) &&
+        (!['active', 'inactive'].includes(status) || group.isActive === (status === 'active'))
+    );
+
     return res.status(200).json({
       status: 'success',
-      data: { groups },
-      total: groups.length,
+      data: { groups: visible },
+      total: visible.length,
       page: 1,
       totalPages: 1,
     });

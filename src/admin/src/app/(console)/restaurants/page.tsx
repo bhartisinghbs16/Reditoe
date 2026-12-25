@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { ImportRestaurants } from "@/components/restaurants/import-restaurants";
+import { useMessagePerson } from "@/components/common/message-person";
 import { PageHeader } from "@/components/common/page-header";
 import { MetricCard, MiniMetricCard } from "@/components/dashboard/metric-card";
 import { DataTable, TablePagination, type Column } from "@/components/common/data-table";
@@ -66,6 +67,7 @@ import type { Customer, Restaurant } from "@/lib/types";
  */
 
 export default function RestaurantsPage() {
+  const messages = useMessagePerson();
   const router = useRouter();
   const list = useListState({ status: "", city: "", cuisine: "" });
   const restaurants = useRestaurants(list.params);
@@ -271,7 +273,7 @@ export default function RestaurantsPage() {
               </Link>
             </DropdownMenuItem>
             <DropdownMenuItem asChild>
-              <Link href={`/restaurants/kyc?restaurantId=${restaurant._id}`}>
+              <Link href={`/restaurants/${restaurant._id}/documents`}>
                 <FileText className="size-4" />
                 Documents
               </Link>
@@ -294,11 +296,11 @@ export default function RestaurantsPage() {
                 Performance
               </Link>
             </DropdownMenuItem>
-            <DropdownMenuItem asChild>
-              <Link href={`/support?restaurantId=${restaurant._id}`}>
-                <Send className="size-4" />
-                Send Message
-              </Link>
+            <DropdownMenuItem
+              onSelect={() => messages.message({ name: restaurant.name ?? "the restaurant", restaurantId: restaurant._id })}
+            >
+              <Send className="size-4" />
+              Send Message
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             {!restaurant.isApproved && (
@@ -340,6 +342,7 @@ export default function RestaurantsPage() {
 
   return (
     <>
+      {messages.dialog}
       <PageHeader
         title="Restaurants"
         description="Manage all restaurants, verify documents and track performance."

@@ -73,6 +73,17 @@ const campaignSchema = new mongoose.Schema({
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
     }],
+    /** Leaves out customers who have already used this coupon. */
+    excludeCouponCode: {
+      type: String,
+      trim: true,
+      uppercase: true,
+    },
+    /** Leaves out customers who have not opened the app for this many days. */
+    excludeInactiveDays: {
+      type: Number,
+      min: 1,
+    },
   },
 
   // Scheduling
@@ -232,85 +243,6 @@ campaignSchema.index({ 'targeting.cities': 1 });
 campaignSchema.index({ 'deliveryLogs.status': 1 });
 
 // Instance methods
-campaignSchema.methods.calculateTargetUsers = async function() {
-  const User = mongoose.model('User');
-  const Order = mongoose.model('Order');
-  
-  let query = { isActive: true };
-  
-  // Role targeting
-  if (this.targeting.userRoles && this.targeting.userRoles.length > 0) {
-    query.role = { $in: this.targeting.userRoles };
-  }
-  
-  // Geographic targeting
-  if (this.targeting.cities && this.targeting.cities.length > 0) {
-    query['address.city'] = { $in: this.targeting.cities };
-  }
-  
-  // Exclude specific users
-  if (this.targeting.excludeUsers && this.targeting.excludeUsers.length > 0) {
-    query._id = { $nin: this.targeting.excludeUsers };
-  }
-  
-  // Specific users override all other targeting
-  if (this.targeting.specificUsers && this.targeting.specificUsers.length > 0) {
-    query._id = { $in: this.targeting.specificUsers };
-  }
-  
-  const users = await User.find(query).select('_id');
-  return users;
-};
-
-campaignSchema.methods.sendNotification = async function() {
-  const User = mongoose.model('User');
-  const targetUsers = await this.calculateTargetUsers();
-  
-  this.metrics.targetCount = targetUsers.length;
-  
-  // Create delivery logs for each user
-  const deliveryLogs = targetUsers.map(user => ({
-    userId: user._id,
-    status: 'PENDING',
-    retryCount: 0,
-  }));
-  
-  this.deliveryLogs.push(...deliveryLogs);
-  await this.save();
-  
-  return targetUsers;
-};
-
-campaignSchema.methods.updateDeliveryStatus = async function(userId, status, metadata = {}) {
-  const log = this.deliveryLogs.find(log => 
-    log.userId.toString() === userId.toString()
-  );
-  
-  if (log) {
-    log.status = status;
-    
-    if (status === 'SENT') {
-      log.sentAt = new Date();
-      this.metrics.sentCount += 1;
-    } else if (status === 'DELIVERED') {
-      log.deliveredAt = new Date();
-      this.metrics.deliveredCount += 1;
-    } else if (status === 'OPENED') {
-      log.openedAt = new Date();
-      this.metrics.openCount += 1;
-    } else if (status === 'CLICKED') {
-      log.clickedAt = new Date();
-      this.metrics.clickCount += 1;
-    } else if (status === 'FAILED') {
-      log.errorMessage = metadata.errorMessage;
-      log.retryCount += 1;
-      this.metrics.failedCount += 1;
-    }
-    
-    await this.save();
-  }
-};
-
 campaignSchema.methods.getPerformanceMetrics = function() {
   const metrics = this.metrics;
   
@@ -326,14 +258,6 @@ campaignSchema.methods.getPerformanceMetrics = function() {
 };
 
 // Static methods
-campaignSchema.statics.findScheduledCampaigns = function() {
-  const now = new Date();
-  return this.find({
-    status: 'SCHEDULED',
-    'schedule.scheduledAt': { $lte: now },
-  });
-};
-
 campaignSchema.statics.findActiveCampaigns = function() {
   return this.find({
     status: 'ACTIVE',

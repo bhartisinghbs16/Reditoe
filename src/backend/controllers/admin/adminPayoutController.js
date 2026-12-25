@@ -6,6 +6,7 @@ import Payout from '../../models/Payout.js';
 import Order from '../../models/Order.js';
 import Restaurant from '../../models/Restaurant.js';
 import mongoose from 'mongoose';
+import { escapeRegex } from '../../utils/escapeRegex.js';
 
 function getCommissionPercent() {
   const raw = process.env.PLATFORM_COMMISSION_PERCENT;
@@ -31,11 +32,11 @@ export const getPayouts = async (req, res) => {
       filter.status = status;
     }
     if (search) {
-      const restaurants = await Restaurant.find({ name: { $regex: search, $options: 'i' } })
+      const restaurants = await Restaurant.find({ name: { $regex: escapeRegex(search), $options: 'i' } })
         .select('_id')
         .lean();
       filter.$or = [
-        { transactionId: { $regex: search, $options: 'i' } },
+        { transactionId: { $regex: escapeRegex(search), $options: 'i' } },
         { restaurantId: { $in: restaurants.map((r) => r._id) } },
       ];
     }

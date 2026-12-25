@@ -1,5 +1,6 @@
 import SupportTicket from '../../models/SupportTicket.js';
 import User from '../../models/User.js';
+import { escapeRegex } from '../../utils/escapeRegex.js';
 
 // GET /api/admin/user-support - Get all user support tickets
 export const getSupportTickets = async (req, res) => {
@@ -26,7 +27,8 @@ export const getSupportTickets = async (req, res) => {
     // Search functionality
     if (search) {
       filter.$or = [
-        { subject: { $regex: search, $options: 'i' } }
+        { subject: { $regex: escapeRegex(search), $options: 'i' } },
+        { ticketNumber: { $regex: escapeRegex(search), $options: 'i' } }
       ];
     }
 

@@ -5,6 +5,7 @@
 import EmailTemplate from '../../models/EmailTemplate.js';
 import EmailQueue from '../../models/EmailQueue.js';
 import emailService from '../../services/emailService.js';
+import { escapeRegex } from '../../utils/escapeRegex.js';
 
 /**
  * Get all email templates
@@ -18,9 +19,9 @@ export const getEmailTemplates = async (req, res) => {
     if (organizationId) filter.organizationId = organizationId;
     if (search) {
       filter.$or = [
-        { name: { $regex: search, $options: 'i' } },
-        { displayName: { $regex: search, $options: 'i' } },
-        { description: { $regex: search, $options: 'i' } }
+        { name: { $regex: escapeRegex(search), $options: 'i' } },
+        { displayName: { $regex: escapeRegex(search), $options: 'i' } },
+        { description: { $regex: escapeRegex(search), $options: 'i' } }
       ];
     }
     

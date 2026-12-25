@@ -16,11 +16,11 @@ import {
   Send,
   ShieldCheck,
   Star,
-  Trash2,
   UserRoundCheck,
   Wallet,
 } from "lucide-react";
 import { toast } from "sonner";
+import { useMessagePerson } from "@/components/common/message-person";
 import { PageHeader } from "@/components/common/page-header";
 import { MiniMetricCard } from "@/components/dashboard/metric-card";
 import { DataTable, TablePagination, type Column } from "@/components/common/data-table";
@@ -122,6 +122,7 @@ export default function PartnersPage() {
   const riders = useRiders(list.params);
   const setBlocked = useSetRiderBlocked();
   const updateKyc = useUpdateRiderKyc();
+  const messages = useMessagePerson();
   const [selected, setSelected] = React.useState<string[]>([]);
 
   const rows = React.useMemo(() => riders.data?.items ?? [], [riders.data]);
@@ -134,19 +135,6 @@ export default function PartnersPage() {
       toast.error(error instanceof Error ? error.message : "Action failed");
     }
   }
-
-  // Duty and rating aren't query params the API supports, so they narrow the
-  // loaded page rather than pretending to filter the whole result set.
-  const visible = React.useMemo(() => {
-    const duty = list.filters.duty ?? "";
-    const rating = Number(list.filters.rating ?? "") || 0;
-    return rows.filter((rider) => {
-      if (duty === "on" && !rider.isOnline) return false;
-      if (duty === "off" && rider.isOnline) return false;
-      if (rating && (rider.currentRating ?? rider.rating ?? 0) < rating) return false;
-      return true;
-    });
-  }, [rows, list.filters]);
 
   const active = rows.filter(
     (rider) => (rider.status ?? "active") === "active" && rider.isBlocked !== true
@@ -310,11 +298,11 @@ export default function PartnersPage() {
                   Payout &amp; earnings
                 </Link>
               </DropdownMenuItem>
-              <DropdownMenuItem asChild>
-                <Link href={`/support?riderId=${rider._id}`}>
-                  <Send className="size-4" />
-                  Send Message
-                </Link>
+              <DropdownMenuItem
+                onSelect={() => messages.message({ name: rider.name ?? "the partner", userId: rider._id })}
+              >
+                <Send className="size-4" />
+                Send Message
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               {rider.kycStatus !== "approved" && (
@@ -358,6 +346,7 @@ export default function PartnersPage() {
 
   return (
     <>
+      {messages.dialog}
       <PageHeader
         title="Delivery Partners"
         description="Manage and monitor all delivery partners."
@@ -426,7 +415,7 @@ export default function PartnersPage() {
       <div className="mt-3">
         <DataTable
           columns={columns}
-          rows={visible}
+          rows={rows}
           rowKey={(rider) => rider._id}
           loading={riders.isPending}
           error={riders.error}

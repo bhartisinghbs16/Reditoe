@@ -7,6 +7,7 @@ import VendorKYC from '../models/VendorKYC.js';
 import Restaurant from '../models/Restaurant.js';
 import User from '../models/User.js';
 import FileUpload from '../models/FileUpload.js';
+import { escapeRegex } from '../utils/escapeRegex.js';
 
 /**
  * Get all KYC applications - GET /api/admin/kyc/applications
@@ -23,11 +24,11 @@ export const getKycApplications = async (req, res) => {
     
     if (search) {
       query.$or = [
-        { 'personalInfo.firstName': { $regex: search, $options: 'i' } },
-        { 'personalInfo.lastName': { $regex: search, $options: 'i' } },
-        { 'businessInfo.businessName': { $regex: search, $options: 'i' } },
-        { 'personalInfo.email': { $regex: search, $options: 'i' } },
-        { 'personalInfo.phone': { $regex: search, $options: 'i' } },
+        { 'personalInfo.firstName': { $regex: escapeRegex(search), $options: 'i' } },
+        { 'personalInfo.lastName': { $regex: escapeRegex(search), $options: 'i' } },
+        { 'businessInfo.businessName': { $regex: escapeRegex(search), $options: 'i' } },
+        { 'personalInfo.email': { $regex: escapeRegex(search), $options: 'i' } },
+        { 'personalInfo.phone': { $regex: escapeRegex(search), $options: 'i' } },
       ];
     }
     

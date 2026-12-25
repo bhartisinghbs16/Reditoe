@@ -6,6 +6,7 @@
 import User from '../../models/User.js';
 import { signChallenge } from './adminTwoFactorController.js';
 import { signToken } from '../../utils/jwt.js';
+import { logActivity } from '../../middleware/activityLogger.js';
 import { adminPasswordProblem } from '../../utils/passwordPolicy.js';
 import multer from 'multer';
 import cloudStorageService from '../../services/cloudStorageService.js';
@@ -73,6 +74,7 @@ export const adminLogin = async (req, res) => {
     }
 
     const token = signToken(user._id);
+    void logActivity({ userId: user._id, actionType: 'admin_login', description: 'Signed in', req });
     const userResponse = {
       id: user._id,
       name: user.name,

@@ -15,7 +15,6 @@ import {
   Send,
   ShoppingBag,
   Star,
-  Trash2,
   UtensilsCrossed,
   Wallet,
 } from "lucide-react";
@@ -34,6 +33,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { useMessagePerson } from "@/components/common/message-person";
 import { StatusBadge } from "@/components/common/status-badge";
 import {
   Field,
@@ -62,6 +62,7 @@ import {
   number as formatNumber,
   phone as formatPhone,
   shortId,
+  titleCase,
 } from "@/lib/format";
 import { refDoc } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -310,6 +311,7 @@ function Overview({ restaurant }: { restaurant: Restaurant }) {
   const approve = useApproveRestaurant();
   const verifyVendor = useVerifyVendorContact(restaurant._id);
   const resendVendor = useResendVendorVerification(restaurant._id);
+  const messages = useMessagePerson();
   const [vendorOtp, setVendorOtp] = React.useState({ email: "", phone: "" });
   const updateStatus = useUpdateRestaurantStatus();
   const saveRadius = useUpdateRestaurantRadius();
@@ -393,11 +395,11 @@ function Overview({ restaurant }: { restaurant: Restaurant }) {
                   Payouts
                 </Link>
               </DropdownMenuItem>
-              <DropdownMenuItem asChild>
-                <Link href={`/support?restaurantId=${restaurant._id}`}>
-                  <Send className="size-4" />
-                  Send Message
-                </Link>
+              <DropdownMenuItem
+                onSelect={() => messages.message({ name: restaurant.name ?? "the restaurant", restaurantId: restaurant._id })}
+              >
+                <Send className="size-4" />
+                Send Message
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem
@@ -765,13 +767,27 @@ function Overview({ restaurant }: { restaurant: Restaurant }) {
           </Panel>
 
           <Panel title="Business Hours">
-            <p className="text-[0.8125rem] text-muted-foreground">
-              Opening hours aren&apos;t stored against a restaurant yet. The kitchen
-              currently reports itself as{" "}
-              <span className="font-medium text-foreground">
-                {restaurant.isOpen ? "open" : "closed"}
-              </span>
-              .
+            {(restaurant.workingHours?.length ?? 0) > 0 ? (
+              <dl className="space-y-1.5 text-[0.8125rem]">
+                {restaurant.workingHours!.map((entry) => (
+                  <div key={entry.day} className="flex items-start justify-between gap-3">
+                    <dt className="text-muted-foreground">{titleCase(entry.day)}</dt>
+                    <dd className="text-right font-medium tabular-nums">
+                      {entry.closed || !entry.slots?.length
+                        ? "Closed"
+                        : entry.slots
+                            .map((slot) => `${slot.opensAt} to ${slot.closesAt}`)
+                            .join(", ")}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            ) : (
+              <p className="text-[0.8125rem]">{restaurant.openingHours || "Not set by the restaurant."}</p>
+            )}
+            <p className="mt-2 text-[0.75rem] text-muted-foreground">
+              Right now the kitchen is {restaurant.isOpen ? "open" : "closed"}. The restaurant sets
+              its hours in the vendor app.
             </p>
           </Panel>
 
@@ -812,6 +828,7 @@ function Overview({ restaurant }: { restaurant: Restaurant }) {
           </Panel>
         </div>
       </div>
+      {messages.dialog}
     </RestaurantShell>
   );
 }

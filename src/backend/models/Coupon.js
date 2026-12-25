@@ -141,6 +141,17 @@ const couponSchema = new mongoose.Schema({
     trim: true,
   }],
 
+  /** Days it works, in Indian time: 0 Sunday to 6 Saturday. Empty: every day. */
+  activeDays: {
+    type: [{ type: Number, min: 0, max: 6 }],
+    default: [],
+  },
+  /** Only for a customer who has not ordered before. */
+  firstOrderOnly: {
+    type: Boolean,
+    default: false,
+  },
+
   // Status and visibility
   isActive: {
     type: Boolean,

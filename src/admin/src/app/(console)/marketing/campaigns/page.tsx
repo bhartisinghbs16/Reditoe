@@ -4,84 +4,64 @@ import * as React from "react";
 import Link from "next/link";
 import {
   Award,
-  BarChart3,
+  BellRing,
   CalendarClock,
   CircleCheck,
   Eye,
   Image as ImageIcon,
-  Lightbulb,
+  MailOpen,
   Megaphone,
   MoreVertical,
-  MousePointerClick,
-  Pencil,
   Plus,
-  Send,
-  Target,
-  Trash2,
-  TrendingUp,
   UsersRound,
 } from "lucide-react";
-import { PageHeader } from "@/components/common/page-header";
-import { MiniMetricCard } from "@/components/dashboard/metric-card";
-import { Panel, PanelLink } from "@/components/common/panel";
-import { DonutChart } from "@/components/charts/charts";
+import { ConfirmDialog, type ConfirmRequest } from "@/components/common/confirm-dialog";
 import { DataTable, TablePagination, type Column } from "@/components/common/data-table";
-import { StatusBadge } from "@/components/common/status-badge";
 import { FilterBar, FilterSelect, SearchField } from "@/components/common/filter-bar";
+import { PageHeader } from "@/components/common/page-header";
+import { Panel } from "@/components/common/panel";
+import { StatusBadge } from "@/components/common/status-badge";
+import { DonutChart } from "@/components/charts/charts";
+import { MiniMetricCard } from "@/components/dashboard/metric-card";
+import { CampaignMenuItems } from "@/components/marketing/campaign-actions";
 import { Button } from "@/components/ui/button";
-import { Progress } from "@/components/ui/progress";
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { toast } from "sonner";
-import type { CampaignDraft } from "@/lib/queries";
-import { useCreateCampaign, useCampaigns, useDeleteCampaign } from "@/lib/queries";
+import { Progress } from "@/components/ui/progress";
+import { useCampaigns } from "@/lib/queries";
 import { useListState } from "@/lib/use-list-state";
-import { CreateDialog } from "@/components/common/create-dialog";
 import {
-  currency,
-  date as formatDate,
-  number as formatNumber,
-  percent,
-  titleCase,
-} from "@/lib/format";
+  CHANNEL_LABELS,
+  campaignView,
+  channelLabel,
+  openRate,
+  type CampaignView,
+} from "@/lib/campaigns";
+import { dateTime, number as formatNumber, percent, titleCase } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { campaignView, type CampaignView } from "@/lib/campaigns";
 
 /**
- * Campaigns, built to the client's reference screen: six headline figures, a
- * filter row, the campaign table with engagement meters, and a right rail
- * carrying the status donut, the top performers and the quick actions.
- *
- * The reference's Reach and Engagement map onto impressions and clicks, which
- * is what a campaign record actually holds.
+ * Campaigns: what has gone out, what is waiting, and how many customers each
+ * one reached and got to open the app.
  */
 
 const STATUS_OPTIONS = [
-  { value: "active", label: "Active" },
-  { value: "scheduled", label: "Scheduled" },
-  { value: "completed", label: "Completed" },
-  { value: "paused", label: "Paused" },
   { value: "draft", label: "Draft" },
+  { value: "scheduled", label: "Scheduled" },
+  { value: "active", label: "Sending" },
+  { value: "paused", label: "Paused" },
+  { value: "completed", label: "Sent" },
+  { value: "cancelled", label: "Cancelled" },
 ];
 
-/**
- * The API filters on the delivery channel, which is what it stores as a
- * campaign's type. Offering purposes here sent values the API has no rows for,
- * so every choice returned nothing.
- */
-const TYPE_OPTIONS = [
-  { value: "PUSH_NOTIFICATION", label: "Push notification" },
-  { value: "EMAIL", label: "Email" },
-  { value: "BANNER", label: "In-app banner" },
-  { value: "MULTI_CHANNEL", label: "Multi-channel" },
-];
+const statusLabel = (status: string) =>
+  STATUS_OPTIONS.find((entry) => entry.value === status)?.label ?? titleCase(status);
 
-/** Rotates the campaign tile through the reference's banner colours. */
+const TYPE_OPTIONS = Object.entries(CHANNEL_LABELS).map(([value, label]) => ({ value, label }));
+
 const TILE_TINTS = [
   "bg-rose-50 text-rose-600",
   "bg-amber-50 text-amber-600",
@@ -91,69 +71,36 @@ const TILE_TINTS = [
   "bg-orange-50 text-orange-600",
 ];
 
-/** Medals on the top-three ranking, as the reference draws them. */
+/** Medals on the top-three ranking. */
 const MEDALS = ["text-amber-500", "text-slate-400", "text-orange-700"];
 
-function engagementRate(campaign: CampaignView) {
-  const reach = campaign.impressions ?? 0;
-  if (!reach) return null;
-  return ((campaign.clicks ?? 0) / reach) * 100;
-}
-
 export default function CampaignsPage() {
-  const list = useListState({ status: "", type: "", objective: "" });
+  const list = useListState({ status: "", type: "" });
   const campaigns = useCampaigns(list.params);
-  const deleteCampaign = useDeleteCampaign();
-  const createCampaign = useCreateCampaign();
-  const [creating, setCreating] = React.useState(false);
+  const [confirm, setConfirm] = React.useState<ConfirmRequest | null>(null);
 
   const rows = React.useMemo(
     () => (campaigns.data?.items ?? []).map(campaignView),
     [campaigns.data]
   );
 
-  // Audience isn't a query parameter the API accepts, so it narrows the loaded
-  // page; status and type still go to the API.
-  const visible = React.useMemo(() => {
-    const audience = list.filters.objective ?? "";
-    if (!audience) return rows;
-    return rows.filter((campaign) => campaign.objective === audience);
-  }, [rows, list.filters.objective]);
+  const countOf = (status: string) => rows.filter((row) => row.status === status).length;
+  const reached = rows.reduce((sum, row) => sum + row.reached, 0);
+  const opened = rows.reduce((sum, row) => sum + row.opened, 0);
 
-  const countOf = (status: string) =>
-    rows.filter((campaign) => (campaign.status ?? "draft") === status).length;
-  const reach = rows.reduce((sum, campaign) => sum + (campaign.impressions ?? 0), 0);
-  const engagement = rows.reduce((sum, campaign) => sum + (campaign.clicks ?? 0), 0);
+  const statusMix = STATUS_OPTIONS.map(({ value, label }) => ({ label, value: countOf(value) }))
+    .filter((slice) => slice.value > 0)
+    .sort((a, b) => b.value - a.value);
 
-  const audienceOptions = React.useMemo(() => {
-    const values = [...new Set(rows.map((c) => c.objective).filter(Boolean))];
-    return values.sort().map((value) => ({ value: value!, label: value! }));
-  }, [rows]);
-
-  const statusMix = React.useMemo(() => {
-    const totals = new Map<string, number>();
-    for (const campaign of rows) {
-      const label = titleCase(campaign.status ?? "draft");
-      totals.set(label, (totals.get(label) ?? 0) + 1);
-    }
-    return [...totals.entries()]
-      .map(([label, value]) => ({ label, value }))
-      .sort((a, b) => b.value - a.value);
-  }, [rows]);
-
-  const topPerformers = React.useMemo(
-    () =>
-      [...rows]
-        .filter((campaign) => (campaign.impressions ?? 0) > 0)
-        .sort((a, b) => (engagementRate(b) ?? 0) - (engagementRate(a) ?? 0))
-        .slice(0, 3),
-    [rows]
-  );
+  const topPerformers = [...rows]
+    .filter((row) => row.reached > 0)
+    .sort((a, b) => (openRate(b) ?? 0) - (openRate(a) ?? 0))
+    .slice(0, 3);
 
   const columns: Column<CampaignView>[] = [
     {
       id: "campaign",
-      header: "Campaign Details",
+      header: "Campaign",
       cell: (campaign, index) => (
         <div className="flex min-w-0 items-center gap-2.5">
           <span
@@ -164,12 +111,10 @@ export default function CampaignsPage() {
           >
             <Megaphone className="size-4" />
           </span>
-          <div className="min-w-0">
+          <div className="max-w-56 min-w-0">
             <div className="truncate font-medium">{campaign.name ?? "Untitled"}</div>
             <div className="truncate text-xs text-muted-foreground">
-              {campaign.budget !== undefined
-                ? `Budget ${currency(campaign.budget)}`
-                : "No budget set"}
+              {campaign.title ?? "No message yet"}
             </div>
           </div>
         </div>
@@ -177,45 +122,47 @@ export default function CampaignsPage() {
     },
     {
       id: "type",
-      header: "Type",
+      header: "Sent as",
       hideBelow: "lg",
       cell: (campaign) => (
-        <StatusBadge tone="info" dot={false} label={titleCase(campaign.type)} />
+        <StatusBadge tone="info" dot={false} label={channelLabel(campaign.type)} />
       ),
     },
     {
       id: "audience",
-      header: "Target Audience",
+      header: "Goes to",
       hideBelow: "xl",
-      cell: (campaign) => campaign.objective ?? "—",
+      className: "max-w-52 whitespace-normal",
+      cell: (campaign) => <span className="text-xs">{campaign.audience}</span>,
     },
     {
       id: "reach",
-      header: "Reach",
+      header: "Reached",
       align: "right",
       cell: (campaign) => (
-        <span className="tabular-nums">{formatNumber(campaign.impressions ?? 0)}</span>
+        <span className="tabular-nums">
+          {campaign.people > 0
+            ? `${formatNumber(campaign.reached)} of ${formatNumber(campaign.people)}`
+            : "—"}
+        </span>
       ),
     },
     {
-      id: "engagement",
-      header: "Engagement",
+      id: "opened",
+      header: "Opened",
       hideBelow: "lg",
       cell: (campaign) => {
-        const rate = engagementRate(campaign);
+        const rate = openRate(campaign);
+        if (rate === null) return "—";
         return (
           <div className="min-w-[6.5rem]">
             <div className="flex items-baseline justify-between gap-2 text-xs">
-              <span className="font-medium tabular-nums">
-                {rate === null ? "—" : percent(rate)}
-              </span>
+              <span className="font-medium tabular-nums">{percent(rate)}</span>
               <span className="text-muted-foreground tabular-nums">
-                {formatNumber(campaign.clicks ?? 0)}
+                {formatNumber(campaign.opened)}
               </span>
             </div>
-            {rate !== null && (
-              <Progress value={Math.min(rate, 100)} className="mt-1 h-1.5" />
-            )}
+            <Progress value={rate} className="mt-1 h-1.5" />
           </div>
         );
       },
@@ -223,60 +170,41 @@ export default function CampaignsPage() {
     {
       id: "status",
       header: "Status",
-      cell: (campaign) => <StatusBadge status={campaign.status ?? "draft"} />,
+      cell: (campaign) => (
+        <StatusBadge status={campaign.status} label={statusLabel(campaign.status)} />
+      ),
     },
     {
-      id: "duration",
-      header: "Duration",
+      id: "when",
+      header: "When",
       hideBelow: "xl",
       cell: (campaign) => (
-        <div className="min-w-0 text-xs">
-          <div>{formatDate(campaign.startDate)}</div>
-          <div className="text-muted-foreground">to {formatDate(campaign.endDate)}</div>
-        </div>
+        <span className="text-xs">
+          {campaign.sendAt ? dateTime(campaign.sendAt) : "Not sent yet"}
+        </span>
       ),
     },
     {
       id: "actions",
       header: "Action",
       align: "right",
-      cell: (row) => (
+      cell: (campaign) => (
         <div className="flex items-center justify-end gap-1.5">
-          <Button asChild variant="outline" size="icon-sm" aria-label="View campaign">
-            <Link href={`/marketing/campaigns/${row._id}`}>
+          <Button asChild variant="outline" size="icon-sm">
+            <Link href={`/marketing/campaigns/${campaign._id}`} aria-label="View campaign">
               <Eye className="size-3.5" />
             </Link>
           </Button>
-          <Button asChild variant="outline" size="icon-sm" aria-label="Campaign analytics">
-            <Link href="/analytics">
-              <TrendingUp className="size-3.5" />
-            </Link>
-          </Button>
+          {/* A campaign still going out has "Pause" and "Cancel" here; it can
+              only be deleted once it has stopped. */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" size="icon-sm" aria-label="Campaign actions">
                 <MoreVertical className="size-4" />
               </Button>
             </DropdownMenuTrigger>
-            {/* "Edit campaign" and "Duplicate" used to sit above the delete
-                entry with no handlers and no endpoints behind them. */}
             <DropdownMenuContent align="end">
-              <DropdownMenuItem
-                variant="destructive"
-                onSelect={() => {
-                  deleteCampaign
-                    .mutateAsync({ id: row._id })
-                    .then(() => toast.success("Campaign deleted"))
-                    .catch((error: unknown) =>
-                      toast.error(
-                        error instanceof Error ? error.message : "Couldn't delete it"
-                      )
-                    );
-                }}
-              >
-                <Trash2 className="size-4" />
-                Delete campaign
-              </DropdownMenuItem>
+              <CampaignMenuItems campaign={campaign} ask={setConfirm} />
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -288,20 +216,19 @@ export default function CampaignsPage() {
     <>
       <PageHeader
         title="Campaigns"
-        description="Create, manage and track all marketing campaigns."
-        breadcrumbs={[
-          { label: "Dashboard", href: "/dashboard" },
-          { label: "Campaigns" },
-        ]}
+        description="Push notifications and emails sent to a chosen group of customers."
+        breadcrumbs={[{ label: "Dashboard", href: "/dashboard" }, { label: "Campaigns" }]}
         actions={
-          <Button size="lg" onClick={() => setCreating(true)}>
-            <Plus className="size-4" />
-            Create Campaign
+          <Button asChild size="lg">
+            <Link href="/marketing/campaigns/new">
+              <Plus className="size-4" />
+              Create Campaign
+            </Link>
           </Button>
         }
       />
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
         <MiniMetricCard
           label="Total Campaigns"
           value={formatNumber(campaigns.data?.total)}
@@ -310,47 +237,40 @@ export default function CampaignsPage() {
           tone="purple"
         />
         <MiniMetricCard
-          label="Active Campaigns"
-          value={formatNumber(countOf("active"))}
-          hint="Currently running"
-          icon={CircleCheck}
-          tone="green"
-        />
-        <MiniMetricCard
           label="Scheduled"
           value={formatNumber(countOf("scheduled"))}
-          hint="Upcoming"
+          hint="Waiting for their time, on this page"
           icon={CalendarClock}
           tone="amber"
         />
         <MiniMetricCard
-          label="Completed"
+          label="Sent"
           value={formatNumber(countOf("completed"))}
-          hint="Finished"
-          icon={Target}
-          tone="blue"
+          hint="Finished, on this page"
+          icon={CircleCheck}
+          tone="green"
         />
         <MiniMetricCard
-          label="Total Reach"
-          value={formatNumber(reach)}
-          hint="Impressions on this page"
+          label="Reached"
+          value={formatNumber(reached)}
+          hint="Customers, on this page"
           icon={UsersRound}
           tone="blue"
         />
         <MiniMetricCard
-          label="Total Engagement"
-          value={formatNumber(engagement)}
-          hint="Clicks on this page"
-          icon={MousePointerClick}
+          label="Opened"
+          value={formatNumber(opened)}
+          hint="In the app, on this page"
+          icon={MailOpen}
           tone="green"
         />
       </div>
 
       <div className="mt-3 grid items-start gap-3 xl:grid-cols-[3fr_1fr]">
-        <div>
+        <div className="min-w-0">
           <DataTable
             columns={columns}
-            rows={visible}
+            rows={rows}
             rowKey={(campaign) => campaign._id}
             loading={campaigns.isPending}
             error={campaigns.error}
@@ -368,15 +288,8 @@ export default function CampaignsPage() {
                   value={list.filters.type ?? ""}
                   onChange={(value) => list.setFilter("type", value)}
                   options={TYPE_OPTIONS}
-                  placeholder="Campaign Type"
+                  placeholder="Sent as"
                   allLabel="All Types"
-                />
-                <FilterSelect
-                  value={list.filters.objective ?? ""}
-                  onChange={(value) => list.setFilter("objective", value)}
-                  options={audienceOptions}
-                  placeholder="Target Audience"
-                  allLabel="All Audiences"
                 />
                 <FilterSelect
                   value={list.filters.status ?? ""}
@@ -402,11 +315,9 @@ export default function CampaignsPage() {
         </div>
 
         <div className="flex flex-col gap-3">
-          <Panel title="Campaign Overview">
+          <Panel title="By status">
             {rows.length === 0 ? (
-              <p className="text-[0.8125rem] text-muted-foreground">
-                No campaigns loaded.
-              </p>
+              <p className="text-[0.8125rem] text-muted-foreground">No campaigns loaded.</p>
             ) : (
               <DonutChart
                 slices={statusMix}
@@ -417,31 +328,28 @@ export default function CampaignsPage() {
             )}
           </Panel>
 
-          <Panel
-            title="Top Performing Campaigns"
-            description="By engagement rate on this page."
-            action={<PanelLink href="/analytics">View All</PanelLink>}
-          >
+          <Panel title="Most opened" description="By share of customers who opened it, on this page.">
             {topPerformers.length === 0 ? (
               <p className="text-[0.8125rem] text-muted-foreground">
-                No campaign has reach recorded yet.
+                No campaign has reached anyone yet.
               </p>
             ) : (
               <ol className="space-y-3">
                 {topPerformers.map((campaign, index) => (
                   <li key={campaign._id} className="flex items-start gap-2.5">
                     <Award className={cn("mt-0.5 size-4 shrink-0", MEDALS[index])} />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-[0.8125rem] font-medium">
+                    <Link
+                      href={`/marketing/campaigns/${campaign._id}`}
+                      className="min-w-0 flex-1 hover:underline"
+                    >
+                      <span className="block truncate text-[0.8125rem] font-medium">
                         {campaign.name ?? "Untitled"}
-                      </p>
-                      <p className="text-[0.6875rem] text-muted-foreground">
-                        Reach {formatNumber(campaign.impressions ?? 0)}
-                      </p>
-                      <p className="text-[0.6875rem] text-muted-foreground">
-                        Engagement {percent(engagementRate(campaign) ?? 0)}
-                      </p>
-                    </div>
+                      </span>
+                      <span className="block text-[0.6875rem] text-muted-foreground">
+                        {percent(openRate(campaign) ?? 0)} of {formatNumber(campaign.reached)} opened
+                        it
+                      </span>
+                    </Link>
                   </li>
                 ))}
               </ol>
@@ -451,14 +359,12 @@ export default function CampaignsPage() {
           <Panel title="Quick Actions" bodyClassName="p-0">
             <ul>
               {[
-                { icon: Plus, label: "Create Campaign", href: "/marketing/campaigns" },
                 {
-                  icon: Send,
+                  icon: BellRing,
                   label: "Send Push Notification",
-                  href: "/marketing/notifications",
+                  href: "/marketing/notifications/new",
                 },
                 { icon: ImageIcon, label: "Manage Banners", href: "/marketing/banners" },
-                { icon: BarChart3, label: "View Campaign Analytics", href: "/analytics" },
               ].map(({ icon: Icon, label, href }) => (
                 <li key={label}>
                   <Link
@@ -472,72 +378,10 @@ export default function CampaignsPage() {
               ))}
             </ul>
           </Panel>
-
-          <div className="rounded-xl bg-accent p-3.5">
-            <p className="flex items-center gap-2 text-[0.8125rem] font-semibold text-accent-foreground">
-              <Lightbulb className="size-4" />
-              Campaign Tips
-            </p>
-            <ul className="mt-2 space-y-1.5">
-              {[
-                "Use attractive banners for more engagement.",
-                "Target the right audience for better results.",
-                "Track performance and optimise regularly.",
-              ].map((tip) => (
-                <li
-                  key={tip}
-                  className="flex items-start gap-2 text-[0.75rem] text-accent-foreground"
-                >
-                  <span aria-hidden className="mt-1.5 size-1 shrink-0 rounded-full bg-current" />
-                  <span className="min-w-0 flex-1">{tip}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
         </div>
       </div>
 
-      <CreateDialog
-        open={creating}
-        onOpenChange={setCreating}
-        title="Create campaign"
-        description="Created paused. Activate it from the list when you are ready to send."
-        initial={{ campaignType: "PUSH_NOTIFICATION" }}
-        fields={[
-          { name: "name", label: "Campaign name", required: true, placeholder: "Weekend biryani push" },
-          {
-            name: "campaignType",
-            label: "Channel",
-            type: "select",
-            required: true,
-            options: [
-              { value: "PUSH_NOTIFICATION", label: "Push notification" },
-              { value: "EMAIL", label: "Email" },
-              { value: "SMS", label: "SMS" },
-              { value: "IN_APP", label: "In-app" },
-              { value: "BANNER", label: "Banner" },
-            ],
-          },
-          { name: "description", label: "Description", type: "textarea", placeholder: "What this campaign is for." },
-          { name: "title", label: "Message title", required: true, placeholder: "Hungry this weekend?" },
-          {
-            name: "message",
-            label: "Message",
-            type: "textarea",
-            required: true,
-            placeholder: "Flat 20% off every biryani until Sunday.",
-          },
-        ]}
-        onSubmit={(values) =>
-          createCampaign.mutateAsync({
-            name: values.name,
-            campaignType: values.campaignType as CampaignDraft["campaignType"],
-            description: values.description || undefined,
-            // Push and email are refused without both of these.
-            content: { title: values.title, message: values.message },
-          })
-        }
-      />
+      <ConfirmDialog request={confirm} onClose={() => setConfirm(null)} />
     </>
   );
 }

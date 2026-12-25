@@ -94,7 +94,13 @@ const ORDER_COLUMNS: ExportColumn<Order>[] = [
 
 export default function OrdersPage() {
   const router = useRouter();
-  const list = useListState({ status: "", paymentMethod: "", restaurantId: "", state: "", city: "" });
+  const list = useListState({ status: "", paymentMethod: "", restaurantId: "", state: "", city: "", userId: "" });
+  const { setFilter } = list;
+  // "View All Orders" on a customer opens this page for that customer only.
+  React.useEffect(() => {
+    const customer = new URLSearchParams(window.location.search).get("customer");
+    if (customer) setFilter("userId", customer);
+  }, [setFilter]);
   const orders = useOrders(list.params);
   const analytics = useDashboardAnalytics();
   const restaurants = useRestaurants({ page: 1, limit: 100 });
@@ -377,6 +383,15 @@ export default function OrdersPage() {
           emptyTitle="No orders match these filters"
           emptyDescription="Try widening the date range or clearing a filter."
           toolbar={
+            <>
+            {list.filters.userId && (
+              <div className="flex items-center gap-2 border-b border-border px-3 py-2 text-[0.8125rem]">
+                Showing one customer&apos;s orders only.
+                <Button size="sm" variant="outline" onClick={() => list.setFilter("userId", "")}>
+                  Show all orders
+                </Button>
+              </div>
+            )}
             <FilterBar onReset={list.reset}>
               <SearchField
                 value={list.search}
@@ -411,6 +426,7 @@ export default function OrdersPage() {
                 onCity={(value) => list.setFilter("city", value)}
               />
             </FilterBar>
+            </>
           }
         />
 

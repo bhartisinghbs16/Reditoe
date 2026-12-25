@@ -14,7 +14,9 @@
  * it for one restaurant and silently leave the rest behind.
  */
 import Category from '../../models/Category.js';
+import FoodItem from '../../models/FoodItem.js';
 import Restaurant from '../../models/Restaurant.js';
+import { escapeRegex } from '../../utils/escapeRegex.js';
 
 const DEFAULT_LIMIT = 25;
 
@@ -39,7 +41,7 @@ export const getCategories = async (req, res) => {
 
     const match = {};
     if (search) {
-      match.name = { $regex: String(search).trim(), $options: 'i' };
+      match.name = { $regex: escapeRegex(String(search).trim()), $options: 'i' };
     }
 
     const grouped = await Category.aggregate([
@@ -112,6 +114,63 @@ export const getCategories = async (req, res) => {
       status: 'error',
       message: 'Failed to fetch categories',
       error: error.message,
+    });
+  }
+};
+
+/**
+ * GET /api/admin/restaurants/cuisines
+ *
+ * Every cuisine in use, with how many restaurants and dishes carry it. A
+ * cuisine is not a record of its own: it exists while something is tagged
+ * with it, so there is nothing here to add or delete.
+ */
+export const getCuisines = async (req, res) => {
+  try {
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(500, Math.max(1, Number(req.query.limit) || DEFAULT_LIMIT));
+    const search = String(req.query.search || '').trim().toLowerCase();
+
+    const [restaurants, dishes] = await Promise.all([
+      Restaurant.aggregate([
+        { $unwind: '$categories' },
+        { $group: { _id: '$categories', count: { $sum: 1 } } },
+      ]),
+      FoodItem.aggregate([
+        { $match: { cuisine: { $nin: ['', null] } } },
+        { $group: { _id: '$cuisine', count: { $sum: 1 } } },
+      ]),
+    ]);
+
+    const byName = new Map();
+    const add = (rows, field) => {
+      for (const row of rows) {
+        const name = String(row._id || '').trim();
+        if (!name) continue;
+        const key = name.toLowerCase();
+        const entry = byName.get(key) ?? { _id: key, name, restaurantCount: 0, itemCount: 0, isActive: true };
+        entry[field] += row.count;
+        byName.set(key, entry);
+      }
+    };
+    add(restaurants, 'restaurantCount');
+    add(dishes, 'itemCount');
+
+    const visible = [...byName.values()]
+      .filter((entry) => !search || entry.name.toLowerCase().includes(search))
+      .sort((a, b) => a.name.localeCompare(b.name));
+
+    return res.status(200).json({
+      status: 'success',
+      data: { cuisines: visible.slice((page - 1) * limit, page * limit) },
+      total: visible.length,
+      page,
+      totalPages: Math.max(1, Math.ceil(visible.length / limit)),
+    });
+  } catch (error) {
+    return res.status(500).json({
+      status: 'error',
+      message: error.message || 'Failed to fetch cuisines',
     });
   }
 };

@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
+import { useMessagePerson } from "@/components/common/message-person";
 import { PageHeader } from "@/components/common/page-header";
 import { OrderRouteMap } from "@/components/orders/order-route-map";
 import { OrderConversation } from "@/components/orders/order-conversation";
@@ -335,6 +336,7 @@ function OrderDetail({ order }: { order: Order }) {
   const [notes, setNotes] = React.useState(order.adminNotes ?? "");
   const [addingNote, setAddingNote] = React.useState(false);
   const [nextStatus, setNextStatus] = React.useState("");
+  const messages = useMessagePerson();
 
   const reference = order.orderNumber;
   const terminal = order.status === "Delivered" || order.status === "Cancelled";
@@ -371,6 +373,7 @@ function OrderDetail({ order }: { order: Order }) {
 
   return (
     <>
+      {messages.dialog}
       <PageHeader
         title={`Order Details - ${reference}`}
         badge={
@@ -794,11 +797,14 @@ function OrderDetail({ order }: { order: Order }) {
                       Call
                     </a>
                   </Button>
-                  <Button asChild variant="outline" size="sm" className="flex-1">
-                    <Link href={`/support?rider=${rider._id}`}>
-                      <MessageSquare className="size-3.5" />
-                      Chat
-                    </Link>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="flex-1"
+                    onClick={() => messages.message({ name: rider.name ?? "the partner", userId: rider._id })}
+                  >
+                    <MessageSquare className="size-3.5" />
+                    Message
                   </Button>
                 </div>
                 <div className="mt-2">
@@ -879,7 +885,13 @@ function OrderDetail({ order }: { order: Order }) {
                 <SelectValue placeholder="Advance to…" />
               </SelectTrigger>
               <SelectContent>
-                {ORDER_STATUS_OPTIONS.map((option) => (
+                {ORDER_STATUS_OPTIONS.filter(
+                  (option) =>
+                    option.value !== order.status &&
+                    // Cancelling has its own button, which asks first.
+                    option.value !== "Cancelled" &&
+                    (order.nextStatuses?.includes(option.value) ?? true)
+                ).map((option) => (
                   <SelectItem key={option.value} value={option.value}>
                     {option.label}
                   </SelectItem>
@@ -889,12 +901,13 @@ function OrderDetail({ order }: { order: Order }) {
             <Button
               size="sm"
               disabled={!nextStatus || terminal || updateStatus.isPending}
-              onClick={() =>
-                run(
+              onClick={async () => {
+                await run(
                   () => updateStatus.mutateAsync({ id: order._id, status: nextStatus }),
                   "Status updated"
-                )
-              }
+                );
+                setNextStatus("");
+              }}
             >
               Update Status
             </Button>

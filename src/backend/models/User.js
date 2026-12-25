@@ -738,6 +738,16 @@ const userSchema = new mongoose.Schema({
     trim: true,
     uppercase: true,
   },
+  /**
+   * What staff have written down about a customer. Left out of every read
+   * unless asked for by name, so it can never reach the customer's own app.
+   */
+  adminNotes: {
+    type: String,
+    trim: true,
+    maxlength: 2000,
+    select: false,
+  },
   referredBy: {
     type: String,
     trim: true,

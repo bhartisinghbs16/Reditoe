@@ -12,6 +12,7 @@ import { generateCSVReport } from '../../utils/csvGenerator.js';
 import { generateExcelReport } from '../../utils/excelGenerator.js';
 import { generatePDFReport } from '../../utils/pdfReportGenerator.js';
 import fs from 'fs';
+import { escapeRegex } from '../../utils/escapeRegex.js';
 
 // Generate comprehensive report
 export const generateReport = async (req, res) => {
@@ -166,9 +167,9 @@ export const getReports = async (req, res) => {
     // Search functionality
     if (search) {
       query.$or = [
-        { name: { $regex: search, $options: 'i' } },
-        { description: { $regex: search, $options: 'i' } },
-        { type: { $regex: search, $options: 'i' } }
+        { name: { $regex: escapeRegex(search), $options: 'i' } },
+        { description: { $regex: escapeRegex(search), $options: 'i' } },
+        { type: { $regex: escapeRegex(search), $options: 'i' } }
       ];
     }
     
