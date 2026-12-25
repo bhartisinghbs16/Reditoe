@@ -23,6 +23,9 @@ const getVendorAndRestaurant = async (vendorId) => {
   return { vendor, restaurant };
 };
 
+/** Rupees are stored as decimals, so sums can be out by less than a paisa. */
+const PAISA = 0.005;
+
 /**
  * What a vendor may take out right now, and what it is worked out from.
  */
@@ -78,6 +81,12 @@ export const withdrawalBalance = async (vendorId) => {
   );
 
   return { withdrawable, confirmedEarnings, alreadyWithdrawn, pendingWithdrawals };
+};
+
+/** True when what has been asked for and paid out is more than was earned. */
+const isOverdrawn = async (vendorId) => {
+  const { confirmedEarnings, alreadyWithdrawn, pendingWithdrawals } = await withdrawalBalance(vendorId);
+  return alreadyWithdrawn + pendingWithdrawals > confirmedEarnings + PAISA;
 };
 
 export const getVendorWithdrawalSummary = async (req, res) => {
@@ -255,6 +264,16 @@ export const createVendorWithdrawalRequest = async (req, res) => {
       });
     }
 
+    const { withdrawable } = await withdrawalBalance(vendorId);
+    if (amount > withdrawable + PAISA) {
+      return res.status(400).json({
+        status: 'error',
+        message: withdrawable > 0
+          ? `You can withdraw up to ₹${Number(withdrawable.toFixed(2))} right now`
+          : 'You have no settled earnings to withdraw yet',
+      });
+    }
+
     // Create withdrawal record
     const withdrawalId = `WD-${Date.now()}-${Math.random()
       .toString(36).substr(2, 6).toUpperCase()}`;
@@ -273,6 +292,16 @@ export const createVendorWithdrawalRequest = async (req, res) => {
       },
       status: 'pending',
     });
+
+    // Two requests sent at the same moment both pass the check above. Now that
+    // this one is on record, count again before any money moves.
+    if (await isOverdrawn(vendorId)) {
+      await VendorWithdrawal.deleteOne({ _id: withdrawal._id });
+      return res.status(400).json({
+        status: 'error',
+        message: 'Another withdrawal is already being handled. Please check your list and try again.',
+      });
+    }
 
     // Process Razorpay Payout immediately
     try {
@@ -340,6 +369,7 @@ export const getVendorWithdrawals = async (req, res) => {
 };
 
 export const processVendorPayout = async (req, res) => {
+  let claimed = null;
   try {
     const vendorId = req.user?.id || req.user?._id;
     const { withdrawalId } = req.body;
@@ -383,6 +413,29 @@ export const processVendorPayout = async (req, res) => {
       });
     }
 
+    if (await isOverdrawn(vendorId)) {
+      return res.status(400).json({
+        success: false,
+        message: 'This is more than your settled earnings. Please contact support.',
+      });
+    }
+
+    /*
+     * Razorpay often answers "queued", which leaves the withdrawal approved
+     * with the payout's id on it. Asking again then paid it a second time, so
+     * it is claimed in one step and only while it has no payout.
+     */
+    claimed = await VendorWithdrawal.findOneAndUpdate(
+      { _id: withdrawal._id, status: 'approved', transactionReference: { $in: [null, ''] } },
+      { $set: { transactionReference: 'sending' } }
+    );
+    if (!claimed) {
+      return res.status(400).json({
+        success: false,
+        message: 'This withdrawal has already been sent to the bank',
+      });
+    }
+
     // Create Razorpay contact
     const contact = await createRazorpayContact(vendor);
 
@@ -399,6 +452,9 @@ export const processVendorPayout = async (req, res) => {
       vendorId: vendorId.toString(),
       withdrawalId: withdrawal._id.toString(),
     });
+
+    // The money is on its way, so nothing below may let it be sent again.
+    claimed = null;
 
     // Update withdrawal status
     withdrawal.status =
@@ -419,6 +475,12 @@ export const processVendorPayout = async (req, res) => {
     });
   } catch (error) {
     console.error('Razorpay payout error:', error);
+    if (claimed) {
+      await VendorWithdrawal.updateOne(
+        { _id: claimed._id, transactionReference: 'sending' },
+        { $unset: { transactionReference: 1 } }
+      ).catch(() => {});
+    }
     return res.status(500).json({
       success: false,
       message: error.message || 'Payout processing failed',
