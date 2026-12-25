@@ -16,6 +16,7 @@ import {
 import { ScreenHeader, HeaderAction } from "@/components/screen-header";
 import { RestaurantCard } from "@/components/cards";
 import { BillLines } from "@/components/bill";
+import { CancelOrder } from "@/components/cancel-order";
 import { RiderAvatar } from "@/components/rider-avatar";
 import { LiveMap, distanceKm, type Coordinate } from "@/components/live-map";
 import { api, type RiderInfo } from "@/lib/api";
@@ -326,6 +327,8 @@ function TrackOrder({ order }: { order: PlacedOrder }) {
             </Txt>
           </View>
         </Card>
+
+        <CancelOrder order={order} status={liveStatus} className="mx-4 mt-3" />
 
         {/* The rider's other deliveries, when there are any */}
         {track.batch && (

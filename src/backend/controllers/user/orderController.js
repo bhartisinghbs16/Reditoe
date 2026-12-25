@@ -1273,6 +1273,14 @@ export const getMyOrders = async (req, res) => {
   }
 };
 
+/** Why an order that is no longer waiting cannot be cancelled, for the customer to read. */
+const tooLateToCancel = (status) =>
+  status === 'Cancelled'
+    ? 'This order is already cancelled.'
+    : ['Delivered', 'Refunded'].includes(status)
+      ? 'This order is already finished, so it cannot be cancelled.'
+      : 'The restaurant has already accepted this order, so it can no longer be cancelled.';
+
 export const cancelOrder = async (req, res) => {
   try {
     const { orderId } = req.params;
@@ -1309,7 +1317,7 @@ export const cancelOrder = async (req, res) => {
     if (!cancellableStatuses.includes(order.status)) {
       return res.status(400).json({
         success: false,
-        message: `Order cannot be cancelled in ${order.status} status`,
+        message: tooLateToCancel(order.status),
       });
     }
 
@@ -1324,8 +1332,14 @@ export const cancelOrder = async (req, res) => {
      */
     const wasPaid = order.paymentStatus === 'paid';
 
-    const updatedOrder = await Order.findByIdAndUpdate(
-      orderId,
+    /*
+     * Only if it is still as it was read a moment ago. The restaurant can
+     * accept, a payment can land, or a second tap can arrive in between; one
+     * of them wins, and everything below (wallet, refund, notifications) runs
+     * for that one alone.
+     */
+    const updatedOrder = await Order.findOneAndUpdate(
+      { _id: order._id, status: order.status, paymentStatus: order.paymentStatus },
       {
         // Always 'Cancelled'. This used to take whatever status the request
         // named, so a customer could move their own order to 'Delivered'.
@@ -1343,6 +1357,16 @@ export const cancelOrder = async (req, res) => {
       },
       { new: true }
     );
+
+    if (!updatedOrder) {
+      const now = await Order.findById(order._id).select('status').lean();
+      return res.status(409).json({
+        success: false,
+        message: cancellableStatuses.includes(now?.status)
+          ? 'Your order was just updated. Please try again.'
+          : tooLateToCancel(now?.status),
+      });
+    }
 
     await announceCancelled(updatedOrder);
     // An order still waiting for its payment was never shown to the restaurant.

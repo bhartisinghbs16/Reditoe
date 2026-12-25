@@ -699,6 +699,26 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, []);
   const [wallet, setWallet] = useState<StoreValue["wallet"]>(null);
   const [walletTransactions, setWalletTransactions] = useState<StoreValue["walletTransactions"]>([]);
+  const showWallet = useCallback((res: Awaited<ReturnType<typeof api.wallet>>) => {
+    setWallet({
+      balance: res.data.wallet.balance,
+      minTransfer: res.data.wallet.minTransfer,
+      heldAmount: res.data.wallet.heldAmount ?? 0,
+      spendable:
+        res.data.wallet.spendable ?? res.data.wallet.balance,
+      userBalance: res.data.wallet.userBalance ?? res.data.wallet.balance,
+      adminBalance: res.data.wallet.adminBalance ?? 0,
+      adminCredits: res.data.wallet.adminCredits ?? [],
+    });
+    setWalletTransactions(
+      res.data.transactions.map((txn) => ({
+        id: txn.id,
+        title: txn.title,
+        amount: txn.amount,
+        at: txn.at,
+      }))
+    );
+  }, []);
   const [membershipInfo, setMembershipInfo] = useState<StoreValue["membershipInfo"]>(null);
   const [savedAddresses, setSavedAddresses] = useState<StoreValue["savedAddresses"]>([]);
 
@@ -1248,26 +1268,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       settle(api.me(), (user) => setAuthUser(toAuthUser(user))),
       // Again with the session, so coupons issued to this customer are listed.
       settle(api.coupons(), setCouponList),
-      settle(api.wallet(), (res) => {
-        setWallet({
-          balance: res.data.wallet.balance,
-          minTransfer: res.data.wallet.minTransfer,
-          heldAmount: res.data.wallet.heldAmount ?? 0,
-          spendable:
-            res.data.wallet.spendable ?? res.data.wallet.balance,
-          userBalance: res.data.wallet.userBalance ?? res.data.wallet.balance,
-          adminBalance: res.data.wallet.adminBalance ?? 0,
-          adminCredits: res.data.wallet.adminCredits ?? [],
-        });
-        setWalletTransactions(
-          res.data.transactions.map((txn) => ({
-            id: txn.id,
-            title: txn.title,
-            amount: txn.amount,
-            at: txn.at,
-          }))
-        );
-      }),
+      settle(api.wallet(), showWallet),
       settle(api.membership(), (res) => setMembershipInfo(res.data.membership)),
       settle(api.addresses(), setSavedAddresses),
       settle(api.myRefunds(), (res) => {
@@ -1937,7 +1938,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           : o
       )
     );
-  }, []);
+    // Reditoe Money it used is already back.
+    api.wallet().then(showWallet).catch(() => {});
+  }, [showWallet]);
 
   /** Accept a deferred order once its payment has gone through. */
   const commitPlacedOrder = useCallback<StoreValue["commitPlacedOrder"]>((order) => {

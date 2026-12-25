@@ -1071,6 +1071,9 @@ export const updateOrderStatus = async (req, res) => {
 
       // Update status
       order.status = status;
+      // Saved only if it is still where it was read: the customer may cancel
+      // in the same moment, and accepting must not bring that order back.
+      order.$where = { status: currentStatus };
 
       if (status === 'Cancelled') {
         const reason = String(req.body.reason || '').trim().slice(0, 200);
@@ -1104,7 +1107,20 @@ export const updateOrderStatus = async (req, res) => {
     }
 
     // Save the order
-    await order.save();
+    try {
+      await order.save();
+    } catch (err) {
+      if (!['DocumentNotFoundError', 'VersionError'].includes(err?.name)) throw err;
+      const now = await Order.findById(order._id).select('status').lean();
+      return res.status(409).json({
+        status: 'error',
+        message:
+          now?.status === 'Cancelled'
+            ? 'The customer has just cancelled this order.'
+            : 'This order was just updated. Please refresh and try again.',
+        currentStatus: now?.status,
+      });
+    }
     await closeOrderCommunicationIfNeeded(order._id);
 
     // A paid order the restaurant turns away is owed back. Raised for the

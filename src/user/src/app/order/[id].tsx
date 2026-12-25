@@ -20,6 +20,7 @@ import { photoUri } from "@/lib/images";
 import { accents, categoryTint } from "@/lib/theme";
 import { currency, currencyExact, date, time } from "@/lib/format";
 import { BillLines } from "@/components/bill";
+import { CancelOrder } from "@/components/cancel-order";
 import { addressTypeStyle } from "@/lib/data";
 import { RiderAvatar } from "@/components/rider-avatar";
 import { LiveMap, type Coordinate } from "@/components/live-map";
@@ -87,7 +88,7 @@ export default function OrderDetailScreen() {
  */
 function OrderDetail({ order, justPlaced }: { order: PlacedOrder; justPlaced: boolean }) {
   const router = useRouter();
-  const { addLine, addresses, cancelOrder, dishById, restaurantById } = useStore();
+  const { addLine, addresses, dishById, restaurantById } = useStore();
 
   /**
    * The live picture, on this screen rather than one tap away.
@@ -209,42 +210,6 @@ function OrderDetail({ order, justPlaced }: { order: PlacedOrder; justPlaced: bo
   };
   const cancelled = order.status === "Cancelled" || order.status === "Refunded";
   const live = !delivered && !cancelled;
-
-  /* Cancelling: only while the kitchen has not accepted. The server decides
-     (`canCancel`) and enforces it again when the request arrives. */
-  const [cancelling, setCancelling] = React.useState(false);
-  const canCancelNow =
-    order.canCancel ??
-    ["Waiting for Confirmation", "Payment Pending"].includes(order.status);
-  const paidOnline = order.paymentMethod !== "" && order.paymentMethod.toLowerCase() !== "cod";
-
-  const confirmCancel = () =>
-    Alert.alert(
-      "Cancel this order?",
-      paidOnline
-        ? "The restaurant hasn't accepted it yet. A refund will be raised for what you paid."
-        : "The restaurant hasn't accepted it yet. This can't be undone.",
-      [
-        { text: "Keep order", style: "cancel" },
-        {
-          text: "Cancel order",
-          style: "destructive",
-          onPress: async () => {
-            setCancelling(true);
-            try {
-              await cancelOrder(order.id, "Cancelled by customer");
-            } catch (error) {
-              Alert.alert(
-                "Couldn't cancel",
-                error instanceof Error ? error.message : "Please try again."
-              );
-            } finally {
-              setCancelling(false);
-            }
-          },
-        },
-      ]
-    );
 
   const stageIndex = delivered
     ? STAGES.length - 1
@@ -391,22 +356,7 @@ function OrderDetail({ order, justPlaced }: { order: PlacedOrder; justPlaced: bo
           )}
         </Card>
 
-        {canCancelNow && !cancelled && (
-          <Pressable
-            onPress={confirmCancel}
-            disabled={cancelling}
-            className="mx-4 mt-3 h-12 flex-row items-center justify-center gap-2 rounded-tile border border-bad active:opacity-70"
-          >
-            {cancelling ? (
-              <ActivityIndicator size="small" color={colors.bad.default} />
-            ) : (
-              <Ionicons name="close-circle-outline" size={18} color={colors.bad.default} />
-            )}
-            <Txt weight="bold" tone="bad">
-              {cancelling ? "Cancelling…" : "Cancel Order"}
-            </Txt>
-          </Pressable>
-        )}
+        <CancelOrder order={order} className="mx-4 mt-3" />
 
         {/* Restaurant: who is cooking it, where, and a way to ring them. */}
         <Card className="mx-4 mt-4 flex-row items-center gap-3 p-3">

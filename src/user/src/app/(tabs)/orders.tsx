@@ -12,6 +12,7 @@ import {
   Txt,
   colors,
 } from "@/components/ui";
+import { CancelOrder } from "@/components/cancel-order";
 import { HeaderIcon } from "@/components/screen-header";
 import { Photo } from "@/components/photo";
 import { photoUri } from "@/lib/images";
@@ -148,6 +149,8 @@ function OrderCard({ order, index }: { order: PlacedOrder; index: number }) {
           </Pressable>
         )}
       </View>
+
+      <CancelOrder order={order} compact className="mx-3 mb-3" />
     </Card>
   );
 }
