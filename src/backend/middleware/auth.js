@@ -15,7 +15,7 @@ export const optionalProtect = async (req, res, next) => {
     const header = req.headers.authorization || '';
     if (!header.startsWith('Bearer ')) return next();
     const decoded = jwt.verify(header.split(' ')[1], JWT_SECRET_FINAL);
-    if (decoded?.use === '2fa-challenge') return next();
+    if (decoded?.use) return next();
     const user = await User.findById(decoded.id).select('_id role deletedAt isBlocked');
     if (user && !user.deletedAt && !user.isBlocked) req.user = user;
   } catch {
@@ -49,13 +49,13 @@ export const protect = async (req, res, next) => {
     /**
      * A half-finished sign-in is not a session.
      *
-     * The token handed out after the password step carries `use:
-     * '2fa-challenge'` and is only good for exchanging for a real session at
-     * /2fa/verify. Without this check it verifies like any other token and
+     * The tokens handed out after the password step carry a `use` claim
+     * ('2fa-challenge' or '2fa-setup') and are only good for finishing the
+     * sign-in. Without this check it verifies like any other token and
      * opens the console on the password alone, which is the exact thing the
      * second step exists to prevent.
      */
-    if (decoded?.use === '2fa-challenge') {
+    if (decoded?.use) {
       return res.status(401).json({
         status: 'error',
         message: 'Finish signing in with your authenticator code.',

@@ -21,7 +21,8 @@ import {
   startTwoFactorSetup,
   enableTwoFactor,
   verifyTwoFactor,
-  disableTwoFactor,
+  startFirstSetup,
+  confirmFirstSetup,
   twoFactorStatus,
 } from '../../controllers/admin/adminTwoFactorController.js';
 
@@ -32,11 +33,13 @@ const router = express.Router();
 /*
  * The API-wide limiter skips nothing under /admin, but a sign-in deserves a
  * tighter one of its own: ten wrong passwords or codes from one address in
- * fifteen minutes is a person mistyping, anything beyond is guessing.
+ * fifteen minutes is a person mistyping, anything beyond is guessing. Only
+ * the wrong ones count, so an office sharing one address is not held up.
  */
-const adminSignInLimit = rateLimit({
+export const adminSignInLimit = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 10,
+  skipSuccessfulRequests: true,
   standardHeaders: true,
   legacyHeaders: false,
   message: { status: 'error', success: false, message: 'Too many attempts. Please wait a few minutes and try again.' },
@@ -65,6 +68,9 @@ publicRouter.post('/reset-password', adminRecoveryLimit, adminResetPassword);
  * caller has no session yet - that is the entire point of it.
  */
 publicRouter.post('/2fa/verify', adminSignInLimit, verifyTwoFactor);
+// Setting it up for the first time, which happens during sign-in too.
+publicRouter.post('/2fa/first-setup', adminSignInLimit, startFirstSetup);
+publicRouter.post('/2fa/first-setup/confirm', adminSignInLimit, confirmFirstSetup);
 
 // ----- Protected routes (admin only) -----
 const protectedRouter = express.Router();
@@ -78,7 +84,6 @@ protectedRouter.post('/change-password', adminChangePassword);
 protectedRouter.get('/2fa', twoFactorStatus);
 protectedRouter.post('/2fa/setup', startTwoFactorSetup);
 protectedRouter.post('/2fa/enable', enableTwoFactor);
-protectedRouter.post('/2fa/disable', disableTwoFactor);
 
 // Mount public and protected routers
 router.use('/', publicRouter);

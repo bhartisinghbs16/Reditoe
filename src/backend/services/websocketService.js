@@ -62,6 +62,8 @@ class WebSocketService {
         console.log('[WS] connect-attempt - Token received for authentication');
 
         const decoded = verifyToken(token);
+        // A half-finished admin sign-in is not a session.
+        if (decoded?.use) return next(new Error('Invalid authentication token'));
         console.log(`[WS] auth-success - Token verified for user ID: ${decoded.id}`);
         
         const user = await User.findById(decoded.id).select('-password');

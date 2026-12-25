@@ -8,7 +8,7 @@ import { adminProtect } from '../../middleware/adminAuth.js';
 import { requireSection as can } from '../../middleware/rbac.js';
 import { listDeletionRequests } from '../../controllers/accountDeletionController.js';
 import { recordAdminActivity } from '../../middleware/activityLogger.js';
-import authRoutes from './authRoutes.js';
+import authRoutes, { adminSignInLimit } from './authRoutes.js';
 import { getIntegrationStatus } from '../../controllers/admin/adminIntegrationsController.js';
 import { getKnownLocations } from '../../controllers/admin/adminLocationsController.js';
 import dashboardRoutes from './dashboardRoutes.js';
@@ -58,7 +58,7 @@ const router = express.Router();
 
 // Direct admin login route for compatibility - mount first
 import { adminLogin } from '../../controllers/admin/adminAuthController.js';
-router.post('/login', adminLogin);
+router.post('/login', adminSignInLimit, adminLogin);
 
 // Public routes (no auth required) - mount first
 router.use('/auth', authRoutes);

@@ -4,9 +4,7 @@
  * Does NOT modify existing /auth routes or authController.
  */
 import User from '../../models/User.js';
-import { signChallenge } from './adminTwoFactorController.js';
-import { signToken } from '../../utils/jwt.js';
-import { logActivity } from '../../middleware/activityLogger.js';
+import { signChallenge, signSetupChallenge } from './adminTwoFactorController.js';
 import { adminPasswordProblem } from '../../utils/passwordPolicy.js';
 import multer from 'multer';
 import cloudStorageService from '../../services/cloudStorageService.js';
@@ -58,6 +56,14 @@ export const adminLogin = async (req, res) => {
       });
     }
 
+    // "Deactivated - cannot sign in", as the Users & Roles page puts it.
+    if (user.isBlocked) {
+      return res.status(403).json({
+        status: 'error',
+        message: 'This account has been deactivated. Please contact the administrator.',
+      });
+    }
+
     /**
      * With two-step sign-in on, the password buys a challenge and nothing
      * else. No session token is issued until a code from the admin's
@@ -73,22 +79,12 @@ export const adminLogin = async (req, res) => {
       });
     }
 
-    const token = signToken(user._id);
-    void logActivity({ userId: user._id, actionType: 'admin_login', description: 'Signed in', req });
-    const userResponse = {
-      id: user._id,
-      name: user.name,
-      email: user.email,
-      phone: user.phone,
-      role: user.role,
-    };
-
-    res.status(200).json({
+    // Not set up yet: it is set up now, before the console opens.
+    return res.status(200).json({
       status: 'success',
-      token,
-      data: {
-        user: userResponse,
-      },
+      requiresTwoFactorSetup: true,
+      challenge: signSetupChallenge(user._id),
+      message: 'Set up two-step sign-in to continue.',
     });
   } catch (error) {
     res.status(400).json({

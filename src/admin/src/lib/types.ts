@@ -726,6 +726,7 @@ export interface AdminUser extends Timestamped {
   role?: string;
   rbacRole?: Role | null;
   isBlocked?: boolean;
+  twoFactor?: { enabled?: boolean };
 }
 
 export interface ActivityLog extends Timestamped {

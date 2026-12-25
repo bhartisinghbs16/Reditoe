@@ -272,10 +272,13 @@ export function useTwoFactorStatus() {
   });
 }
 
-/** Produces a secret and its QR code. Switches nothing on by itself. */
+/**
+ * Produces a secret and its QR code. Changes nothing by itself. The password
+ * is needed when a phone is already set up.
+ */
 export function useStartTwoFactorSetup() {
-  return useInvalidating<void, { qr: string; secret: string }>(
-    () => api.post<{ qr: string; secret: string }>("/admin/auth/2fa/setup"),
+  return useInvalidating<{ password?: string }, { qr: string; secret: string }>(
+    (body) => api.post<{ qr: string; secret: string }>("/admin/auth/2fa/setup", body),
     ["2fa"]
   );
 }
@@ -288,11 +291,11 @@ export function useEnableTwoFactor() {
   );
 }
 
-/** Switches it off. The password is asked for again. */
-export function useDisableTwoFactor() {
-  return useInvalidating<{ password: string }, unknown>(
-    ({ password }) => api.post("/admin/auth/2fa/disable", { password }),
-    ["2fa"]
+/** For another admin who lost their phone: they set up a new one at sign-in. */
+export function useResetAdminTwoFactor() {
+  return useInvalidating<{ id: string }, unknown>(
+    ({ id }) => api.post(`/admin/rbac/users/${id}/reset-2fa`),
+    ["admin-users"]
   );
 }
 

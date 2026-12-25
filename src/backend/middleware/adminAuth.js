@@ -47,13 +47,13 @@ export const adminProtect = async (req, res, next) => {
     /**
      * A half-finished sign-in is not a session.
      *
-     * The token handed out after the password step carries `use:
-     * '2fa-challenge'` and is only good for exchanging for a real session at
-     * /2fa/verify. Without this check it verifies like any other token and
+     * The tokens handed out after the password step carry a `use` claim
+     * ('2fa-challenge' or '2fa-setup') and are only good for finishing the
+     * sign-in. Without this check it verifies like any other token and
      * opens the console on the password alone, which is the exact thing the
      * second step exists to prevent.
      */
-    if (decoded?.use === '2fa-challenge') {
+    if (decoded?.use) {
       return res.status(401).json({
         status: 'error',
         message: 'Finish signing in with your authenticator code.',
@@ -69,6 +69,14 @@ export const adminProtect = async (req, res, next) => {
       return res.status(401).json({
         status: 'error',
         message: 'The user belonging to this token does not exist.',
+      });
+    }
+
+    // Deactivated in Users & Roles: sessions already open stop as well.
+    if (currentUser.isBlocked) {
+      return res.status(401).json({
+        status: 'error',
+        message: 'This account has been deactivated. Please contact the administrator.',
       });
     }
 

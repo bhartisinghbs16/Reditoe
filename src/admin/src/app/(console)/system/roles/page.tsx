@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { KeyRound, Pencil, Plus, ShieldCheck, Trash2, UserPlus, UsersRound } from "lucide-react";
+import { KeyRound, Pencil, Plus, ShieldCheck, Smartphone, Trash2, UserPlus, UsersRound } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/common/page-header";
 import { StatCard, StatGrid } from "@/components/common/stat-card";
@@ -23,10 +23,12 @@ import {
   useCreateAdminUser,
   useCreateRole,
   useDeleteRole,
+  useResetAdminTwoFactor,
   useRoles,
   useUpdateAdminUser,
   useUpdateRole,
 } from "@/lib/queries";
+import { useSession } from "@/components/providers";
 import { useListState } from "@/lib/use-list-state";
 import { ConfirmDialog, type ConfirmRequest } from "@/components/common/confirm-dialog";
 import { CreateDialog } from "@/components/common/create-dialog";
@@ -191,6 +193,8 @@ export default function RolesPage() {
   const createRole = useCreateRole();
   const createUser = useCreateAdminUser();
   const updateUser = useUpdateAdminUser();
+  const resetTwoFactor = useResetAdminTwoFactor();
+  const { user: me } = useSession();
 
   const deleteRole = useDeleteRole();
   const [confirming, setConfirming] = React.useState<ConfirmRequest | null>(null);
@@ -317,14 +321,48 @@ export default function RolesPage() {
       ),
     },
     {
+      id: "two-step",
+      header: "Two-step sign-in",
+      hideBelow: "md",
+      cell: (person) => (
+        <StatusBadge
+          tone={person.twoFactor?.enabled ? "success" : "warning"}
+          label={person.twoFactor?.enabled ? "On" : "Not set up"}
+        />
+      ),
+    },
+    {
       id: "actions",
       header: "",
       align: "right",
       cell: (person) => (
-        <Button size="sm" variant="outline" onClick={() => setEditingUser(person)}>
-          <Pencil className="size-3.5" />
-          Edit
-        </Button>
+        <div className="flex justify-end gap-2">
+          {person.twoFactor?.enabled && person._id !== me?.id && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                setConfirming({
+                  title: "Reset two-step sign-in?",
+                  description: `For when ${person.name || person.email} has lost their phone. Their old codes stop working, and they set up a new phone the next time they sign in with their password.`,
+                  confirmLabel: "Reset",
+                  destructive: true,
+                  run: async () => {
+                    await resetTwoFactor.mutateAsync({ id: person._id });
+                    toast.success("They will set up a new phone at their next sign-in");
+                  },
+                })
+              }
+            >
+              <Smartphone className="size-3.5" />
+              Lost phone
+            </Button>
+          )}
+          <Button size="sm" variant="outline" onClick={() => setEditingUser(person)}>
+            <Pencil className="size-3.5" />
+            Edit
+          </Button>
+        </div>
       ),
     },
   ];

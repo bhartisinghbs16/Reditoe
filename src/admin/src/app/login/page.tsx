@@ -11,7 +11,18 @@ import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { BrandMark } from "@/components/shell/brand";
 import { useSession } from "@/components/providers";
-import { ApiError, TwoFactorRequired, completeTwoFactorLogin, login } from "@/lib/api";
+import { AuthenticatorSetup, RecoveryCodes } from "@/components/system/two-factor-steps";
+import {
+  ApiError,
+  TwoFactorRequired,
+  TwoFactorSetupRequired,
+  completeTwoFactorLogin,
+  confirmFirstTwoFactorSetup,
+  isSignInExpired,
+  login,
+  startFirstTwoFactorSetup,
+  type AdminUser,
+} from "@/lib/api";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -30,39 +41,83 @@ export default function LoginPage() {
    */
   const [challenge, setChallenge] = React.useState<string | null>(null);
   const [code, setCode] = React.useState("");
+  /** First sign-in: the phone being set up, then the codes to save. */
+  const [setup, setSetup] = React.useState<{
+    challenge: string;
+    qr: string;
+    secret: string;
+  } | null>(null);
+  const [enrolled, setEnrolled] = React.useState<{
+    user: AdminUser;
+    recoveryCodes: string[];
+  } | null>(null);
 
   // Already signed in (e.g. opened /login in a second tab) — go straight in.
   React.useEffect(() => {
     if (status === "authenticated") router.replace("/dashboard");
   }, [status, router]);
 
+  function enter(user: AdminUser) {
+    setUser(user);
+    toast.success(`Welcome back, ${user.name?.split(" ")[0] ?? "admin"}`);
+    router.replace("/dashboard");
+  }
+
+  function backToPassword() {
+    setChallenge(null);
+    setSetup(null);
+    setCode("");
+  }
+
+  /** Says what went wrong, and starts again only when the step has run out. */
+  function showProblem(err: unknown) {
+    // A wrong code keeps the admin where they are: the next one is seconds
+    // away. An expired step will never accept one, so the password is needed.
+    if (isSignInExpired(err)) backToPassword();
+    setError(err instanceof ApiError ? err.message : "Unable to sign in right now.");
+  }
+
+  async function confirmSetup(entered: string) {
+    if (!setup) return;
+    setError(null);
+    setSubmitting(true);
+    try {
+      setEnrolled(await confirmFirstTwoFactorSetup(setup.challenge, entered));
+      setSetup(null);
+    } catch (err) {
+      showProblem(err);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   async function onSubmit(event: React.FormEvent) {
     event.preventDefault();
     setError(null);
     setSubmitting(true);
     try {
-      const user = challenge
-        ? await completeTwoFactorLogin(challenge, code.trim())
-        : await login(email.trim(), password);
-      setUser(user);
-      toast.success(`Welcome back, ${user.name?.split(" ")[0] ?? "admin"}`);
-      router.replace("/dashboard");
+      enter(
+        challenge
+          ? await completeTwoFactorLogin(challenge, code.trim())
+          : await login(email.trim(), password)
+      );
     } catch (err) {
       if (err instanceof TwoFactorRequired) {
         setChallenge(err.challenge);
         setCode("");
         return;
       }
-      const message =
-        err instanceof ApiError ? err.message : "Unable to sign in right now.";
-      // A challenge only lasts a few minutes; once it has gone the password
-      // has to be given again, so the form goes back rather than leaving the
-      // admin typing codes at something that will never accept one.
-      if (err instanceof ApiError && err.status === 401 && challenge) {
-        setChallenge(null);
-        setCode("");
+      if (err instanceof TwoFactorSetupRequired) {
+        try {
+          const next = await startFirstTwoFactorSetup(err.challenge);
+          setSetup({ challenge: err.challenge, ...next });
+        } catch (problem) {
+          showProblem(problem);
+        }
+        return;
       }
-      setError(message);
+      setCode("");
+      showProblem(err);
     } finally {
       setSubmitting(false);
     }
@@ -113,16 +168,20 @@ export default function LoginPage() {
       </section>
 
       <section className="flex items-center justify-center p-6 sm:p-10">
-        <div className="w-full max-w-sm">
+        <div className={setup || enrolled ? "w-full max-w-md" : "w-full max-w-sm"}>
           <div className="lg:hidden">
             <BrandMark />
           </div>
 
           <h1 className="mt-6 text-2xl font-semibold tracking-tight lg:mt-0">
-            Sign in
+            {enrolled ? "Save your recovery codes" : setup ? "Set up two-step sign-in" : "Sign in"}
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Administrator access only.
+            {enrolled
+              ? "Your phone is set up. One last thing before you go in."
+              : setup
+                ? "From now on, signing in needs a code from your phone as well as your password."
+                : "Administrator access only."}
           </p>
 
           {error && (
@@ -131,6 +190,29 @@ export default function LoginPage() {
             </Alert>
           )}
 
+          {enrolled ? (
+            <div className="mt-6">
+              <RecoveryCodes
+                codes={enrolled.recoveryCodes}
+                doneLabel="Open the console"
+                onDone={() => enter(enrolled.user)}
+              />
+            </div>
+          ) : setup ? (
+            <div className="mt-6">
+              <AuthenticatorSetup
+                qr={setup.qr}
+                secret={setup.secret}
+                busy={submitting}
+                confirmLabel="Turn on and sign in"
+                onConfirm={confirmSetup}
+                onCancel={() => {
+                  backToPassword();
+                  setError(null);
+                }}
+              />
+            </div>
+          ) : (
           <form onSubmit={onSubmit} className="mt-6 space-y-4">
             {challenge ? (
               /* The password is done; only the code is left. */
@@ -153,8 +235,7 @@ export default function LoginPage() {
                 <button
                   type="button"
                   onClick={() => {
-                    setChallenge(null);
-                    setCode("");
+                    backToPassword();
                     setError(null);
                   }}
                   className="pt-1 text-[0.8125rem] font-medium text-primary hover:underline"
@@ -235,6 +316,7 @@ export default function LoginPage() {
               )}
             </Button>
           </form>
+          )}
 
           <p className="mt-6 flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
             <LockKeyhole className="size-3.5" />

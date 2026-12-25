@@ -398,26 +398,58 @@ export class TwoFactorRequired extends Error {
   }
 }
 
+/** Raised when the password was right but this admin has no authenticator yet. */
+export class TwoFactorSetupRequired extends Error {
+  constructor(readonly challenge: string) {
+    super("Set up two-step sign-in to continue.");
+    this.name = "TwoFactorSetupRequired";
+  }
+}
+
+/**
+ * True when the half-finished sign-in ran out and the password is needed
+ * again, as opposed to a code that was simply wrong.
+ */
+export function isSignInExpired(error: unknown) {
+  return (
+    error instanceof ApiError &&
+    (error.payload as { code?: unknown } | null | undefined)?.code === "CHALLENGE_EXPIRED"
+  );
+}
+
 /** The second half of signing in: exchanges the challenge for a session. */
 export async function completeTwoFactorLogin(challenge: string, code: string) {
-  const response = await fetch(buildUrl("/admin/auth/2fa/verify"), {
+  // The token comes outside `data`, so the whole envelope is needed.
+  const parsed = await requestRaw<LoginResponse>("/admin/auth/2fa/verify", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ challenge, token: code }),
-  }).catch(() => {
-    throw new ApiError("Cannot reach the API. Check that the backend is running.", 0);
+    anonymous: true,
+    body: { challenge, token: code },
   });
-
-  const parsed = (await response.json().catch(() => null)) as
-    | (LoginResponse & { message?: string })
-    | null;
-
-  if (!response.ok || !parsed?.token) {
-    throw new ApiError(parsed?.message ?? "That code was not accepted.", response.status);
-  }
-
   setToken(parsed.token);
   return parsed.data.user;
+}
+
+/** First set-up, during sign-in: the QR code to scan. */
+export function startFirstTwoFactorSetup(challenge: string) {
+  return request<{ qr: string; secret: string }>("/admin/auth/2fa/first-setup", {
+    method: "POST",
+    anonymous: true,
+    body: { challenge },
+  });
+}
+
+/** Proves the phone works. Signs in, and returns the recovery codes once. */
+export async function confirmFirstTwoFactorSetup(challenge: string, code: string) {
+  const parsed = await requestRaw<{
+    token: string;
+    data: { user: AdminUser; recoveryCodes: string[] };
+  }>("/admin/auth/2fa/first-setup/confirm", {
+    method: "POST",
+    anonymous: true,
+    body: { challenge, token: code },
+  });
+  setToken(parsed.token);
+  return parsed.data;
 }
 
 export async function login(email: string, password: string) {
@@ -441,16 +473,23 @@ export async function login(email: string, password: string) {
   });
 
   const parsed = (await response.json().catch(() => null)) as
-    | (LoginResponse & { requiresTwoFactor?: boolean; challenge?: string })
+    | (LoginResponse & {
+        requiresTwoFactor?: boolean;
+        requiresTwoFactorSetup?: boolean;
+        challenge?: string;
+      })
     | null;
 
   /**
-   * With two-step sign-in on, the password buys a challenge and no session.
-   * Thrown rather than returned so every existing caller keeps its shape:
-   * the login screen catches this one and asks for the code.
+   * The password buys a challenge and no session. Thrown rather than returned
+   * so every existing caller keeps its shape: the login screen catches these
+   * and asks for the code, or walks through the first set-up.
    */
   if (response.ok && parsed?.requiresTwoFactor && parsed.challenge) {
     throw new TwoFactorRequired(parsed.challenge);
+  }
+  if (response.ok && parsed?.requiresTwoFactorSetup && parsed.challenge) {
+    throw new TwoFactorSetupRequired(parsed.challenge);
   }
 
   if (!response.ok || !parsed?.token) {

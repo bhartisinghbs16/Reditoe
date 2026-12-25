@@ -92,6 +92,13 @@ export const rbacProtect = async (req, res, next) => {
     }
 
     const decoded = jwt.verify(token, JWT_SECRET_FINAL);
+    // A half-finished admin sign-in is not a session.
+    if (decoded?.use) {
+      return res.status(401).json({
+        status: 'error',
+        message: 'Finish signing in with your authenticator code.',
+      });
+    }
     const currentUser = await User.findById(decoded.id).populate({
       path: 'rbacRole',
       model: 'Role'

@@ -14,6 +14,7 @@ import {
   getUserPermissions,
   getOrganizationsForDropdown,
 } from '../../controllers/admin/adminRbacController.js';
+import { resetAdminTwoFactor } from '../../controllers/admin/adminTwoFactorController.js';
 import { adminProtect } from '../../middleware/adminAuth.js';
 import { requireFullAccess } from '../../middleware/rbac.js';
 
@@ -42,6 +43,7 @@ router.get('/users', getAdminUsers);
 router.get('/organizations', getOrganizationsForDropdown);
 router.post('/users', createAdminUser);
 router.put('/users/:id', updateAdminUser);
+router.post('/users/:id/reset-2fa', resetAdminTwoFactor);
 
 
 export default router;
